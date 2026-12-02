@@ -1,0 +1,121 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Brain, BrainInput, BrainOutput, SaveItem } from "../ai/brain.js";
+import type { Db } from "../db/db.js";
+import { createTestDb } from "../db/testDb.js";
+import { processCapture, undoCapture, type CaptureDeps } from "./captures.js";
+import { createItem, getItem, listItems } from "./items.js";
+import { activeMode } from "./modes.js";
+
+const blank: SaveItem = {
+  type: "todo", title: "", list: null, original_text: null, pillar: null, due_date: null, remind_at: null,
+  event_start: null, event_end: null, person: null, place: null, notes: null, group: null, poem_seed: null,
+  url: null, fit: null, progress: null,
+};
+
+class FakeBrain implements Brain {
+  calls: BrainInput[] = [];
+  constructor(private respond: (i: BrainInput) => BrainOutput) {}
+  async process(i: BrainInput) { this.calls.push(i); return this.respond(i); }
+}
+
+let db: Db;
+const now = () => new Date("2026-12-02T16:00:00Z"); // 21:30 IST
+const deps = (brain: Brain): CaptureDeps => ({
+  db, brain, timeZone: "Asia/Kolkata", now,
+  transcriber: { transcribe: async () => ({ text: "kal subah 9 baje Mummy ko call karna, aur Friday tak rent pay karna hai", language: "hin" }) },
+});
+beforeEach(async () => { db = await createTestDb(); });
+afterEach(async () => { await db.close(); });
+
+describe("capture pipeline", () => {
+  it("turns a Hinglish voice note into a reminder and a todo, keeping the words", async () => {
+    const brain = new FakeBrain(() => ({
+      reply: null, invalid: 0,
+      actions: [
+        { tool: "save_item", input: { ...blank, type: "reminder", title: "Call Mummy", original_text: "kal subah 9 baje Mummy ko call karna", remind_at: "2026-12-03T09:00:00+05:30", pillar: "joy" } },
+        { tool: "save_item", input: { ...blank, type: "todo", title: "Pay rent", original_text: "Friday tak rent pay karna hai", due_date: "2026-12-04", pillar: "wealth" } },
+      ],
+    }));
+    const r = await processCapture(deps(brain), { clientId: "c1", kind: "voice", audio: { data: Buffer.from("x"), mimeType: "audio/m4a" } });
+    expect(r.status).toBe("processed");
+    expect(r.transcript).toContain("Mummy");
+    expect(r.cards.map((c) => c.kind)).toEqual(["saved", "saved"]);
+    const items = await listItems(db);
+    expect(items.find((i) => i.title === "Call Mummy")!.remind_at).toBe("2026-12-03T03:30:00.000Z");
+    expect(items.find((i) => i.title === "Pay rent")!.original_text).toBe("Friday tak rent pay karna hai");
+    expect(brain.calls[0].today).toBe("2026-12-02");
+  });
+
+  it("is idempotent on client id (offline queue retries)", async () => {
+    const brain = new FakeBrain(() => ({ reply: null, invalid: 0, actions: [{ tool: "save_item", input: { ...blank, title: "Buy imli", type: "shopping" } }] }));
+    await processCapture(deps(brain), { clientId: "same", kind: "text", text: "buy imli" });
+    const again = await processCapture(deps(brain), { clientId: "same", kind: "text", text: "buy imli" });
+    expect(brain.calls).toHaveLength(1);
+    expect(again.cards).toHaveLength(1);
+    expect(await listItems(db)).toHaveLength(1);
+  });
+
+  it("groups errands and files poetry under its seed", async () => {
+    const brain = new FakeBrain(() => ({
+      reply: null, invalid: 0,
+      actions: [
+        { tool: "save_item", input: { ...blank, type: "shopping", title: "imli", group: "errands" } },
+        { tool: "save_item", input: { ...blank, type: "shopping", title: "kela", group: "errands" } },
+        { tool: "save_item", input: { ...blank, type: "list_item", list: "poetry", title: "pathar se sakht haath", original_text: "pathar se sakht haath, rui sa fer rahi ho apne chehre pe", poem_seed: "Qabil" } },
+      ],
+    }));
+    const r = await processCapture(deps(brain), { clientId: "c2", kind: "text", text: "..." });
+    const [a, b, poem] = r.cards.map((c) => (c as { item: { group_id: string | null; parent_id: string | null; pillar: string | null } }).item);
+    expect(a.group_id).not.toBeNull();
+    expect(a.group_id).toBe(b.group_id);
+    expect(poem.parent_id).not.toBeNull();
+    expect(poem.pillar).toBe("joy");
+    const seed = await getItem(db, poem.parent_id!);
+    expect(seed!.title).toBe("Qabil");
+  });
+
+  it("flags duplicates", async () => {
+    await createItem(db, { type: "list_item", list: "watch", title: "Past Lives" });
+    const brain = new FakeBrain(() => ({ reply: null, invalid: 0, actions: [{ tool: "save_item", input: { ...blank, type: "list_item", list: "watch", title: "Past Lives" } }] }));
+    const r = await processCapture(deps(brain), { clientId: "c3", kind: "text", text: "add past lives to watch" });
+    expect(r.cards[0].kind).toBe("duplicate");
+  });
+
+  it("never loses a capture Claude couldn't place", async () => {
+    const brain = new FakeBrain(() => ({ reply: null, invalid: 1, actions: [] }));
+    const r = await processCapture(deps(brain), { clientId: "c4", kind: "text", text: "backfloated for 15 minutes, deeply peaceful" });
+    expect(r.cards[0].kind).toBe("moment_fallback");
+  });
+
+  it("marks the capture failed when Claude is unreachable, so the app retries", async () => {
+    let fail = true;
+    const brain = new FakeBrain(() => { if (fail) throw new Error("overloaded"); return { reply: null, invalid: 0, actions: [{ tool: "save_item", input: { ...blank, title: "Pay rent" } }] }; });
+    const first = await processCapture(deps(brain), { clientId: "c5", kind: "text", text: "pay rent" });
+    expect(first.status).toBe("failed");
+    fail = false;
+    const second = await processCapture(deps(brain), { clientId: "c5", kind: "text", text: "pay rent" });
+    expect(second.status).toBe("processed");
+    expect(await listItems(db)).toHaveLength(1);
+  });
+
+  it("updates items and turns on modes, and Undo reverses all of it", async () => {
+    const book = await createItem(db, { type: "list_item", list: "read", title: "Sapiens", progress: { current: 100, total: 340, unit: "pages" } });
+    const brain = new FakeBrain(() => ({
+      reply: null, invalid: 0,
+      actions: [
+        { tool: "update_item", input: { item_id: book.id, action: "progress", rating: null, note: null, pause_reason: null, resume_on: null, resume_when_person: null, progress_add: 20, progress_set: null, progress_stage: null } },
+        { tool: "set_mode", input: { kind: "sick", ends_on: null, place: null } },
+        { tool: "save_item", input: { ...blank, type: "moment", title: "Fever since morning" } },
+      ],
+    }));
+    const r = await processCapture(deps(brain), { clientId: "c6", kind: "text", text: "read 20 pages, I'm sick" });
+    expect((await getItem(db, book.id))!.progress).toEqual({ current: 120, total: 340, unit: "pages" });
+    expect((await activeMode(db, "2026-12-02"))!.kind).toBe("sick");
+
+    expect(await undoCapture(db, r.captureId, "Asia/Kolkata", now())).toBe(true);
+    expect((await getItem(db, book.id))!.progress).toEqual({ current: 100, total: 340, unit: "pages" });
+    expect(await activeMode(db, "2026-12-03")).toBeNull();
+    expect((await listItems(db)).map((i) => i.title)).toEqual(["Sapiens"]);
+    expect(await undoCapture(db, r.captureId, "Asia/Kolkata", now())).toBe(false);
+  });
+});

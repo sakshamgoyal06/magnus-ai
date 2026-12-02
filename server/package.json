@@ -1,0 +1,36 @@
+{
+  "name": "lifeos-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "LifeOS API: captures, items, Joy lists, goals, modes, focus sessions",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "export:notion": "tsx src/scripts/exportNotion.ts",
+    "import:notion": "tsx src/scripts/importNotion.ts"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "express": "^4.22.3",
+    "multer": "^2.5.0",
+    "pino": "^10.4.0",
+    "postgres": "^4.2.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@types/express": "^4.17.25",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,299 @@
+import { timingSafeEqual } from "node:crypto";
+import express, { type NextFunction, type Request, type Response } from "express";
+import multer from "multer";
+import { z, ZodError } from "zod";
+import type { Brain } from "./ai/brain.js";
+import type { Transcriber } from "./ai/transcribe.js";
+import type { Db } from "./db/db.js";
+import { processCapture, undoCapture } from "./domain/captures.js";
+import { closeGoal, currentSeason, goalGap, listGoals, saveSeason, setFocus, upsertGoal } from "./domain/goals.js";
+import { changeStatus, createItem, getItem, listItems, logProgress, restore, softDelete, updateItem } from "./domain/items.js";
+import { activeMode, endMode, ModeError, MODE_RULES, startMode } from "./domain/modes.js";
+import { StatusError } from "./domain/status.js";
+import { localDate } from "./domain/time.js";
+import { buildToday, setHealthScore, TAP_SCORES } from "./domain/today.js";
+import {
+  Fit, ItemType, ListName, ModeKind, PauseReason, Pillar, Progress, Rating, ResumeTrigger, Status,
+} from "./domain/types.js";
+import { whatNow } from "./domain/whatNow.js";
+
+export interface AppDeps {
+  db: Db;
+  brain: Brain;
+  transcriber: Transcriber | null;
+  ownerToken: string;
+  timeZone: string;
+  now?: () => Date;
+}
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024, files: 5 } });
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+const ItemBody = z.object({
+  type: ItemType,
+  title: z.string().min(1).max(300),
+  list: ListName.nullish(),
+  notes: z.string().nullish(),
+  pillar: Pillar.nullish(),
+  dueDate: date.nullish(),
+  remindAt: z.string().nullish(),
+  eventStart: z.string().nullish(),
+  eventEnd: z.string().nullish(),
+  person: z.string().nullish(),
+  place: z.string().nullish(),
+  fit: Fit.nullish(),
+  progress: Progress.nullish(),
+  someday: z.boolean().optional(),
+  goalId: z.string().uuid().nullish(),
+});
+
+const StatusBody = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("start") }),
+  z.object({ action: z.literal("done"), rating: Rating.optional(), note: z.string().optional() }),
+  z.object({ action: z.literal("pause"), reason: PauseReason, note: z.string().optional(), resume: ResumeTrigger.optional() }),
+  z.object({ action: z.literal("resume") }),
+  z.object({ action: z.literal("drop"), note: z.string().optional() }),
+  z.object({ action: z.literal("reopen") }),
+]);
+
+export function createApp(deps: AppDeps) {
+  const { db } = deps;
+  const today = () => localDate(deps.now?.() ?? new Date(), deps.timeZone);
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(express.json({ limit: "1mb" }));
+
+  app.get("/health", (_req, res) => { res.json({ ok: true }); });
+
+  const expected = Buffer.from(`Bearer ${deps.ownerToken}`);
+  app.use("/v1", (req, res, next) => {
+    const got = Buffer.from(req.get("authorization") ?? "");
+    if (got.length !== expected.length || !timingSafeEqual(got, expected)) {
+      res.status(401).json({ error: "Not signed in" });
+      return;
+    }
+    next();
+  });
+
+  const r = express.Router();
+  const h = (fn: (req: Request, res: Response) => Promise<unknown>) =>
+    (req: Request, res: Response, next: NextFunction) => { fn(req, res).catch(next); };
+
+  // Capture: text, voice (audio file), photo(s), or a share. Multipart so audio and photos can ride along.
+  r.post("/captures", upload.fields([{ name: "audio", maxCount: 1 }, { name: "images", maxCount: 4 }]), h(async (req, res) => {
+    const body = z.object({
+      clientId: z.string().min(8).max(100),
+      kind: z.enum(["text", "voice", "photo", "share"]),
+      text: z.string().max(20_000).optional(),
+      sharedUrl: z.string().max(2000).optional(),
+      sharedApp: z.string().max(100).optional(),
+      capturedAt: z.string().optional(),
+    }).parse(req.body);
+    const files = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
+    const audio = files.audio?.[0];
+    const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
+    const result = await processCapture(
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: deps.timeZone, now: deps.now },
+      {
+        ...body,
+        audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
+        images: images.map((f) => ({ data: f.buffer, mimeType: f.mimetype })),
+      },
+    );
+    res.status(result.status === "failed" ? 503 : 200).json(result);
+  }));
+
+  r.post("/captures/:id/undo", h(async (req, res) => {
+    const ok = await undoCapture(db, String(req.params.id), deps.timeZone, deps.now?.());
+    res.status(ok ? 200 : 409).json({ ok });
+  }));
+
+  r.get("/items", h(async (req, res) => {
+    const q = z.object({
+      list: ListName.optional(), type: ItemType.optional(), since: z.string().optional(),
+      status: z.string().optional(), someday: z.enum(["true", "false"]).optional(),
+    }).parse(req.query);
+    const status = q.status?.split(",").map((s) => Status.parse(s));
+    const items = await listItems(db, {
+      list: q.list, type: q.type, status, updatedSince: q.since,
+      someday: q.someday == null ? undefined : q.someday === "true", limit: 2000,
+    });
+    res.json({ items, serverTime: new Date().toISOString() });
+  }));
+
+  r.post("/items", h(async (req, res) => {
+    const b = ItemBody.parse(req.body);
+    res.status(201).json(await createItem(db, { ...b, source: "app" }));
+  }));
+
+  r.get("/items/:id", h(async (req, res) => {
+    const item = await getItem(db, String(req.params.id));
+    if (!item) { res.status(404).json({ error: "Not found" }); return; }
+    const children = await listChildren(db, item.id);
+    res.json({ item, children });
+  }));
+
+  r.patch("/items/:id", h(async (req, res) => {
+    const b = ItemBody.partial().omit({ type: true }).extend({ type: ItemType.optional() }).parse(req.body);
+    const item = await updateItem(db, String(req.params.id), b);
+    if (!item) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(item);
+  }));
+
+  r.post("/items/:id/status", h(async (req, res) => {
+    res.json(await changeStatus(db, String(req.params.id), StatusBody.parse(req.body)));
+  }));
+
+  r.post("/items/:id/progress", h(async (req, res) => {
+    const b = z.object({ add: z.number().optional(), set: z.number().optional(), stage: z.string().optional() }).parse(req.body);
+    res.json(await logProgress(db, String(req.params.id), b));
+  }));
+
+  r.delete("/items/:id", h(async (req, res) => { await softDelete(db, String(req.params.id)); res.json({ ok: true }); }));
+  r.post("/items/:id/restore", h(async (req, res) => { await restore(db, String(req.params.id)); res.json({ ok: true }); }));
+
+  r.get("/today", h(async (_req, res) => { res.json(await buildToday(db, today(), deps.timeZone)); }));
+
+  r.post("/day/score", h(async (req, res) => {
+    const b = z.union([
+      z.object({ score: z.number().int().min(0).max(100) }),
+      z.object({ tap: z.enum(["good", "okay", "low"]) }),
+    ]).parse(req.body);
+    const score = "score" in b ? b.score : TAP_SCORES[b.tap];
+    res.json(await setHealthScore(db, today(), score, "score" in b ? "health_app" : "tap"));
+  }));
+
+  r.post("/what-now", h(async (req, res) => {
+    const b = z.object({
+      minutesFree: z.number().int().nonnegative().nullable().default(null),
+      notNow: z.array(z.string()).default([]),
+    }).parse(req.body ?? {});
+    const d = today();
+    const [log] = await db.query<{ day_mode: string | null }>(`select day_mode from day_log where day = $1`, [d]);
+    const mode = await activeMode(db, d);
+    const season = await currentSeason(db);
+    const goals = await listGoals(db);
+    const items = await listItems(db, { status: ["active", "doing"], someday: false, limit: 2000 });
+    const pick = whatNow(items, {
+      today: d,
+      minutesFree: b.minutesFree,
+      pillarOrder: season?.pillar_order ?? ["wealth", "health", "wisdom", "joy"],
+      focusGoalIds: goals.filter((g) => g.status === "focus").map((g) => g.id),
+      goalGap: Object.fromEntries(goals.map((g) => [g.id, goalGap(g, d)])),
+      energy: log?.day_mode === "recover" ? "low" : log?.day_mode === "push" ? "high" : "medium",
+      mode: mode?.kind ?? null,
+      notNow: b.notNow,
+    });
+    res.json({ pick });
+  }));
+
+  // Pomodoro rounds, sent when a round ends (or later from the offline queue).
+  r.post("/sessions", h(async (req, res) => {
+    const b = z.object({
+      clientId: z.string().min(8),
+      itemId: z.string().uuid().nullish(),
+      pillar: Pillar.nullish(),
+      kind: z.enum(["focus", "short_break", "long_break"]).default("focus"),
+      startedAt: z.string(),
+      plannedMinutes: z.number().int().positive(),
+      actualMinutes: z.number().nonnegative(),
+      completed: z.boolean(),
+    }).parse(req.body);
+    const [row] = await db.query(
+      `insert into focus_sessions (client_id, item_id, pillar, kind, started_at, planned_minutes, actual_minutes, completed)
+       values ($1,$2,$3,$4,$5,$6,$7,$8)
+       on conflict (client_id) do update set actual_minutes = excluded.actual_minutes, completed = excluded.completed
+       returning *`,
+      [b.clientId, b.itemId ?? null, b.pillar ?? null, b.kind, b.startedAt, b.plannedMinutes, b.actualMinutes, b.completed],
+    );
+    res.json(row);
+  }));
+
+  r.get("/modes/active", h(async (_req, res) => {
+    const m = await activeMode(db, today());
+    res.json({ mode: m ? { ...m, label: MODE_RULES[m.kind].label } : null });
+  }));
+
+  r.post("/modes", h(async (req, res) => {
+    const b = z.object({ kind: ModeKind, endsOn: date.optional(), place: z.string().optional(), note: z.string().optional() }).parse(req.body);
+    const out = await startMode(db, today(), b.kind, b);
+    res.status(201).json({ ...out, mode: { ...out.mode, label: MODE_RULES[out.mode.kind].label } });
+  }));
+
+  r.post("/modes/:id/end", h(async (req, res) => { res.json(await endMode(db, String(req.params.id), today())); }));
+
+  r.get("/goals", h(async (_req, res) => {
+    const d = today();
+    res.json({ goals: (await listGoals(db)).map((g) => ({ ...g, gap: goalGap(g, d) })), season: await currentSeason(db) });
+  }));
+
+  r.post("/goals", h(async (req, res) => {
+    const b = z.object({
+      id: z.string().uuid().optional(), pillar: Pillar, title: z.string().min(1), why: z.string().nullish(),
+      measure: z.string().nullish(), target: z.number().nullish(), current: z.number().nullish(), unit: z.string().nullish(),
+      due_date: date.nullish(),
+    }).parse(req.body);
+    res.json(await upsertGoal(db, b as never));
+  }));
+
+  r.post("/goals/:id/focus", h(async (req, res) => { res.json(await setFocus(db, String(req.params.id))); }));
+
+  r.post("/goals/:id/close", h(async (req, res) => {
+    const b = z.object({ status: z.enum(["done", "dropped"]), reason: z.string().optional() }).parse(req.body);
+    res.json(await closeGoal(db, String(req.params.id), b.status, b.reason));
+  }));
+
+  r.get("/season", h(async (_req, res) => { res.json({ season: await currentSeason(db) }); }));
+
+  r.put("/season", h(async (req, res) => {
+    const b = z.object({
+      north_star: z.string().nullish(),
+      pillar_order: z.array(Pillar).length(4).optional(),
+      non_negotiables: z.array(z.object({ title: z.string(), when: z.string(), pillar: Pillar.optional() })).optional(),
+      joy_picks: z.array(z.string()).optional(),
+      day: z.object({ wake: z.string(), workStart: z.string(), workEnd: z.string(), brief: z.string(), shutdown: z.string() }).optional(),
+    }).parse(req.body);
+    res.json(await saveSeason(db, b as never));
+  }));
+
+  // Lists tab header: how full each shelf is, and the year shelf.
+  r.get("/lists/summary", h(async (_req, res) => {
+    const year = today().slice(0, 4);
+    const rows = await db.query<{ list: string; want: number; doing: number; done_this_year: number }>(
+      `select list,
+         count(*) filter (where status = 'active')::int as want,
+         count(*) filter (where status = 'doing')::int as doing,
+         count(*) filter (where status = 'done' and to_char(completed_at, 'YYYY') = $1)::int as done_this_year
+       from items where list is not null and deleted_at is null and parent_id is null group by list`,
+      [year],
+    );
+    res.json({ year, lists: rows });
+  }));
+
+  r.get("/lists/:list/surprise", h(async (req, res) => {
+    const list = ListName.parse(req.params.list);
+    const q = z.object({ minutesFree: z.coerce.number().optional(), skip: z.string().optional() }).parse(req.query);
+    const skip = q.skip?.split(",") ?? [];
+    const items = await listItems(db, { list, status: ["active", "doing"], limit: 2000 });
+    const fits = items.filter((i) => !skip.includes(i.id) && !i.parent_id &&
+      (q.minutesFree == null || (i.fit?.minutes ?? 0) <= q.minutesFree));
+    const pick = fits.length ? fits[Math.floor(Math.random() * fits.length)] : null;
+    res.json({ pick });
+  }));
+
+  app.use("/v1", r);
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof ZodError) { res.status(400).json({ error: "Invalid request", issues: err.issues }); return; }
+    if (err instanceof StatusError || err instanceof ModeError) { res.status(409).json({ error: err.message }); return; }
+    if (err instanceof Error && err.message === "Item not found") { res.status(404).json({ error: err.message }); return; }
+    console.error(err);
+    res.status(500).json({ error: "Something went wrong" });
+  });
+
+  return app;
+}
+
+async function listChildren(db: Db, id: string) {
+  return db.query(`select * from items where parent_id = $1 and deleted_at is null order by created_at`, [id]);
+}

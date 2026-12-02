@@ -1,0 +1,108 @@
+import { z } from "zod";
+
+export const PILLARS = ["health", "wealth", "wisdom", "joy"] as const;
+export const Pillar = z.enum(PILLARS);
+export type Pillar = z.infer<typeof Pillar>;
+
+export const ITEM_TYPES = [
+  "todo", "reminder", "event", "moment", "shopping", "list_item",
+  "idea", "follow_up", "decision", "waiting_on",
+] as const;
+export const ItemType = z.enum(ITEM_TYPES);
+export type ItemType = z.infer<typeof ItemType>;
+
+/** The Joy lists (P0). Ideas, poetry and stories are lists too. */
+export const LISTS = ["watch", "songs", "read", "ideas", "poetry", "stories", "travel", "food", "wishlist"] as const;
+export const ListName = z.enum(LISTS);
+export type ListName = z.infer<typeof ListName>;
+
+export const STATUSES = ["active", "doing", "paused", "done", "dropped"] as const;
+export const Status = z.enum(STATUSES);
+export type Status = z.infer<typeof Status>;
+
+export const PAUSE_REASONS = [
+  "no_time", "waiting_on_someone", "not_the_season", "lost_interest", "blocked", "mode", "other",
+] as const;
+export const PauseReason = z.enum(PAUSE_REASONS);
+export type PauseReason = z.infer<typeof PauseReason>;
+
+export const ResumeTrigger = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("date"), on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }),
+  z.object({ kind: z.literal("mode_end"), modeId: z.string() }),
+  z.object({ kind: z.literal("person"), who: z.string().min(1) }),
+]);
+export type ResumeTrigger = z.infer<typeof ResumeTrigger>;
+
+export const Progress = z.object({
+  current: z.number().optional(),
+  total: z.number().optional(),
+  unit: z.string().optional(),
+  stage: z.string().optional(),
+});
+export type Progress = z.infer<typeof Progress>;
+
+export const Energy = z.enum(["low", "medium", "high"]);
+export const Fit = z.object({
+  minutes: z.number().int().positive().optional(),
+  energy: Energy.optional(),
+  where: z.enum(["home", "out"]).optional(),
+  with: z.string().optional(),
+  cost: z.string().optional(),
+  tags: z.array(z.string()).optional(),
+});
+export type Fit = z.infer<typeof Fit>;
+
+export const Rating = z.enum(["loved", "fine", "not_for_me"]);
+export type Rating = z.infer<typeof Rating>;
+
+export const MODE_KINDS = ["mvd", "sick", "crunch", "away", "low_mood"] as const;
+export const ModeKind = z.enum(MODE_KINDS);
+export type ModeKind = z.infer<typeof ModeKind>;
+
+export const Source = z.enum(["text", "voice", "photo", "share", "import", "app"]);
+export type Source = z.infer<typeof Source>;
+
+export interface Item {
+  id: string;
+  capture_id: string | null;
+  type: ItemType;
+  list: ListName | null;
+  title: string;
+  original_text: string | null;
+  notes: string | null;
+  pillar: Pillar | null;
+  status: Status;
+  someday: boolean;
+  progress: Progress | null;
+  pause_reason: PauseReason | null;
+  pause_note: string | null;
+  resume_trigger: ResumeTrigger | null;
+  paused_at: string | null;
+  due_date: string | null;
+  remind_at: string | null;
+  event_start: string | null;
+  event_end: string | null;
+  person: string | null;
+  place: string | null;
+  source: Source;
+  source_detail: string | null;
+  url: string | null;
+  cover_url: string | null;
+  fit: Fit | null;
+  rating: Rating | null;
+  done_note: string | null;
+  group_id: string | null;
+  parent_id: string | null;
+  goal_id: string | null;
+  moved_count: number;
+  completed_at: string | null;
+  deleted_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Which pillar a list belongs to unless the capture says otherwise. */
+export const LIST_PILLAR: Record<ListName, Pillar> = {
+  watch: "joy", songs: "joy", read: "wisdom", ideas: "wealth", poetry: "joy",
+  stories: "joy", travel: "joy", food: "joy", wishlist: "joy",
+};

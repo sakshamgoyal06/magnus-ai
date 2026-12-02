@@ -1,11 +1,12 @@
 {
-  "name": "app",
-  "version": "1.0.0",
+  "name": "lifeos",
+  "version": "0.1.0",
   "main": "index.ts",
   "dependencies": {
     "@expo-google-fonts/bricolage-grotesque": "^0.4.1",
     "@expo-google-fonts/figtree": "^0.4.1",
     "@expo-google-fonts/jetbrains-mono": "^0.4.1",
+    "@expo/vector-icons": "^15.1.1",
     "expo": "~58.1.1",
     "expo-audio": "~58.0.12",
     "expo-calendar": "~58.0.8",
@@ -26,6 +27,7 @@
     "expo-splash-screen": "~58.0.15",
     "expo-sqlite": "~58.0.18",
     "expo-status-bar": "~58.0.5",
+    "expo-system-ui": "~58.0.7",
     "expo-task-manager": "~58.0.15",
     "react": "19.3.0",
     "react-dom": "^19.3.0",
@@ -44,9 +46,10 @@
   },
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
-    "web": "expo start --web"
+    "android": "expo run:android",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --experimental-strip-types src/lib/*.test.ts",
+    "prebuild": "expo prebuild --platform android --clean"
   },
   "private": true
 }

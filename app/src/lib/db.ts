@@ -1,0 +1,127 @@
+import * as SQLite from "expo-sqlite";
+import type { Card, Item } from "./types";
+
+/**
+ * The phone's own copy: chat history, the offline outbox, a cache of items for the Lists tab,
+ * and the last Today/Week payloads so the app opens instantly and works on a plane.
+ */
+let db: SQLite.SQLiteDatabase | null = null;
+
+export function local(): SQLite.SQLiteDatabase {
+  if (!db) {
+    db = SQLite.openDatabaseSync("lifeos.db");
+    db.execSync(`
+      pragma journal_mode = wal;
+      create table if not exists outbox (
+        id text primary key, op text not null, payload text not null, created_at text not null,
+        attempts integer not null default 0, next_at integer not null default 0, last_error text
+      );
+      create table if not exists chat (
+        id text primary key, role text not null, kind text not null, text text, transcript text,
+        image_uris text, audio_uri text, cards text, reply text, capture_id text,
+        state text not null default 'sent', undone integer not null default 0, created_at text not null
+      );
+      create index if not exists chat_time on chat (created_at);
+      create table if not exists items (id text primary key, list text, status text, json text not null, updated_at text not null);
+      create index if not exists items_list on items (list);
+      create table if not exists kv (key text primary key, value text not null);
+    `);
+  }
+  return db;
+}
+
+// ---------- key/value cache ----------
+export function getKv<T>(key: string): T | null {
+  const row = local().getFirstSync<{ value: string }>("select value from kv where key = ?", [key]);
+  return row ? (JSON.parse(row.value) as T) : null;
+}
+export function setKv(key: string, value: unknown) {
+  local().runSync("insert or replace into kv (key, value) values (?, ?)", [key, JSON.stringify(value)]);
+}
+
+// ---------- items cache ----------
+export function cacheItems(items: Item[]) {
+  const d = local();
+  d.withTransactionSync(() => {
+    for (const i of items) {
+      if (i.deleted_at) d.runSync("delete from items where id = ?", [i.id]);
+      else d.runSync("insert or replace into items (id, list, status, json, updated_at) values (?,?,?,?,?)",
+        [i.id, i.list, i.status, JSON.stringify(i), i.updated_at]);
+    }
+  });
+}
+export function cachedItems(list?: string): Item[] {
+  const rows = list
+    ? local().getAllSync<{ json: string }>("select json from items where list = ? order by updated_at desc", [list])
+    : local().getAllSync<{ json: string }>("select json from items order by updated_at desc");
+  return rows.map((r) => JSON.parse(r.json) as Item);
+}
+export function cachedItem(id: string): Item | null {
+  const r = local().getFirstSync<{ json: string }>("select json from items where id = ?", [id]);
+  return r ? (JSON.parse(r.json) as Item) : null;
+}
+export function patchCachedItem(item: Item) { cacheItems([item]); }
+export function removeCachedItem(id: string) { local().runSync("delete from items where id = ?", [id]); }
+
+// ---------- chat ----------
+export interface ChatRow {
+  id: string; role: "me" | "magnus"; kind: string; text: string | null; transcript: string | null;
+  imageUris: string[]; audioUri: string | null; cards: Card[]; reply: string | null; captureId: string | null;
+  state: "queued" | "sending" | "sent" | "failed"; undone: boolean; createdAt: string;
+}
+type ChatDb = { id: string; role: string; kind: string; text: string | null; transcript: string | null; image_uris: string | null;
+  audio_uri: string | null; cards: string | null; reply: string | null; capture_id: string | null; state: string; undone: number; created_at: string };
+
+const toChat = (r: ChatDb): ChatRow => ({
+  id: r.id, role: r.role as ChatRow["role"], kind: r.kind, text: r.text, transcript: r.transcript,
+  imageUris: r.image_uris ? JSON.parse(r.image_uris) : [], audioUri: r.audio_uri, cards: r.cards ? JSON.parse(r.cards) : [],
+  reply: r.reply, captureId: r.capture_id, state: r.state as ChatRow["state"], undone: !!r.undone, createdAt: r.created_at,
+});
+
+export function chatRows(limit = 200): ChatRow[] {
+  return local().getAllSync<ChatDb>("select * from (select * from chat order by created_at desc limit ?) order by created_at asc", [limit]).map(toChat);
+}
+export function putChat(row: Partial<ChatRow> & { id: string; role: ChatRow["role"]; kind: string; createdAt: string }) {
+  local().runSync(
+    `insert into chat (id, role, kind, text, transcript, image_uris, audio_uri, cards, reply, capture_id, state, undone, created_at)
+     values (?,?,?,?,?,?,?,?,?,?,?,?,?)
+     on conflict (id) do update set text = coalesce(excluded.text, chat.text), transcript = coalesce(excluded.transcript, chat.transcript),
+       cards = coalesce(excluded.cards, chat.cards), reply = coalesce(excluded.reply, chat.reply),
+       capture_id = coalesce(excluded.capture_id, chat.capture_id), state = excluded.state, undone = max(excluded.undone, chat.undone)`,
+    [row.id, row.role, row.kind, row.text ?? null, row.transcript ?? null, row.imageUris?.length ? JSON.stringify(row.imageUris) : null,
+     row.audioUri ?? null, row.cards ? JSON.stringify(row.cards) : null, row.reply ?? null, row.captureId ?? null,
+     row.state ?? "sent", row.undone ? 1 : 0, row.createdAt],
+  );
+}
+export function updateChat(id: string, patch: Partial<Pick<ChatRow, "state" | "cards" | "reply" | "transcript" | "captureId" | "undone">>) {
+  const sets: string[] = []; const vals: (string | number | null)[] = [];
+  if (patch.state) { sets.push("state = ?"); vals.push(patch.state); }
+  if (patch.cards) { sets.push("cards = ?"); vals.push(JSON.stringify(patch.cards)); }
+  if (patch.reply !== undefined) { sets.push("reply = ?"); vals.push(patch.reply); }
+  if (patch.transcript !== undefined) { sets.push("transcript = ?"); vals.push(patch.transcript); }
+  if (patch.captureId !== undefined) { sets.push("capture_id = ?"); vals.push(patch.captureId); }
+  if (patch.undone !== undefined) { sets.push("undone = ?"); vals.push(patch.undone ? 1 : 0); }
+  if (!sets.length) return;
+  local().runSync(`update chat set ${sets.join(", ")} where id = ?`, [...vals, id]);
+}
+
+// ---------- outbox ----------
+export interface OutboxRow { id: string; op: string; payload: string; created_at: string; attempts: number; next_at: number; last_error: string | null }
+export function enqueue(id: string, op: string, payload: unknown) {
+  local().runSync("insert or ignore into outbox (id, op, payload, created_at) values (?,?,?,?)", [id, op, JSON.stringify(payload), new Date().toISOString()]);
+}
+export function dueOutbox(now = Date.now()): OutboxRow[] {
+  return local().getAllSync<OutboxRow>("select * from outbox where next_at <= ? order by created_at", [now]);
+}
+export function outboxCount(): number {
+  return local().getFirstSync<{ n: number }>("select count(*) as n from outbox")?.n ?? 0;
+}
+export function outboxDone(id: string) { local().runSync("delete from outbox where id = ?", [id]); }
+export function outboxFailed(id: string, attempts: number, nextAt: number, error: string) {
+  local().runSync("update outbox set attempts = ?, next_at = ?, last_error = ? where id = ?", [attempts, nextAt, error, id]);
+}
+export function outboxRetryNow() { local().runSync("update outbox set next_at = 0"); }
+
+export function wipeLocal() {
+  local().execSync("delete from outbox; delete from chat; delete from items; delete from kv;");
+}

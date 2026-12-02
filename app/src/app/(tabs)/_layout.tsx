@@ -1,0 +1,58 @@
+import Feather from "@expo/vector-icons/Feather";
+import { router, useLocalSearchParams, usePathname } from "expo-router";
+import { BottomTabBar, Tabs } from "expo-router/js-tabs";
+import React, { useEffect, useRef } from "react";
+import { KeyboardAvoidingView, Platform, View } from "react-native";
+import { CaptureBar, type CaptureBarHandle } from "../../components/CaptureBar";
+import { OfflineBanner } from "../../components/OfflineBanner";
+import { font, useTheme } from "../../lib/theme";
+
+/** Today · Chat · Lists · Week, with the capture bar sitting on top of the tab bar on every tab. */
+export default function TabsLayout() {
+  const t = useTheme();
+  const bar = useRef<CaptureBarHandle>(null);
+  const params = useLocalSearchParams<{ capture?: string }>();
+  const path = usePathname();
+
+  // Widget and notification deep links: lifeos://chat?capture=voice|text|photo
+  useEffect(() => {
+    if (!params.capture) return;
+    const id = setTimeout(() => {
+      if (params.capture === "voice") bar.current?.startVoice();
+      else if (params.capture === "photo") bar.current?.photo();
+      else bar.current?.focusText();
+      router.setParams({ capture: undefined });
+    }, 350);
+    return () => clearTimeout(id);
+  }, [params.capture]);
+
+  const icon = (name: React.ComponentProps<typeof Feather>["name"]) =>
+    ({ color, size }: { color: unknown; size: number }) => <Feather name={name} color={color as string} size={size - 2} />;
+
+  return (
+    <Tabs
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: t.ink,
+        tabBarInactiveTintColor: t.muted,
+        tabBarStyle: { backgroundColor: t.bg, borderTopColor: t.line, height: 64, paddingTop: 6 },
+        tabBarLabelStyle: { fontFamily: font.bodyMedium, fontSize: 12 },
+        sceneStyle: { backgroundColor: t.bg },
+      }}
+      tabBar={(props) => (
+        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined}>
+          <View>
+            <OfflineBanner />
+            <CaptureBar ref={bar} onSent={() => { if (!path.startsWith("/chat")) router.navigate("/chat"); }} />
+            <BottomTabBar {...props} />
+          </View>
+        </KeyboardAvoidingView>
+      )}
+    >
+      <Tabs.Screen name="today" options={{ title: "Today", tabBarIcon: icon("sun") }} />
+      <Tabs.Screen name="chat" options={{ title: "Chat", tabBarIcon: icon("message-circle") }} />
+      <Tabs.Screen name="lists" options={{ title: "Lists", tabBarIcon: icon("bookmark") }} />
+      <Tabs.Screen name="week" options={{ title: "Week", tabBarIcon: icon("calendar") }} />
+    </Tabs>
+  );
+}

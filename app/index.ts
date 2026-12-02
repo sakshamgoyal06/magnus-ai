@@ -1,8 +1,9 @@
-import { registerRootComponent } from 'expo';
+// Entry. Headless pieces register first (they run with the app closed), then the router.
+import { registerWidgetTaskHandler } from "react-native-android-widget";
+import "./src/lib/background";
+import "./src/lib/places";
+import { widgetTaskHandler } from "./src/widgets/handler";
 
-import App from './App';
+registerWidgetTaskHandler(widgetTaskHandler);
 
-// registerRootComponent calls AppRegistry.registerComponent('main', () => App);
-// It also ensures that whether you load the app in Expo Go or in a native build,
-// the environment is set up appropriately
-registerRootComponent(App);
+import "expo-router/entry";

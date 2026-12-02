@@ -1,0 +1,124 @@
+import * as Notifications from "expo-notifications";
+import { Platform } from "react-native";
+import { snoozeTime } from "./logic";
+import type { Item, Season } from "./types";
+
+/**
+ * Local notifications: reminders with Done / Snooze 1h / Tonight / Tomorrow, the morning brief,
+ * the 2-minute shutdown, the Sunday review and the Pomodoro bell. All scheduled on the phone, so
+ * they fire with no signal.
+ */
+export const CH = { reminders: "reminders", rhythm: "rhythm", focus: "focus" } as const;
+export const CAT_REMINDER = "reminder";
+
+export async function setupNotifications() {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
+  });
+  if (Platform.OS === "android") {
+    await Notifications.setNotificationChannelAsync(CH.reminders, {
+      name: "Reminders", importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 200, 120, 200], lightColor: "#1F9D6B",
+    });
+    await Notifications.setNotificationChannelAsync(CH.rhythm, { name: "Morning brief and shutdown", importance: Notifications.AndroidImportance.DEFAULT });
+    await Notifications.setNotificationChannelAsync(CH.focus, { name: "Pomodoro", importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 400, 200, 400] });
+  }
+  await Notifications.setNotificationCategoryAsync(CAT_REMINDER, [
+    { identifier: "done", buttonTitle: "Done", options: { opensAppToForeground: false } },
+    { identifier: "hour", buttonTitle: "Snooze 1h", options: { opensAppToForeground: false } },
+    { identifier: "tonight", buttonTitle: "Tonight", options: { opensAppToForeground: false } },
+    { identifier: "tomorrow", buttonTitle: "Tomorrow", options: { opensAppToForeground: false } },
+  ]);
+}
+
+export async function askNotificationPermission(): Promise<boolean> {
+  const cur = await Notifications.getPermissionsAsync();
+  if (cur.granted) return true;
+  const r = await Notifications.requestPermissionsAsync();
+  return r.granted;
+}
+
+const reminderId = (itemId: string) => `item:${itemId}`;
+
+export async function scheduleReminder(item: Pick<Item, "id" | "title" | "remind_at" | "pillar" | "original_text">, at?: Date) {
+  const when = at ?? (item.remind_at ? new Date(item.remind_at) : null);
+  if (!when || when.getTime() < Date.now() + 5_000) return;
+  await Notifications.cancelScheduledNotificationAsync(reminderId(item.id)).catch(() => {});
+  await Notifications.scheduleNotificationAsync({
+    identifier: reminderId(item.id),
+    content: {
+      title: item.title,
+      body: item.original_text && item.original_text !== item.title ? item.original_text : "Reminder",
+      data: { itemId: item.id, title: item.title, url: `lifeos://item/${item.id}` },
+      categoryIdentifier: CAT_REMINDER,
+    },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: when, channelId: CH.reminders },
+  });
+}
+
+export async function cancelReminder(itemId: string) {
+  await Notifications.cancelScheduledNotificationAsync(reminderId(itemId)).catch(() => {});
+}
+
+/** Make the phone's scheduled reminders match the server: add missing ones, drop ones for closed items. */
+export async function reconcileReminders(items: Item[]) {
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  const have = new Set(scheduled.map((n) => n.identifier).filter((id) => id.startsWith("item:")));
+  const want = new Set<string>();
+  for (const i of items) {
+    if (i.deleted_at || !["active", "doing"].includes(i.status) || !i.remind_at) continue;
+    if (new Date(i.remind_at).getTime() < Date.now()) continue;
+    want.add(reminderId(i.id));
+    if (!have.has(reminderId(i.id))) await scheduleReminder(i);
+  }
+  for (const id of have) if (!want.has(id)) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+}
+
+export async function snoozeReminder(itemId: string, title: string, choice: "hour" | "tonight" | "tomorrow", briefTime?: string) {
+  const at = snoozeTime(choice, new Date(), briefTime);
+  await scheduleReminder({ id: itemId, title, remind_at: at.toISOString(), pillar: null, original_text: null }, at);
+  return at;
+}
+
+/** Morning brief, 2-minute shutdown and Sunday review, from the season's day times. */
+export async function scheduleRhythm(season: Pick<Season, "day"> | null) {
+  const day = season?.day ?? { brief: "07:30", shutdown: "21:30", wake: "06:30", workStart: "10:00", workEnd: "19:00" };
+  for (const id of ["rhythm:brief", "rhythm:shutdown", "rhythm:review"]) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+  const [bh, bm] = day.brief.split(":").map(Number);
+  const [sh, sm] = day.shutdown.split(":").map(Number);
+  await Notifications.scheduleNotificationAsync({
+    identifier: "rhythm:brief",
+    content: { title: "Your day is ready", body: "One tap to see focus, calendar and reminders.", data: { url: "lifeos://today?brief=1" } },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: bh ?? 7, minute: bm ?? 30, channelId: CH.rhythm },
+  });
+  await Notifications.scheduleNotificationAsync({
+    identifier: "rhythm:shutdown",
+    content: { title: "2-minute shutdown", body: "Close loops, pick tomorrow's first thing, and stop.", data: { url: "lifeos://shutdown" } },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: sh ?? 21, minute: sm ?? 30, channelId: CH.rhythm },
+  });
+  await Notifications.scheduleNotificationAsync({
+    identifier: "rhythm:review",
+    content: { title: "Sunday review", body: "Ten cards, five minutes. Keep, move or let go.", data: { url: "lifeos://review" } },
+    // weekday: 1 = Sunday
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday: 1, hour: 18, minute: 0, channelId: CH.rhythm },
+  });
+}
+
+export async function scheduleFocusBell(endsAt: Date, kind: "focus" | "short_break" | "long_break", title: string | null) {
+  await Notifications.cancelScheduledNotificationAsync("focus:bell").catch(() => {});
+  await Notifications.scheduleNotificationAsync({
+    identifier: "focus:bell",
+    content: {
+      title: kind === "focus" ? "Round done. Take 5." : "Break's over",
+      body: kind === "focus" ? (title ? `Nice work on ${title}.` : "Nice work.") : "Ready for the next round?",
+      data: { url: "lifeos://focus" },
+    },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: endsAt, channelId: CH.focus },
+  });
+}
+export async function cancelFocusBell() {
+  await Notifications.cancelScheduledNotificationAsync("focus:bell").catch(() => {});
+}
+
+export async function notifyNow(title: string, body: string, url?: string) {
+  await Notifications.scheduleNotificationAsync({ content: { title, body, data: url ? { url } : {} }, trigger: null });
+}

@@ -1,0 +1,221 @@
+import Feather from "@expo/vector-icons/Feather";
+import { router, useLocalSearchParams } from "expo-router";
+import React, { useCallback, useEffect, useState } from "react";
+import { Alert, Linking, Pressable, View } from "react-native";
+import { ItemRow } from "../../components/ItemRow";
+import { Body, Button, Card, Chip, Field, H1, Label, Muted, PillarDot, ProgressBar, Row, Screen, Sheet } from "../../components/ui";
+import { dropItem, editItem, logProgress, markDone, moveToSomeday, pauseItem, reopenItem, resumeItem, startItem } from "../../lib/actions";
+import { api } from "../../lib/api";
+import { emit, useTopic } from "../../lib/bus";
+import { cachedItem, patchCachedItem, removeCachedItem } from "../../lib/db";
+import { addDaysYmd, atTime, snoozeTime, whenLabel, ymd } from "../../lib/logic";
+import { cancelReminder, scheduleReminder } from "../../lib/notify";
+import { PILLAR_LABEL, PILLARS, useTheme } from "../../lib/theme";
+import { LIST_META, PAUSE_LABEL, type Item, type PauseReason, type Rating, type ResumeTrigger } from "../../lib/types";
+
+export default function ItemScreen() {
+  const t = useTheme();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  useTopic("items");
+  const [item, setItem] = useState<Item | null>(() => cachedItem(id));
+  const [children, setChildren] = useState<Item[]>([]);
+  const [title, setTitle] = useState(item?.title ?? "");
+  const [notes, setNotes] = useState(item?.notes ?? "");
+  const [sheet, setSheet] = useState<null | "pause" | "done" | "when" | "more">(null);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await api.item(id);
+      patchCachedItem(r.item);
+      setItem(r.item); setChildren(r.children);
+      setTitle(r.item.title); setNotes(r.item.notes ?? "");
+    } catch { /* offline: cached copy */ }
+  }, [id]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { const c = cachedItem(id); if (c) setItem(c); }, [id, sheet]);
+
+  if (!item) return <Screen><Header /><Muted>Loading…</Muted></Screen>;
+
+  const color = item.pillar ? t.pillar[item.pillar] : t.muted;
+  const listMeta = item.list ? LIST_META[item.list] : null;
+  const isList = !!item.list;
+  const p = item.progress;
+  const when = whenLabel(item, new Date());
+
+  async function saveText() {
+    const patch: Record<string, unknown> = {};
+    if (title.trim() && title.trim() !== item!.title) patch.title = title.trim();
+    if ((notes || null) !== (item!.notes || null)) patch.notes = notes || null;
+    if (!Object.keys(patch).length) return;
+    patchCachedItem({ ...item!, title: (patch.title as string) ?? item!.title, notes: notes || null });
+    await editItem(item!.id, patch);
+  }
+  async function act(fn: () => Promise<void>) { await fn(); await load(); setSheet(null); }
+
+  async function remove() {
+    await api.deleteItem(item!.id).catch(() => {});
+    removeCachedItem(item!.id);
+    void cancelReminder(item!.id);
+    emit("items", "today");
+    router.back();
+    Alert.alert("Deleted", item!.title, [{ text: "Undo", onPress: () => void api.restoreItem(item!.id).then(() => emit("items", "today")) }, { text: "OK" }]);
+  }
+
+  async function setWhen(kind: "today" | "tomorrow" | "week" | "clearDue" | "hour" | "tonight" | "morning" | "clearRemind") {
+    const now = new Date();
+    if (kind === "today" || kind === "tomorrow" || kind === "week" || kind === "clearDue") {
+      const due = kind === "clearDue" ? null : addDaysYmd(ymd(now), kind === "today" ? 0 : kind === "tomorrow" ? 1 : 7);
+      await editItem(item!.id, { dueDate: due });
+    } else if (kind === "clearRemind") {
+      await editItem(item!.id, { remindAt: null });
+      void cancelReminder(item!.id);
+    } else {
+      const at = kind === "hour" ? snoozeTime("hour", now) : kind === "tonight" ? snoozeTime("tonight", now) : atTime(now, "09:00", 1);
+      await editItem(item!.id, { remindAt: at.toISOString() });
+      void scheduleReminder({ ...item!, remind_at: at.toISOString() });
+    }
+    await load(); setSheet(null);
+  }
+
+  return (
+    <Screen header={<Header />}>
+      <Row><PillarDot pillar={item.pillar} size={10} /><Label>{[listMeta?.label ?? item.type.replace("_", " "), item.pillar ? PILLAR_LABEL[item.pillar] : null, item.status !== "active" ? item.status : null].filter(Boolean).join(" · ")}</Label></Row>
+      <Field value={title} onChangeText={setTitle} onBlur={() => void saveText()} multiline style={{ fontSize: 22, fontFamily: "BricolageGrotesque_600SemiBold", borderWidth: 0, paddingHorizontal: 0, backgroundColor: "transparent" }} />
+      {item.original_text && item.original_text !== item.title ? (
+        <Card><Label>In your words</Label><Body>{item.original_text}</Body></Card>
+      ) : null}
+
+      {p && (p.total || p.stage || p.current != null) ? (
+        <Card edge={color}>
+          <Label>Progress</Label>
+          {p.total ? <><Body>{p.current ?? 0} of {p.total}{p.unit ? ` ${p.unit}` : ""}</Body><ProgressBar value={(p.current ?? 0) / p.total} color={color} /></> : null}
+          {p.stage ? <Body>{p.stage}</Body> : null}
+          <Row gap={8}>
+            {[1, 5, 10].map((n) => <Button key={n} small kind="secondary" title={`+${n}`} onPress={() => void act(() => logProgress(item.id, { add: n }))} />)}
+          </Row>
+        </Card>
+      ) : null}
+
+      <Card>
+        <Row style={{ justifyContent: "space-between" }}>
+          <View style={{ flex: 1 }}><Label>When</Label><Body>{when ?? "No date"}{item.someday ? " · Someday" : ""}</Body></View>
+          <Button small kind="secondary" title="Change" onPress={() => setSheet("when")} />
+        </Row>
+        {item.person ? <Body>With {item.person}</Body> : null}
+        {item.place ? <Body>At {item.place}</Body> : null}
+        {item.status === "paused" ? <Muted>Paused: {item.pause_reason ? PAUSE_LABEL[item.pause_reason] : ""}{item.pause_note ? ` · ${item.pause_note}` : ""}{resumeText(item.resume_trigger)}</Muted> : null}
+        {item.fit?.minutes || item.fit?.energy || item.fit?.with ? <Muted>{[item.fit.minutes ? `${item.fit.minutes} min` : null, item.fit.energy ? `${item.fit.energy} energy` : null, item.fit.with ? `with ${item.fit.with}` : null, item.fit.where].filter(Boolean).join(" · ")}</Muted> : null}
+        {item.url ? (
+          <Pressable onPress={() => void Linking.openURL(item.url!)}><Row><Feather name="external-link" size={14} color={t.ink} /><Body numberOfLines={1} style={{ textDecorationLine: "underline", flex: 1 }}>{item.source_detail ?? item.url}</Body></Row></Pressable>
+        ) : null}
+        {item.rating ? <Muted>Rated: {item.rating === "loved" ? "Loved it" : item.rating === "fine" ? "It was fine" : "Not for me"}</Muted> : null}
+      </Card>
+
+      <Field label="Notes" value={notes} onChangeText={setNotes} onBlur={() => void saveText()} placeholder="Anything to remember" multiline />
+
+      <View style={{ gap: 8 }}>
+        {item.status === "active" ? (
+          <Row gap={8}>
+            <Button title={isList ? `Start ${listMeta?.verb.toLowerCase() ?? ""}` : "Start"} kind="secondary" style={{ flex: 1 }} onPress={() => void act(() => startItem(item.id))} />
+            <Button title="Done" style={{ flex: 1 }} onPress={() => (isList ? setSheet("done") : void act(() => markDone(item)))} />
+          </Row>
+        ) : null}
+        {item.status === "doing" ? (
+          <Row gap={8}>
+            <Button title="Pause" kind="secondary" style={{ flex: 1 }} onPress={() => setSheet("pause")} />
+            <Button title="Done" style={{ flex: 1 }} onPress={() => (isList ? setSheet("done") : void act(() => markDone(item)))} />
+          </Row>
+        ) : null}
+        {item.status === "paused" ? <Button title="Resume" onPress={() => void act(() => resumeItem(item.id))} /> : null}
+        {item.status === "done" || item.status === "dropped" ? <Button title="Reopen" kind="secondary" onPress={() => void act(() => reopenItem(item.id))} /> : null}
+        {item.status === "active" || item.status === "doing" ? (
+          <Row gap={8}>
+            {item.status === "active" ? <Button small kind="ghost" title="Pause" onPress={() => setSheet("pause")} /> : null}
+            <Button small kind="ghost" title={item.someday ? "Back to active" : "Someday"} onPress={() => void act(() => moveToSomeday(item.id, !item.someday))} />
+            <Button small kind="ghost" title="Let go" onPress={() => void act(() => dropItem(item.id))} />
+            <Button small kind="ghost" title="Focus" onPress={() => router.push({ pathname: "/focus", params: { itemId: item.id } })} />
+          </Row>
+        ) : null}
+        <Button small kind="ghost" title="Pillar / delete…" onPress={() => setSheet("more")} />
+      </View>
+
+      {children.length ? (
+        <View style={{ gap: 4 }}>
+          <Label>{item.list === "poetry" ? "Lines and drafts" : "Inside"}</Label>
+          <Card>{children.map((c) => <ItemRow key={c.id} item={c} />)}</Card>
+        </View>
+      ) : null}
+
+      <PauseSheet open={sheet === "pause"} onClose={() => setSheet(null)} person={item.person}
+        onPause={(r, note, resume) => void act(() => pauseItem(item.id, r, note, resume))} />
+      <Sheet visible={sheet === "done"} onClose={() => setSheet(null)} title="How was it?">
+        {([["loved", "Loved it"], ["fine", "It was fine"], ["not_for_me", "Not for me"]] as [Rating, string][]).map(([r, l]) => (
+          <Button key={r} kind={r === "loved" ? "primary" : "secondary"} title={l} onPress={() => void act(() => markDone(item, r))} />
+        ))}
+        <Muted>Ratings shape your Free time picks.</Muted>
+      </Sheet>
+      <Sheet visible={sheet === "when"} onClose={() => setSheet(null)} title="When">
+        <Label>Due</Label>
+        <Row style={{ flexWrap: "wrap" }}>
+          <Chip label="Today" onPress={() => void setWhen("today")} /><Chip label="Tomorrow" onPress={() => void setWhen("tomorrow")} />
+          <Chip label="Next week" onPress={() => void setWhen("week")} /><Chip label="No date" onPress={() => void setWhen("clearDue")} />
+        </Row>
+        <Label>Remind me</Label>
+        <Row style={{ flexWrap: "wrap" }}>
+          <Chip label="In 1 hour" onPress={() => void setWhen("hour")} /><Chip label="Tonight" onPress={() => void setWhen("tonight")} />
+          <Chip label="Tomorrow 9:00" onPress={() => void setWhen("morning")} /><Chip label="No reminder" onPress={() => void setWhen("clearRemind")} />
+        </Row>
+        <Muted>For an exact time, just say it: “move this to Friday 6pm”.</Muted>
+      </Sheet>
+      <Sheet visible={sheet === "more"} onClose={() => setSheet(null)} title="More">
+        <Label>Pillar</Label>
+        <Row style={{ flexWrap: "wrap" }}>
+          {PILLARS.map((pl) => <Chip key={pl} label={PILLAR_LABEL[pl]} selected={item.pillar === pl} color={t.pillar[pl]} onPress={() => void act(() => editItem(item.id, { pillar: pl }))} />)}
+        </Row>
+        <Button kind="danger" title="Delete" onPress={() => void remove()} />
+      </Sheet>
+    </Screen>
+  );
+}
+
+function resumeText(r: ResumeTrigger | null): string {
+  if (!r) return "";
+  if (r.kind === "date") return ` · back on ${r.on}`;
+  if (r.kind === "person") return ` · back when ${r.who} replies`;
+  return " · back when the mode ends";
+}
+
+function Header() {
+  const t = useTheme();
+  return (
+    <Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
+      <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
+    </Row>
+  );
+}
+
+function PauseSheet({ open, onClose, onPause, person }: { open: boolean; onClose: () => void; person: string | null; onPause: (r: PauseReason, note?: string, resume?: ResumeTrigger) => void }) {
+  const [reason, setReason] = useState<PauseReason>("no_time");
+  const [back, setBack] = useState<"week" | "month" | "person" | "none">("week");
+  const [who, setWho] = useState(person ?? "");
+  const today = ymd(new Date());
+  const resume: ResumeTrigger | undefined = back === "week" ? { kind: "date", on: addDaysYmd(today, 7) }
+    : back === "month" ? { kind: "date", on: addDaysYmd(today, 30) } : back === "person" && who.trim() ? { kind: "person", who: who.trim() } : undefined;
+  return (
+    <Sheet visible={open} onClose={onClose} title="Pause, not fail">
+      <Label>Why</Label>
+      <Row style={{ flexWrap: "wrap" }}>
+        {(["no_time", "waiting_on_someone", "not_the_season", "lost_interest", "blocked"] as PauseReason[]).map((r) => <Chip key={r} label={PAUSE_LABEL[r]} selected={reason === r} onPress={() => setReason(r)} />)}
+      </Row>
+      <Label>Bring it back</Label>
+      <Row style={{ flexWrap: "wrap" }}>
+        <Chip label="In a week" selected={back === "week"} onPress={() => setBack("week")} />
+        <Chip label="In a month" selected={back === "month"} onPress={() => setBack("month")} />
+        <Chip label="When someone replies" selected={back === "person"} onPress={() => setBack("person")} />
+        <Chip label="I'll resume it" selected={back === "none"} onPress={() => setBack("none")} />
+      </Row>
+      {back === "person" ? <Field value={who} onChangeText={setWho} placeholder="Who?" /> : null}
+      <Button title="Pause" onPress={() => onPause(reason, undefined, resume)} />
+    </Sheet>
+  );
+}

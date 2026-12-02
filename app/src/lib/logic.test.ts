@@ -1,0 +1,54 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { backoffMs, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd } from "./logic.ts";
+
+test("pomodoro: short breaks, long break after 4 focus rounds", () => {
+  assert.deepEqual(nextRound("focus", 1), { kind: "short_break", minutes: 5 });
+  assert.deepEqual(nextRound("focus", 4), { kind: "long_break", minutes: 15 });
+  assert.deepEqual(nextRound("short_break", 1), { kind: "focus", minutes: 25 });
+  assert.equal(mmss(25 * 60), "25:00");
+  assert.equal(mmss(61), "01:01");
+});
+
+test("offline queue backs off", () => {
+  assert.equal(backoffMs(1), 5000);
+  assert.equal(backoffMs(99), 600000);
+});
+
+test("calendar conflicts and free minutes", () => {
+  const d = (h: number, m = 0) => new Date(2026, 11, 3, h, m);
+  const ev = [
+    { id: "a", title: "Standup", start: d(10), end: d(10, 30) },
+    { id: "b", title: "Dentist", start: d(10, 15), end: d(11) },
+    { id: "c", title: "Lunch", start: d(13), end: d(14) },
+    { id: "x", title: "Holiday", start: d(0), end: d(23, 59), allDay: true },
+  ];
+  assert.deepEqual(conflicts(ev).map(([a, b]) => a.id + b.id), ["ab"]);
+  assert.equal(minutesFree(ev, d(11, 30), d(21)), 90);
+  assert.equal(minutesFree(ev, d(10, 20), d(21)), 0);
+  assert.equal(minutesFree(ev, d(15), d(21)), 360);
+});
+
+test("snooze", () => {
+  const now = new Date(2026, 11, 3, 14, 0);
+  assert.equal(snoozeTime("tonight", now).getHours(), 20);
+  const late = new Date(2026, 11, 3, 19, 55);
+  assert.equal(snoozeTime("tonight", late).getHours(), 20);
+  assert.equal(snoozeTime("tonight", late).getMinutes(), 55);
+  const t = snoozeTime("tomorrow", now, "07:30");
+  assert.equal(t.getDate(), 4);
+  assert.equal(t.getHours(), 7);
+});
+
+test("share helpers", () => {
+  assert.equal(extractUrl("Watch this: https://youtu.be/abc123."), "https://youtu.be/abc123");
+  assert.equal(sharedAppFromUrl("https://open.spotify.com/track/1"), "Spotify");
+  assert.equal(sharedAppFromUrl("https://www.youtube.com/watch?v=1"), "YouTube");
+});
+
+test("when labels", () => {
+  const now = new Date(2026, 11, 3, 9, 0);
+  assert.equal(whenLabel({ due_date: "2026-12-01", remind_at: null, event_start: null }, now), "Overdue");
+  assert.equal(whenLabel({ due_date: "2026-12-04", remind_at: null, event_start: null }, now), "Tomorrow");
+  assert.equal(addDaysYmd("2026-12-31", 1), "2027-01-01");
+});

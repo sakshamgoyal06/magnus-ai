@@ -1,0 +1,90 @@
+import type { Pillar } from "./theme";
+export type { Pillar };
+
+export const LISTS = ["watch", "songs", "read", "ideas", "poetry", "stories", "travel", "food", "wishlist"] as const;
+export type ListName = (typeof LISTS)[number];
+export type Status = "active" | "doing" | "paused" | "done" | "dropped";
+export type ItemType = "todo" | "reminder" | "event" | "moment" | "shopping" | "list_item" | "idea" | "follow_up" | "decision" | "waiting_on";
+export type ModeKind = "mvd" | "sick" | "crunch" | "away" | "low_mood";
+export type PauseReason = "no_time" | "waiting_on_someone" | "not_the_season" | "lost_interest" | "blocked" | "mode" | "other";
+export type Rating = "loved" | "fine" | "not_for_me";
+
+export interface Progress { current?: number; total?: number; unit?: string; stage?: string }
+export interface Fit { minutes?: number; energy?: "low" | "medium" | "high"; where?: "home" | "out"; with?: string; cost?: string; tags?: string[] }
+export type ResumeTrigger = { kind: "date"; on: string } | { kind: "mode_end"; modeId: string } | { kind: "person"; who: string };
+
+export interface Item {
+  id: string; capture_id: string | null; type: ItemType; list: ListName | null; title: string;
+  original_text: string | null; notes: string | null; pillar: Pillar | null; status: Status; someday: boolean;
+  progress: Progress | null; pause_reason: PauseReason | null; pause_note: string | null; resume_trigger: ResumeTrigger | null;
+  paused_at: string | null; due_date: string | null; remind_at: string | null; event_start: string | null; event_end: string | null;
+  person: string | null; place: string | null; source: string; source_detail: string | null; url: string | null;
+  cover_url: string | null; fit: Fit | null; rating: Rating | null; done_note: string | null; group_id: string | null;
+  parent_id: string | null; goal_id: string | null; moved_count: number; completed_at: string | null;
+  deleted_at: string | null; created_at: string; updated_at: string;
+}
+
+export type Card =
+  | { kind: "saved"; item: Item }
+  | { kind: "duplicate"; item: Item; existing: Item }
+  | { kind: "updated"; item: Item; action: string }
+  | { kind: "mode"; mode: { id: string; kind: ModeKind; ends_on: string; label: string }; pausedCount: number }
+  | { kind: "moment_fallback"; item: Item };
+
+export interface CaptureResult {
+  captureId: string; status: "processed" | "failed"; transcript: string | null; reply: string | null; cards: Card[]; error?: string;
+}
+
+export interface Goal {
+  id: string; pillar: Pillar; title: string; why: string | null; measure: string | null; target: number | null;
+  current: number | null; unit: string | null; due_date: string | null; status: "focus" | "waiting" | "done" | "dropped"; gap?: number;
+}
+
+export interface DayTimes { wake: string; workStart: string; workEnd: string; brief: string; shutdown: string }
+export interface Season {
+  id: string; north_star: string | null; pillar_order: Pillar[];
+  non_negotiables: { title: string; when: string; pillar?: Pillar }[]; joy_picks: string[]; day: DayTimes;
+  set_on: string; review_on: string;
+}
+
+export interface Mode { id: string; kind: ModeKind; starts_on: string; ends_on: string; place: string | null; note: string | null; label: string }
+
+export interface Today {
+  today: string; comingBack: boolean; daysAway: number; healthScore: number | null; dayMode: "push" | "steady" | "recover" | null;
+  planApprovedAt: string | null; mode: Mode | null; mvdStreak: number; northStar: string | null; pillarOrder: Pillar[];
+  focus: Goal[]; focusItems: Item[]; due: Item[]; resumed: Item[]; setupDone: boolean;
+}
+
+export interface WhatNowPick { item: Item; why: string; kind: "task" | "joy"; lighter: boolean; minutes: number }
+
+export interface Week {
+  start: string; end: string; coming: Item[]; done: Item[]; waiting: Item[]; someday: Item[]; moved: Item[];
+  focus: { pillar: Pillar | null; minutes: number; rounds: number }[];
+}
+
+export interface Status_ { ok: boolean; today: string; timeZone: string; items: number; imported: number; lists: number; goals: number; setupDone: boolean; speechToText: boolean }
+
+export const LIST_META: Record<ListName, { label: string; pillar: Pillar; verb: string; unit?: string }> = {
+  watch: { label: "Watch", pillar: "joy", verb: "Watching" },
+  songs: { label: "Songs", pillar: "joy", verb: "On repeat" },
+  read: { label: "Read", pillar: "wisdom", verb: "Reading", unit: "pages" },
+  ideas: { label: "Ideas", pillar: "wealth", verb: "Building" },
+  poetry: { label: "Poetry", pillar: "joy", verb: "Writing" },
+  stories: { label: "Stories", pillar: "joy", verb: "Writing" },
+  travel: { label: "Travel", pillar: "joy", verb: "Planning" },
+  food: { label: "Food", pillar: "joy", verb: "Trying" },
+  wishlist: { label: "Wishlist", pillar: "joy", verb: "Saving for" },
+};
+
+export const MODE_META: Record<ModeKind, { label: string; days: number; blurb: string }> = {
+  mvd: { label: "Minimum viable day", days: 1, blurb: "Just today. Three small things, nothing else counts against you." },
+  sick: { label: "Sick", days: 3, blurb: "Health and study todos pause. Rest is the plan." },
+  crunch: { label: "Crunch", days: 5, blurb: "Only work and must-dos show. The rest waits." },
+  away: { label: "Away", days: 3, blurb: "Errands and gym pause. Reminders still come." },
+  low_mood: { label: "Low mood", days: 2, blurb: "Lighter suggestions. Nothing far off nags you." },
+};
+
+export const PAUSE_LABEL: Record<PauseReason, string> = {
+  no_time: "No time right now", waiting_on_someone: "Waiting on someone", not_the_season: "Not the season",
+  lost_interest: "Lost interest", blocked: "Blocked", mode: "Paused by a mode", other: "Other",
+};

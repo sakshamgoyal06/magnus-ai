@@ -1,0 +1,145 @@
+// Pure helpers with no React Native imports, so they run under `node --test`.
+
+/** Offline queue: retry soon, then back off to at most 15 minutes. */
+export function backoffMs(attempts: number): number {
+  const steps = [5_000, 15_000, 60_000, 180_000, 600_000];
+  return steps[Math.min(attempts - 1, steps.length - 1)] ?? 900_000;
+}
+
+// ---------- Pomodoro: 25/5, long break (15) after every 4th focus round ----------
+export type RoundKind = "focus" | "short_break" | "long_break";
+export const POMODORO = { focus: 25, short_break: 5, long_break: 15, roundsBeforeLong: 4 };
+
+export function nextRound(current: RoundKind, focusDone: number): { kind: RoundKind; minutes: number } {
+  if (current === "focus") {
+    const long = focusDone > 0 && focusDone % POMODORO.roundsBeforeLong === 0;
+    const kind: RoundKind = long ? "long_break" : "short_break";
+    return { kind, minutes: POMODORO[kind] };
+  }
+  return { kind: "focus", minutes: POMODORO.focus };
+}
+
+export function mmss(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(totalSeconds));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+// ---------- Time helpers (local time of the phone) ----------
+export function hhmm(d: Date): string {
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+export function atTime(base: Date, time: string, addDays = 0): Date {
+  const [h, m] = time.split(":").map(Number);
+  const d = new Date(base);
+  d.setDate(d.getDate() + addDays);
+  d.setHours(h ?? 0, m ?? 0, 0, 0);
+  return d;
+}
+export function ymd(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+export function addDaysYmd(day: string, n: number): string {
+  const [y, m, d] = day.split("-").map(Number);
+  const dt = new Date(y!, m! - 1, d! + n);
+  return ymd(dt);
+}
+
+/** Snooze choices on a reminder: 1 hour, tonight (20:00, or +1h if it's already evening), tomorrow at the brief time. */
+export function snoozeTime(choice: "hour" | "tonight" | "tomorrow", now: Date, briefTime = "08:00"): Date {
+  if (choice === "hour") return new Date(now.getTime() + 60 * 60_000);
+  if (choice === "tonight") {
+    const t = atTime(now, "20:00");
+    return t.getTime() - now.getTime() > 15 * 60_000 ? t : new Date(now.getTime() + 60 * 60_000);
+  }
+  return atTime(now, briefTime, 1);
+}
+
+// ---------- Calendar ----------
+export interface Span { id: string; title: string; start: Date; end: Date; allDay?: boolean }
+
+/** Pairs of timed events that overlap. All-day events never conflict. */
+export function conflicts(events: Span[]): [Span, Span][] {
+  const timed = events.filter((e) => !e.allDay).sort((a, b) => a.start.getTime() - b.start.getTime());
+  const out: [Span, Span][] = [];
+  for (let i = 0; i < timed.length; i++) {
+    for (let j = i + 1; j < timed.length; j++) {
+      if (timed[j]!.start >= timed[i]!.end) break;
+      out.push([timed[i]!, timed[j]!]);
+    }
+  }
+  return out;
+}
+
+/** Minutes free from now until the next timed event starts (capped at the end of the day). */
+export function minutesFree(events: Span[], now: Date, dayEnd: Date): number {
+  const timed = events.filter((e) => !e.allDay);
+  if (timed.some((e) => e.start <= now && e.end > now)) return 0;
+  const next = timed.filter((e) => e.start > now).sort((a, b) => a.start.getTime() - b.start.getTime())[0];
+  const until = next ? next.start : dayEnd;
+  return Math.max(0, Math.round((until.getTime() - now.getTime()) / 60_000));
+}
+
+export function greeting(now: Date): string {
+  const h = now.getHours();
+  return h < 5 ? "Late night" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+}
+
+/** Short relative label for a due date or reminder, in the phone's time. */
+export function whenLabel(item: { due_date: string | null; remind_at: string | null; event_start: string | null }, now: Date): string | null {
+  const today = ymd(now);
+  const at = item.event_start ?? item.remind_at;
+  if (at) {
+    const d = new Date(at);
+    const day = ymd(d);
+    const t = hhmm(d);
+    if (day === today) return t;
+    if (day === addDaysYmd(today, 1)) return `Tomorrow ${t}`;
+    return `${d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })} ${t}`;
+  }
+  if (item.due_date) {
+    if (item.due_date < today) return "Overdue";
+    if (item.due_date === today) return "Today";
+    if (item.due_date === addDaysYmd(today, 1)) return "Tomorrow";
+    const [y, m, d] = item.due_date.split("-").map(Number);
+    return new Date(y!, m! - 1, d!).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+  }
+  return null;
+}
+
+/** Find a URL in shared text (Share to LifeOS from YouTube, Spotify, Instagram...). */
+export function extractUrl(text: string | null | undefined): string | null {
+  const m = text?.match(/https?:\/\/[^\s<>"']+/);
+  return m ? m[0].replace(/[).,;!?]+$/, "") : null;
+}
+
+/** Guess the app a share came from by its link. */
+export function sharedAppFromUrl(url: string | null): string | null {
+  if (!url) return null;
+  const host = url.replace(/^https?:\/\//, "").split("/")[0]!.replace(/^www\.|^m\./, "");
+  const known: Record<string, string> = {
+    "youtube.com": "YouTube", "youtu.be": "YouTube", "music.youtube.com": "YouTube Music", "open.spotify.com": "Spotify",
+    "instagram.com": "Instagram", "netflix.com": "Netflix", "primevideo.com": "Prime Video", "hotstar.com": "Hotstar",
+    "amazon.in": "Amazon", "amzn.in": "Amazon", "amzn.to": "Amazon", "flipkart.com": "Flipkart", "goodreads.com": "Goodreads",
+    "imdb.com": "IMDb", "letterboxd.com": "Letterboxd", "zomato.com": "Zomato", "swiggy.com": "Swiggy",
+    "maps.app.goo.gl": "Google Maps", "google.com": "Google", "x.com": "X", "twitter.com": "X", "reddit.com": "Reddit",
+  };
+  return known[host] ?? host;
+}
+
+/** Day mode copy, from the health score. */
+export function dayModeCopy(mode: "push" | "steady" | "recover" | null): { label: string; line: string } | null {
+  if (!mode) return null;
+  return {
+    push: { label: "Push", line: "Good energy. Take on the hard thing first." },
+    steady: { label: "Steady", line: "Normal day. Focus items, then the tank." },
+    recover: { label: "Recover", line: "Go easy. Small wins and rest count." },
+  }[mode];
+}
+
+/** Distance in metres between two lat/lng points (for place reminders). */
+export function metres(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const R = 6371e3, toRad = (x: number) => (x * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat), dLng = toRad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}

@@ -10,7 +10,7 @@ import { closeGoal, currentSeason, goalGap, listGoals, saveSeason, setFocus, ups
 import { changeStatus, createItem, getItem, listItems, logProgress, restore, softDelete, updateItem } from "./domain/items.js";
 import { activeMode, endMode, ModeError, MODE_RULES, startMode } from "./domain/modes.js";
 import { StatusError } from "./domain/status.js";
-import { localDate } from "./domain/time.js";
+import { addDays, localDate } from "./domain/time.js";
 import { buildToday, setHealthScore, TAP_SCORES } from "./domain/today.js";
 import {
   Fit, ItemType, ListName, ModeKind, PauseReason, Pillar, Progress, Rating, ResumeTrigger, Status,
@@ -279,6 +279,91 @@ export function createApp(deps: AppDeps) {
       (q.minutesFree == null || (i.fit?.minutes ?? 0) <= q.minutesFree));
     const pick = fits.length ? fits[Math.floor(Math.random() * fits.length)] : null;
     res.json({ pick });
+  }));
+
+  // Chat tab history, newest first. The app also keeps its own copy for offline reading.
+  r.get("/captures", h(async (req, res) => {
+    const q = z.object({ before: z.string().optional(), limit: z.coerce.number().int().min(1).max(200).default(50) }).parse(req.query);
+    const rows = await db.query(
+      `select id, client_id, kind, text, transcript, shared_url, status, reply, result -> 'cards' as cards, undone_at, captured_at
+       from captures where ($1::timestamptz is null or captured_at < $1::timestamptz)
+       order by captured_at desc limit $2`,
+      [q.before ?? null, q.limit],
+    );
+    res.json({ captures: rows });
+  }));
+
+  // Onboarding and Settings: is the server reachable, what came over from Notion, is setup done.
+  r.get("/status", h(async (_req, res) => {
+    const [counts] = await db.query<{ items: number; imported: number; lists: number; goals: number }>(
+      `select (select count(*) from items where deleted_at is null)::int as items,
+              (select count(*) from items where deleted_at is null and source = 'import')::int as imported,
+              (select count(*) from items where deleted_at is null and list is not null)::int as lists,
+              (select count(*) from goals)::int as goals`,
+    );
+    res.json({
+      ok: true, today: today(), timeZone: deps.timeZone, ...counts,
+      setupDone: !!(await currentSeason(db)), speechToText: !!deps.transcriber,
+    });
+  }));
+
+  // Week tab and Sunday review: what's coming in the next 7 days and what got done in the last 7.
+  r.get("/week", h(async (req, res) => {
+    const q = z.object({ start: date.optional() }).parse(req.query);
+    const start = q.start ?? today();
+    const end = addDays(start, 6);
+    const lastWeek = addDays(start, -7);
+    const coming = await db.query(
+      `select * from items where deleted_at is null and status in ('active','doing') and not someday and (
+         (due_date between $1 and $2) or ((remind_at at time zone $3)::date between $1::date and $2::date)
+         or ((event_start at time zone $3)::date between $1::date and $2::date))
+       order by coalesce(event_start, remind_at, due_date::timestamptz)`,
+      [start, end, deps.timeZone],
+    );
+    const done = await db.query(
+      `select * from items where deleted_at is null and status = 'done'
+         and (completed_at at time zone $3)::date between $1::date and $2::date order by completed_at desc`,
+      [lastWeek, addDays(start, -1), deps.timeZone],
+    );
+    const waiting = await db.query(
+      `select * from items where deleted_at is null and status in ('active','doing','paused')
+         and (type = 'waiting_on' or pause_reason = 'waiting_on_someone') order by created_at`,
+    );
+    const someday = await db.query(
+      `select * from items where deleted_at is null and status = 'active' and someday order by updated_at desc limit 30`,
+    );
+    const focus = await db.query<{ pillar: string | null; minutes: number; rounds: number }>(
+      `select pillar, coalesce(sum(actual_minutes), 0)::float as minutes, count(*) filter (where completed)::int as rounds
+       from focus_sessions where kind = 'focus' and (started_at at time zone $3)::date between $1::date and $2::date
+       group by pillar`,
+      [lastWeek, addDays(start, -1), deps.timeZone],
+    );
+    const moved = await db.query(
+      `select * from items where deleted_at is null and status = 'active' and moved_count >= 3 order by moved_count desc limit 10`,
+    );
+    res.json({ start, end, coming, done, waiting, someday, focus, moved });
+  }));
+
+  r.post("/day/approve", h(async (req, res) => {
+    const b = z.object({ plan: z.unknown().optional() }).parse(req.body ?? {});
+    const [row] = await db.query(
+      `insert into day_log (day, plan, approved_at) values ($1, $2::jsonb, now())
+       on conflict (day) do update set plan = coalesce(excluded.plan, day_log.plan), approved_at = now(), updated_at = now()
+       returning *`,
+      [today(), b.plan == null ? null : JSON.stringify(b.plan)],
+    );
+    res.json(row);
+  }));
+
+  // The 2-minute shutdown: one line about the day, kept with the day.
+  r.post("/day/shutdown", h(async (req, res) => {
+    const b = z.object({ note: z.string().max(2000).nullish(), day: date.optional() }).parse(req.body ?? {});
+    const [row] = await db.query(
+      `insert into day_log (day, shutdown_note) values ($1, $2)
+       on conflict (day) do update set shutdown_note = excluded.shutdown_note, updated_at = now() returning *`,
+      [b.day ?? today(), b.note ?? null],
+    );
+    res.json(row);
   }));
 
   app.use("/v1", r);

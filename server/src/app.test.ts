@@ -95,4 +95,28 @@ describe("API", () => {
     await call(`/v1/modes/${m.body.mode.id}/end`, { method: "POST" });
     expect((await call("/v1/today")).body.mode).toBeNull();
   });
+
+  it("chat history, status, week and shutdown", async () => {
+    const form = new FormData();
+    form.append("clientId", "client-0002");
+    form.append("kind", "text");
+    form.append("text", "add past lives to watch");
+    await call("/v1/captures", { method: "POST", body: form });
+    const hist = await call("/v1/captures");
+    expect(hist.body.captures[0].cards[0].item.title).toBe("Past Lives");
+
+    const st = await call("/v1/status");
+    expect(st.body).toMatchObject({ ok: true, items: 1, lists: 1, setupDone: false, speechToText: false });
+
+    await call("/v1/items", { method: "POST", json: { type: "todo", title: "File GST", dueDate: "2026-12-05" } });
+    await call("/v1/items", { method: "POST", json: { type: "waiting_on", title: "Deck from Aman", person: "Aman" } });
+    const week = await call("/v1/week");
+    expect(week.body.coming.map((i: { title: string }) => i.title)).toEqual(["File GST"]);
+    expect(week.body.waiting.map((i: { title: string }) => i.title)).toEqual(["Deck from Aman"]);
+
+    const sd = await call("/v1/day/shutdown", { method: "POST", json: { note: "aaj ka din theek tha" } });
+    expect(sd.body.shutdown_note).toBe("aaj ka din theek tha");
+    const ap = await call("/v1/day/approve", { method: "POST", json: {} });
+    expect(ap.body.approved_at).toBeTruthy();
+  });
 });

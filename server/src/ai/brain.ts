@@ -82,6 +82,11 @@ export interface BrainOutput {
   actions: BrainAction[];
   reply: string | null;
   invalid: number;
+  /** Which tier answered: "code" (no model call) or the model id. Kept with the capture for cost tracking. */
+  model?: string;
+  /** The model declined; the router tries the next tier. */
+  refused?: boolean;
+  usage?: { input: number; output: number; cacheRead: number };
 }
 
 /** The seam the capture pipeline depends on: Claude in production, a fake in tests. */

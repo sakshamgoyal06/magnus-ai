@@ -104,6 +104,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput): Pr
 
   let actions: BrainAction[] = [];
   let reply: string | null = null;
+  let modelInfo: { model: string | null; usage: unknown } = { model: null, usage: null };
   try {
     const out = await deps.brain.process({
       text: words,
@@ -119,6 +120,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput): Pr
     });
     actions = out.actions;
     reply = out.reply;
+    modelInfo = { model: out.model ?? null, usage: out.usage ?? null };
   } catch (err) {
     // Claude unreachable: keep the capture as a failed attempt so the app retries it later.
     const message = err instanceof Error ? err.message : String(err);
@@ -199,7 +201,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput): Pr
 
     await tx.query(
       `update captures set status = 'processed', reply = $2, result = $3::jsonb, error = null where id = $1`,
-      [capture.id, reply, JSON.stringify({ cards, undo })],
+      [capture.id, reply, JSON.stringify({ cards, undo, ...modelInfo })],
     );
   });
 

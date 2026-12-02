@@ -1,4 +1,5 @@
 import { ClaudeBrain } from "./ai/claude.js";
+import { RoutedBrain } from "./ai/router.js";
 import { ElevenLabsTranscriber } from "./ai/transcribe.js";
 import { createApp } from "./app.js";
 import { createPgDb } from "./db/db.js";
@@ -10,7 +11,10 @@ const env = loadEnv();
 const db = createPgDb(env.LIFEOS_DATABASE_URL);
 const app = createApp({
   db,
-  brain: new ClaudeBrain({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_CAPTURE_MODEL, effort: env.LIFEOS_CAPTURE_EFFORT }),
+  brain: new RoutedBrain({
+    fast: new ClaudeBrain({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: env.LIFEOS_CAPTURE_EFFORT }),
+    smart: new ClaudeBrain({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_SMART, effort: env.LIFEOS_CAPTURE_EFFORT }),
+  }),
   transcriber: env.ELEVENLABS_API_KEY ? new ElevenLabsTranscriber(env.ELEVENLABS_API_KEY) : null,
   ownerToken: env.LIFEOS_OWNER_TOKEN,
   timeZone: env.LIFEOS_TZ,

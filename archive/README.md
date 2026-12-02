@@ -6,7 +6,7 @@ Nothing in this folder is built, tested or deployed. It is kept so earlier work 
 |---|---|---|
 | [`python-rebuild/`](python-rebuild/README.md) | The clean-room Python rebuild of Magnus (FastAPI, Telegram `/start`, Supabase). It reached Day 1 of a 21-day plan. | 2 Dec 2026 |
 
-The same code is also frozen at the git tag `archive/python-rebuild-day1`, so `git checkout archive/python-rebuild-day1` gives the repo exactly as it was.
+The same code is also frozen on the branch `archive/python-rebuild-day1` (commit `0baaf1e`), so `git checkout archive/python-rebuild-day1` gives the repo exactly as it was. Full history stays on `main` too.
 
 ## Other places earlier work lives
 

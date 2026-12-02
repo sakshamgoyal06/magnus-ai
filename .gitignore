@@ -1,19 +1,30 @@
+# Secrets
 .env
-__pycache__/
-*.py[cod]
-.DS_Store
-.venv/
-.ruff_cache/
-.pytest_cache/
-.mypy_cache/
-htmlcov/
-.coverage
-*.egg-info/
+.env.*
+!.env.example
+
+# Node / Expo
+node_modules/
 dist/
-build/
-output/
-agent-tools/
+.expo/
+web-build/
+*.tsbuildinfo
+android/
+ios/
+*.apk
+*.aab
+*.keystore
+!debug.keystore
 
 # Supabase CLI local state
 supabase/.temp/
 supabase/.branches/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+
+# Personal data never goes in this public repo
+private/
+exports/

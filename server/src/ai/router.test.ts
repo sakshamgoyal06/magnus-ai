@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import type { Brain, BrainInput, BrainOutput } from "./brain.js";
+import { fastPath } from "./fastpath.js";
+import { RoutedBrain } from "./router.js";
+
+const base: BrainInput = {
+  text: null, images: [], sharedUrl: null, sharedApp: null, now: "Thu 3 Dec 2026, 09:00", today: "2026-12-03",
+  timeZone: "Asia/Kolkata", activeMode: null, openItems: [], poemSeeds: [],
+};
+const at = (text: string, extra: Partial<BrainInput> = {}) => ({ ...base, text, ...extra });
+
+function fake(name: string, out: Partial<BrainOutput> = {}) {
+  const calls: string[] = [];
+  const brain: Brain = { async process(i) { calls.push(i.text ?? ""); return { actions: [], reply: "ok", invalid: 0, model: name, ...out }; } };
+  return { brain, calls };
+}
+
+describe("fast path (no model call)", () => {
+  it("files plain list adds", () => {
+    const r = fastPath(at("add Past Lives to watch"))!;
+    expect(r.model).toBe("code");
+    expect(r.actions[0]).toMatchObject({ tool: "save_item", input: { type: "list_item", list: "watch", title: "Past Lives", pillar: "joy" } });
+    expect(fastPath(at("put Atomic Habits in my reading list"))!.actions[0]!.input).toMatchObject({ list: "read", title: "Atomic Habits", pillar: "wisdom" });
+    expect(fastPath(at("songs: Kesariya"))!.actions[0]!.input).toMatchObject({ list: "songs", title: "Kesariya" });
+    expect(fastPath(at("add a habit tracker app to ideas"))!.actions[0]!.input).toMatchObject({ type: "idea", list: "ideas" });
+  });
+
+  it("splits a shopping line", () => {
+    const r = fastPath(at("buy milk, eggs aur atta"))!;
+    expect(r.actions.map((a) => a.tool === "save_item" && a.input.title)).toEqual(["milk", "eggs", "atta"]);
+    expect(r.actions.every((a) => a.tool === "save_item" && a.input.type === "shopping" && a.input.group === "shopping")).toBe(true);
+  });
+
+  it("leaves anything with time, people, status or media to the model", () => {
+    for (const s of [
+      "remind me to pay rent tomorrow", "add Dune to watch with wife", "kal 6 baje gym", "buy gift for mom",
+      "finished Past Lives, loved it", "add Past Lives to watch tonight", "Reading Atomic Habits, page 120",
+      "mummy ko call karna", "sick till Sunday",
+    ]) expect(fastPath(at(s)), s).toBeNull();
+    expect(fastPath(at("add Dune to watch", { sharedUrl: "https://youtu.be/x" }))).toBeNull();
+    expect(fastPath(at("add Dune to watch", { images: [{ mediaType: "image/jpeg", base64: "x" }] }))).toBeNull();
+  });
+});
+
+describe("router", () => {
+  it("uses no model for simple adds, Haiku for normal captures", async () => {
+    const fast = fake("claude-haiku-5-5"); const smart = fake("claude-sonnet-5-5");
+    const r = new RoutedBrain({ fast: fast.brain, smart: smart.brain });
+    expect((await r.process(at("add Past Lives to watch"))).model).toBe("code");
+    expect((await r.process(at("remind me to pay rent on the 5th"))).model).toBe("claude-haiku-5-5");
+    expect(smart.calls).toHaveLength(0);
+  });
+
+  it("sends long brain dumps and multi-photo captures to Sonnet", async () => {
+    const fast = fake("claude-haiku-5-5"); const smart = fake("claude-sonnet-5-5");
+    const r = new RoutedBrain({ fast: fast.brain, smart: smart.brain });
+    expect((await r.process(at("x ".repeat(400)))).model).toBe("claude-sonnet-5-5");
+    const img = { mediaType: "image/jpeg" as const, base64: "x" };
+    expect((await r.process(at("what's this", { images: [img, img] }))).model).toBe("claude-sonnet-5-5");
+    expect(fast.calls).toHaveLength(0);
+  });
+
+  it("escalates to Sonnet when Haiku's tool calls don't validate or it declines", async () => {
+    const smart = fake("claude-sonnet-5-5");
+    const bad = fake("claude-haiku-5-5", { invalid: 1, usage: { input: 10, output: 5, cacheRead: 0 } });
+    const out = await new RoutedBrain({ fast: bad.brain, smart: smart.brain }).process(at("remind me tomorrow"));
+    expect(out.model).toBe("claude-sonnet-5-5");
+    const refused = fake("claude-haiku-5-5", { refused: true });
+    expect((await new RoutedBrain({ fast: refused.brain, smart: smart.brain }).process(at("x"))).model).toBe("claude-sonnet-5-5");
+  });
+});

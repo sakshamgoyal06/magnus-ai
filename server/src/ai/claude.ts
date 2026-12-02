@@ -154,11 +154,12 @@ export class ClaudeBrain implements Brain {
     if (!parts.length) parts.push("Capture: (photo only)");
     content.push({ type: "text", text: parts.join("\n") });
 
+    // Haiku has no server-side fallback (a fallbacks field is a 400 there); the router escalates instead.
+    const haiku = this.opts.model.startsWith("claude-haiku");
     const response = await this.client.beta.messages.create({
       model: this.opts.model,
       max_tokens: 8000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...(haiku ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
       output_config: { effort: this.opts.effort },
       system: [
         { type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } },
@@ -168,9 +169,13 @@ export class ClaudeBrain implements Brain {
       tool_choice: { type: "auto" },
       messages: [{ role: "user", content }],
     });
+    const usage = {
+      input: response.usage.input_tokens, output: response.usage.output_tokens,
+      cacheRead: response.usage.cache_read_input_tokens ?? 0,
+    };
 
     if (response.stop_reason === "refusal") {
-      return { actions: [], reply: "I couldn't file that one. It's saved as you said it.", invalid: 0 };
+      return { actions: [], reply: "I couldn't file that one. It's saved as you said it.", invalid: 0, refused: true, model: response.model, usage };
     }
     const actions: BrainAction[] = [];
     let invalid = 0;
@@ -184,6 +189,6 @@ export class ClaudeBrain implements Brain {
         texts.push(block.text.trim());
       }
     }
-    return { actions, reply: texts.join("\n") || null, invalid };
+    return { actions, reply: texts.join("\n") || null, invalid, model: response.model, usage };
   }
 }

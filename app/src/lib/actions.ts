@@ -1,0 +1,61 @@
+import { emit } from "./bus";
+import { cachedItem, patchCachedItem } from "./db";
+import { cancelReminder } from "./notify";
+import { syncGeofences } from "./places";
+import { call } from "./sync";
+import type { Item, PauseReason, Rating, ResumeTrigger } from "./types";
+
+/** Item actions used across screens. Optimistic on the phone's cache, queued if offline. */
+function optimistic(id: string, patch: Partial<Item>) {
+  const cur = cachedItem(id);
+  if (cur) patchCachedItem({ ...cur, ...patch, updated_at: new Date().toISOString() });
+  emit("items", "today");
+}
+
+export async function markDone(item: Pick<Item, "id">, rating?: Rating, note?: string) {
+  optimistic(item.id, { status: "done", completed_at: new Date().toISOString(), rating: rating ?? null });
+  void cancelReminder(item.id);
+  await call({ method: "POST", path: `/v1/items/${item.id}/status`, json: { action: "done", rating, note } });
+  emit("today", "items");
+  void syncGeofences();
+}
+export async function startItem(id: string) {
+  optimistic(id, { status: "doing" });
+  await call({ method: "POST", path: `/v1/items/${id}/status`, json: { action: "start" } });
+  emit("today", "items");
+}
+export async function pauseItem(id: string, reason: PauseReason, note?: string, resume?: ResumeTrigger) {
+  optimistic(id, { status: "paused", pause_reason: reason });
+  void cancelReminder(id);
+  await call({ method: "POST", path: `/v1/items/${id}/status`, json: { action: "pause", reason, note, resume } });
+  emit("today", "items");
+}
+export async function resumeItem(id: string) {
+  optimistic(id, { status: "active", pause_reason: null });
+  await call({ method: "POST", path: `/v1/items/${id}/status`, json: { action: "resume" } });
+  emit("today", "items");
+}
+export async function dropItem(id: string, note?: string) {
+  optimistic(id, { status: "dropped" });
+  void cancelReminder(id);
+  await call({ method: "POST", path: `/v1/items/${id}/status`, json: { action: "drop", note } });
+  emit("today", "items");
+}
+export async function reopenItem(id: string) {
+  optimistic(id, { status: "active", completed_at: null });
+  await call({ method: "POST", path: `/v1/items/${id}/status`, json: { action: "reopen" } });
+  emit("today", "items");
+}
+export async function logProgress(id: string, b: { add?: number; set?: number; stage?: string }) {
+  await call({ method: "POST", path: `/v1/items/${id}/progress`, json: b });
+  emit("today", "items");
+}
+export async function editItem(id: string, patch: Record<string, unknown>) {
+  await call({ method: "PATCH", path: `/v1/items/${id}`, json: patch });
+  emit("today", "items");
+}
+export async function moveToSomeday(id: string, someday = true) {
+  optimistic(id, { someday });
+  await call({ method: "PATCH", path: `/v1/items/${id}`, json: { someday } });
+  emit("today", "items", "week");
+}

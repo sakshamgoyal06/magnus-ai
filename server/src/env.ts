@@ -8,7 +8,9 @@ const schema = z.object({
   LIFEOS_OWNER_TOKEN: z.string().min(24, "LIFEOS_OWNER_TOKEN must be at least 24 characters"),
   ANTHROPIC_API_KEY: z.string().optional(),
   ELEVENLABS_API_KEY: z.string().optional(),
-  LIFEOS_CAPTURE_MODEL: z.string().default("claude-opus-5-5"),
+  // Captures go code → Haiku → Sonnet (see ai/router.ts). Opus is not used for captures.
+  LIFEOS_MODEL_FAST: z.string().default("claude-haiku-5-5"),
+  LIFEOS_MODEL_SMART: z.string().default("claude-sonnet-5-5"),
   LIFEOS_CAPTURE_EFFORT: z.enum(["low", "medium", "high"]).default("low"),
   LIFEOS_TZ: z.string().default("Asia/Kolkata"),
   PORT: z.coerce.number().default(8080),

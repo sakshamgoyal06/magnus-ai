@@ -1,0 +1,98 @@
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Brain } from "./ai/brain.js";
+import { createApp } from "./app.js";
+import type { Db } from "./db/db.js";
+import { createTestDb } from "./db/testDb.js";
+import { assertNotHealthDatabase } from "./env.js";
+
+const TOKEN = "test-token-that-is-long-enough-123";
+let db: Db;
+let server: Server;
+let base: string;
+const brain: Brain = {
+  async process(i) {
+    return {
+      invalid: 0, reply: null,
+      actions: [{ tool: "save_item", input: {
+        type: "list_item", title: "Past Lives", list: "watch", original_text: i.text, pillar: null, due_date: null,
+        remind_at: null, event_start: null, event_end: null, person: null, place: null, notes: null, group: null,
+        poem_seed: null, url: null, fit: { minutes: 106, energy: "low", where: "home", with: "wife", cost: null, tags: ["drama"] }, progress: null,
+      } }],
+    };
+  },
+};
+
+async function call(path: string, init: RequestInit & { json?: unknown } = {}) {
+  const headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` };
+  if (init.json !== undefined) headers["content-type"] = "application/json";
+  const res = await fetch(base + path, { ...init, headers: { ...headers, ...(init.headers as Record<string, string>) }, body: init.json !== undefined ? JSON.stringify(init.json) : init.body });
+  return { status: res.status, body: await res.json() as any };
+}
+
+beforeEach(async () => {
+  db = await createTestDb();
+  const app = createApp({ db, brain, transcriber: null, ownerToken: TOKEN, timeZone: "Asia/Kolkata", now: () => new Date("2026-12-03T04:00:00Z") });
+  server = app.listen(0);
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterEach(async () => { server.close(); await db.close(); });
+
+describe("API", () => {
+  it("refuses requests without the owner token", async () => {
+    const res = await fetch(`${base}/v1/today`);
+    expect(res.status).toBe(401);
+  });
+
+  it("refuses to run against the health app's database", () => {
+    expect(() => assertNotHealthDatabase("postgres://x@db.uktsxijrewbqjcjnrfdv.supabase.co/postgres")).toThrow(/health app/);
+  });
+
+  it("captures text via multipart and lists it on the shelf", async () => {
+    const form = new FormData();
+    form.append("clientId", "client-0001");
+    form.append("kind", "text");
+    form.append("text", "add past lives to watch");
+    const cap = await call("/v1/captures", { method: "POST", body: form });
+    expect(cap.status).toBe(200);
+    expect(cap.body.cards[0].item.pillar).toBe("joy");
+    const shelf = await call("/v1/items?list=watch");
+    expect(shelf.body.items).toHaveLength(1);
+    const summary = await call("/v1/lists/summary");
+    expect(summary.body.lists).toEqual([{ list: "watch", want: 1, doing: 0, done_this_year: 0 }]);
+  });
+
+  it("score tap sets the day mode, and What now? returns one pick", async () => {
+    const s = await call("/v1/day/score", { method: "POST", json: { tap: "low" } });
+    expect(s.body.day_mode).toBe("recover");
+    await call("/v1/items", { method: "POST", json: { type: "todo", title: "Call Nani", pillar: "joy", fit: { minutes: 10 } } });
+    const pick = await call("/v1/what-now", { method: "POST", json: { minutesFree: 30 } });
+    expect(pick.body.pick.item.title).toBe("Call Nani");
+  });
+
+  it("goals: one focus per pillar", async () => {
+    const a = await call("/v1/goals", { method: "POST", json: { pillar: "wealth", title: "₹9L liquid by Dec" } });
+    const b = await call("/v1/goals", { method: "POST", json: { pillar: "wealth", title: "₹12L liquid" } });
+    await call(`/v1/goals/${a.body.id}/focus`, { method: "POST" });
+    await call(`/v1/goals/${b.body.id}/focus`, { method: "POST" });
+    const goals = await call("/v1/goals");
+    const focus = goals.body.goals.filter((g: { status: string }) => g.status === "focus");
+    expect(focus.map((g: { title: string }) => g.title)).toEqual(["₹12L liquid"]);
+  });
+
+  it("status changes reject impossible moves with 409", async () => {
+    const item = await call("/v1/items", { method: "POST", json: { type: "todo", title: "x" } });
+    const r = await call(`/v1/items/${item.body.id}/status`, { method: "POST", json: { action: "resume" } });
+    expect(r.status).toBe(409);
+  });
+
+  it("modes: start, show on Today, end", async () => {
+    const m = await call("/v1/modes", { method: "POST", json: { kind: "away", endsOn: "2026-12-07", place: "Goa" } });
+    expect(m.status).toBe(201);
+    const t = await call("/v1/today");
+    expect(t.body.mode.label).toBe("Away");
+    await call(`/v1/modes/${m.body.mode.id}/end`, { method: "POST" });
+    expect((await call("/v1/today")).body.mode).toBeNull();
+  });
+});

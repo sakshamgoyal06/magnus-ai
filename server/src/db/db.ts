@@ -1,0 +1,42 @@
+import postgres from "postgres";
+import { assertNotHealthDatabase } from "../env.js";
+
+/** The one database seam: plain parameterised SQL in, rows out. */
+export interface Db {
+  query<T = Record<string, unknown>>(text: string, params?: unknown[]): Promise<T[]>;
+  transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+}
+
+export function createPgDb(url: string): Db {
+  assertNotHealthDatabase(url);
+  const sql = postgres(url, {
+    max: 5,
+    ssl: url.includes("localhost") ? false : "require",
+    prepare: false,
+    // Dates stay "YYYY-MM-DD" strings, timestamps ISO strings, numerics numbers: the same shapes the app sends.
+    types: {
+      date: { to: 1082, from: [1082], serialize: (x: string) => x, parse: (x: string) => x },
+      timestamptz: {
+        to: 1184, from: [1184, 1114],
+        serialize: (x: string | Date) => (x instanceof Date ? x.toISOString() : x),
+        parse: (x: string) => new Date(x).toISOString(),
+      },
+      numeric: { to: 1700, from: [1700], serialize: (x: number) => String(x), parse: (x: string) => Number(x) },
+    },
+  });
+  const wrap = (s: postgres.Sql | postgres.TransactionSql): Db => ({
+    async query<T>(text: string, params: unknown[] = []) {
+      const rows = await s.unsafe(text, params as never[]);
+      return rows as unknown as T[];
+    },
+    async transaction<T>(fn: (tx: Db) => Promise<T>) {
+      if ("begin" in s) return (await (s as postgres.Sql).begin((tx) => fn(wrap(tx)))) as T;
+      return fn(wrap(s));
+    },
+    async close() {
+      if ("end" in s) await (s as postgres.Sql).end();
+    },
+  });
+  return wrap(sql);
+}

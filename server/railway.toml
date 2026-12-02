@@ -1,0 +1,9 @@
+# Railway service for the LifeOS server. In Railway, set the service's root directory to /server.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+healthcheckPath = "/health"
+healthcheckTimeout = 60
+restartPolicyType = "ON_FAILURE"

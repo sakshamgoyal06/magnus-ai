@@ -1,0 +1,285 @@
+import type { Brain, BrainAction, SaveItem } from "../ai/brain.js";
+import type { Transcriber } from "../ai/transcribe.js";
+import type { Db } from "../db/db.js";
+import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete } from "./items.js";
+import { activeMode, endMode, MODE_RULES, startMode } from "./modes.js";
+import { resumeForPerson } from "./resume.js";
+import { describeNow, localDate } from "./time.js";
+import { LIST_PILLAR, type Item, type ListName } from "./types.js";
+
+export interface CaptureInput {
+  clientId: string;
+  kind: "text" | "voice" | "photo" | "share";
+  text?: string | null;
+  audio?: { data: Buffer; mimeType: string } | null;
+  images?: { data: Buffer; mimeType: string }[];
+  sharedUrl?: string | null;
+  sharedApp?: string | null;
+  capturedAt?: string | null;
+}
+
+/** One action card in the app. Edit opens the item; Undo reverses the whole capture. */
+export type Card =
+  | { kind: "saved"; item: Item }
+  | { kind: "duplicate"; item: Item; existing: Item }
+  | { kind: "updated"; item: Item; action: string }
+  | { kind: "mode"; mode: { id: string; kind: string; ends_on: string; label: string }; pausedCount: number }
+  | { kind: "moment_fallback"; item: Item };
+
+interface UndoStep {
+  op: "delete" | "restore_state" | "end_mode";
+  id: string;
+  state?: Partial<Item>;
+}
+
+export interface CaptureResult {
+  captureId: string;
+  status: "processed" | "failed";
+  transcript: string | null;
+  reply: string | null;
+  cards: Card[];
+  error?: string;
+}
+
+export interface CaptureDeps {
+  db: Db;
+  brain: Brain;
+  transcriber: Transcriber | null;
+  timeZone: string;
+  now?: () => Date;
+}
+
+/**
+ * The capture pipeline. Idempotent on clientId: the app's offline queue may send the same
+ * capture again, and the second call returns the first call's cards without saving twice.
+ * A capture that Claude can't place is still saved, as a moment with the original words.
+ */
+export async function processCapture(deps: CaptureDeps, input: CaptureInput): Promise<CaptureResult> {
+  const { db } = deps;
+  const now = deps.now?.() ?? new Date();
+  const today = localDate(now, deps.timeZone);
+
+  const [existing] = await db.query<{ id: string; status: string; transcript: string | null; reply: string | null; result: { cards: Card[] } | null }>(
+    `select id, status, transcript, reply, result from captures where client_id = $1`,
+    [input.clientId],
+  );
+  if (existing?.status === "processed") {
+    return {
+      captureId: existing.id, status: "processed", transcript: existing.transcript,
+      reply: existing.reply, cards: existing.result?.cards ?? [],
+    };
+  }
+
+  const [capture] = existing
+    ? await db.query<{ id: string }>(`update captures set attempts = attempts + 1 where id = $1 returning id`, [existing.id])
+    : await db.query<{ id: string }>(
+        `insert into captures (client_id, kind, text, shared_url, shared_app, captured_at, attempts)
+         values ($1,$2,$3,$4,$5,coalesce($6::timestamptz, now()),1) returning id`,
+        [input.clientId, input.kind, input.text ?? null, input.sharedUrl ?? null, input.sharedApp ?? null, input.capturedAt ?? null],
+      );
+
+  let transcript: string | null = null;
+  try {
+    if (input.audio) {
+      if (!deps.transcriber) throw new Error("Speech to text is not set up");
+      const t = await deps.transcriber.transcribe(input.audio.data, input.audio.mimeType);
+      transcript = t.text;
+      await db.query(`update captures set transcript = $2, language = $3 where id = $1`, [capture.id, t.text, t.language]);
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await db.query(`update captures set status = 'failed', error = $2 where id = $1`, [capture.id, message]);
+    return { captureId: capture.id, status: "failed", transcript: null, reply: null, cards: [], error: message };
+  }
+
+  const words = [input.text, transcript].filter(Boolean).join("\n") || null;
+  const mode = await activeMode(db, today);
+  const openItems = await db.query<{ id: string; title: string; type: string; list: string | null; status: string }>(
+    `select id, title, type, list, status from items where deleted_at is null and status in ('active','doing','paused')
+     order by updated_at desc limit 150`,
+  );
+  const seeds = await db.query<{ title: string }>(
+    `select title from items where list = 'poetry' and parent_id is null and deleted_at is null order by updated_at desc limit 40`,
+  );
+
+  let actions: BrainAction[] = [];
+  let reply: string | null = null;
+  try {
+    const out = await deps.brain.process({
+      text: words,
+      images: (input.images ?? []).map((i) => ({ mediaType: i.mimeType as "image/jpeg", base64: i.data.toString("base64") })),
+      sharedUrl: input.sharedUrl ?? null,
+      sharedApp: input.sharedApp ?? null,
+      now: describeNow(now, deps.timeZone),
+      today,
+      timeZone: deps.timeZone,
+      activeMode: mode ? `${MODE_RULES[mode.kind].label} until ${mode.ends_on}` : null,
+      openItems,
+      poemSeeds: seeds.map((s) => s.title),
+    });
+    actions = out.actions;
+    reply = out.reply;
+  } catch (err) {
+    // Claude unreachable: keep the capture as a failed attempt so the app retries it later.
+    const message = err instanceof Error ? err.message : String(err);
+    await db.query(`update captures set status = 'failed', error = $2 where id = $1`, [capture.id, message]);
+    return { captureId: capture.id, status: "failed", transcript, reply: null, cards: [], error: message };
+  }
+
+  const source = input.kind === "share" ? "share" : input.kind;
+  const cards: Card[] = [];
+  const undo: UndoStep[] = [];
+  const groupIds = new Map<string, string>();
+
+  await db.transaction(async (tx) => {
+    for (const action of actions) {
+      if (action.tool === "save_item") {
+        const a = action.input;
+        const dup = await findDuplicate(tx, { type: a.type, list: a.list, title: a.title });
+        if (dup) {
+          const kept = await saveFromAction(tx, a, capture.id, source, input, groupIds);
+          // Saved anyway but shown as a duplicate card: Undo removes it, keeping the original.
+          undo.push({ op: "delete", id: kept.id });
+          cards.push({ kind: "duplicate", item: kept, existing: dup });
+          continue;
+        }
+        const item = await saveFromAction(tx, a, capture.id, source, input, groupIds);
+        undo.push({ op: "delete", id: item.id });
+        cards.push({ kind: "saved", item });
+      } else if (action.tool === "update_item") {
+        const a = action.input;
+        const before = await getItem(tx, a.item_id);
+        if (!before) continue;
+        try {
+          let after: Item;
+          if (a.action === "progress") {
+            after = await logProgress(tx, before.id, {
+              add: a.progress_add ?? undefined, set: a.progress_set ?? undefined, stage: a.progress_stage ?? undefined,
+            });
+          } else if (a.action === "pause") {
+            after = await changeStatus(tx, before.id, {
+              action: "pause", reason: a.pause_reason ?? "other", note: a.note ?? undefined,
+              resume: a.resume_on ? { kind: "date", on: a.resume_on }
+                : a.resume_when_person ? { kind: "person", who: a.resume_when_person } : undefined,
+            });
+          } else if (a.action === "done") {
+            after = await changeStatus(tx, before.id, { action: "done", rating: a.rating ?? undefined, note: a.note ?? undefined });
+          } else {
+            after = await changeStatus(tx, before.id, { action: a.action, note: a.note ?? undefined } as never);
+          }
+          undo.push({ op: "restore_state", id: before.id, state: before });
+          cards.push({ kind: "updated", item: after, action: a.action });
+        } catch {
+          // An impossible change (e.g. resume an active item) is skipped, not an error for the person.
+        }
+      } else if (action.tool === "set_mode") {
+        const a = action.input;
+        const r = await startMode(tx, today, a.kind, { endsOn: a.ends_on ?? undefined, place: a.place ?? undefined });
+        undo.push({ op: "end_mode", id: r.mode.id });
+        cards.push({
+          kind: "mode",
+          mode: { id: r.mode.id, kind: r.mode.kind, ends_on: r.mode.ends_on, label: MODE_RULES[r.mode.kind].label },
+          pausedCount: r.pausedIds.length,
+        });
+      }
+    }
+
+    // Nothing filed and nothing answered: never lose the capture.
+    if (!cards.length && !reply && (words || input.images?.length || input.sharedUrl)) {
+      const item = await createItem(tx, {
+        type: "moment", title: (words ?? input.sharedUrl ?? "Photo").slice(0, 120), originalText: words,
+        url: input.sharedUrl ?? null, source, captureId: capture.id,
+      });
+      undo.push({ op: "delete", id: item.id });
+      cards.push({ kind: "moment_fallback", item });
+    }
+
+    // "Aman sent the deck" should bring back items paused until Aman replies.
+    for (const c of cards) if (c.kind === "updated" && c.item.person) await resumeForPerson(tx, c.item.person);
+
+    await tx.query(
+      `update captures set status = 'processed', reply = $2, result = $3::jsonb, error = null where id = $1`,
+      [capture.id, reply, JSON.stringify({ cards, undo })],
+    );
+  });
+
+  return { captureId: capture.id, status: "processed", transcript, reply, cards };
+}
+
+async function saveFromAction(
+  db: Db, a: SaveItem, captureId: string, source: "text" | "voice" | "photo" | "share",
+  input: CaptureInput, groupIds: Map<string, string>,
+): Promise<Item> {
+  let groupId: string | null = null;
+  if (a.group) {
+    if (!groupIds.has(a.group)) groupIds.set(a.group, crypto.randomUUID());
+    groupId = groupIds.get(a.group)!;
+  }
+  let parentId: string | null = null;
+  if (a.list === "poetry" && a.poem_seed) {
+    const [seed] = await db.query<{ id: string }>(
+      `select id from items where list = 'poetry' and parent_id is null and deleted_at is null and lower(title) = lower($1) limit 1`,
+      [a.poem_seed],
+    );
+    parentId = seed?.id ?? (await createItem(db, {
+      type: "list_item", list: "poetry", title: a.poem_seed, pillar: "joy", source, captureId,
+    })).id;
+  }
+  const list = (a.type === "idea" ? "ideas" : a.list) as ListName | null;
+  const fit = a.fit
+    ? Object.fromEntries(Object.entries(a.fit).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length)))
+    : null;
+  const progress = a.progress
+    ? Object.fromEntries(Object.entries(a.progress).filter(([, v]) => v != null))
+    : null;
+  return createItem(db, {
+    type: a.type,
+    title: a.title,
+    list,
+    originalText: a.original_text ?? input.text ?? null,
+    pillar: a.pillar ?? (list ? LIST_PILLAR[list] : null),
+    dueDate: a.due_date,
+    remindAt: a.remind_at,
+    eventStart: a.event_start,
+    eventEnd: a.event_end,
+    person: a.person,
+    place: a.place,
+    notes: a.notes,
+    url: a.url ?? input.sharedUrl ?? null,
+    sourceDetail: input.sharedApp ?? null,
+    fit: fit && Object.keys(fit).length ? fit : null,
+    progress: progress && Object.keys(progress).length ? progress : null,
+    groupId,
+    parentId,
+    source,
+    captureId,
+  });
+}
+
+/** Undo everything one capture did: new items removed, changed items put back, modes ended. */
+export async function undoCapture(db: Db, captureId: string, timeZone: string, now = new Date()): Promise<boolean> {
+  const [cap] = await db.query<{ result: { undo: UndoStep[] } | null; undone_at: string | null }>(
+    `select result, undone_at from captures where id = $1`, [captureId],
+  );
+  if (!cap?.result || cap.undone_at) return false;
+  const today = localDate(now, timeZone);
+  await db.transaction(async (tx) => {
+    for (const step of [...cap.result!.undo].reverse()) {
+      if (step.op === "delete") await softDelete(tx, step.id);
+      else if (step.op === "end_mode") await endMode(tx, step.id, today);
+      else if (step.op === "restore_state" && step.state) {
+        const s = step.state;
+        await tx.query(
+          `update items set status = $2, progress = $3::jsonb, rating = $4, done_note = $5, pause_reason = $6,
+             pause_note = $7, resume_trigger = $8::jsonb, paused_at = $9, completed_at = $10, updated_at = now()
+           where id = $1`,
+          [step.id, s.status, s.progress == null ? null : JSON.stringify(s.progress), s.rating ?? null, s.done_note ?? null,
+           s.pause_reason ?? null, s.pause_note ?? null, s.resume_trigger == null ? null : JSON.stringify(s.resume_trigger),
+           s.paused_at ?? null, s.completed_at ?? null],
+        );
+      }
+    }
+    await tx.query(`update captures set undone_at = now() where id = $1`, [captureId]);
+  });
+  return true;
+}

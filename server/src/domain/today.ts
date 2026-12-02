@@ -1,0 +1,110 @@
+import type { Db } from "../db/db.js";
+import { currentSeason, goalGap, listGoals } from "./goals.js";
+import { activeMode, MODE_RULES, mvdStreak } from "./modes.js";
+import { runResumeTriggers } from "./resume.js";
+import { daysBetween } from "./time.js";
+import type { Item } from "./types.js";
+
+export type DayMode = "push" | "steady" | "recover";
+
+export function dayModeFor(score: number): DayMode {
+  return score >= 75 ? "push" : score >= 50 ? "steady" : "recover";
+}
+
+/** The three-tap fallback when no score came in. */
+export const TAP_SCORES = { good: 80, okay: 62, low: 40 } as const;
+
+export async function setHealthScore(db: Db, day: string, score: number, source: "tap" | "health_app") {
+  const mode = dayModeFor(score);
+  const [row] = await db.query(
+    `insert into day_log (day, health_score, score_source, day_mode) values ($1,$2,$3,$4)
+     on conflict (day) do update set health_score = excluded.health_score, score_source = excluded.score_source,
+       day_mode = excluded.day_mode, updated_at = now()
+     returning *`,
+    [day, score, source, mode],
+  );
+  return row;
+}
+
+/**
+ * Everything the Today tab shows, in one call. Resume triggers run first so items that came back
+ * from a pause show up. After 3+ days away only today is shown: nothing overdue is counted, and
+ * open todos older than the gap move quietly to Someday for the Sunday review.
+ */
+export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata") {
+  const resumed = await runResumeTriggers(db, today);
+
+  const [meta] = await db.query<{ value: { day: string } }>(`select value from app_meta where key = 'last_open'`);
+  const lastOpen = meta?.value.day ?? null;
+  const daysAway = lastOpen ? daysBetween(lastOpen, today) : 0;
+  const comingBack = daysAway >= 3;
+  if (comingBack) {
+    await db.query(
+      `update items set someday = true, updated_at = now()
+       where deleted_at is null and status = 'active' and type in ('todo','follow_up') and due_date < $1`,
+      [today],
+    );
+  }
+  await db.query(
+    `insert into app_meta (key, value) values ('last_open', $1::jsonb)
+     on conflict (key) do update set value = excluded.value, updated_at = now()`,
+    [JSON.stringify({ day: today })],
+  );
+
+  const [log] = await db.query<{ health_score: number | null; day_mode: DayMode | null; approved_at: string | null; plan: unknown }>(
+    `select health_score, day_mode, approved_at, plan from day_log where day = $1`, [today],
+  );
+  const mode = await activeMode(db, today);
+  const season = await currentSeason(db);
+  const goals = await listGoals(db);
+  const focus = goals.filter((g) => g.status === "focus");
+
+  const dueToday = await db.query<Item>(
+    `select * from items where deleted_at is null and status in ('active','doing') and not someday
+       and ((due_date is not null and due_date <= $1) or (remind_at is not null and (remind_at at time zone $2)::date = $1::date))
+       and type <> 'event'
+     order by coalesce(remind_at, due_date::timestamptz)`,
+    [today, timeZone],
+  );
+  const focusItems = await db.query<Item>(
+    `select * from items where deleted_at is null and status in ('active','doing') and not someday
+       and goal_id = any($1) order by status desc, created_at limit 12`,
+    [focus.map((g) => g.id)],
+  );
+  const resumedItems = resumed.length
+    ? await db.query<Item>(`select * from items where id = any($1)`, [resumed])
+    : [];
+
+  return {
+    today,
+    comingBack,
+    daysAway,
+    healthScore: log?.health_score ?? null,
+    dayMode: log?.day_mode ?? null,
+    planApprovedAt: log?.approved_at ?? null,
+    mode: mode ? { ...mode, label: MODE_RULES[mode.kind].label } : null,
+    mvdStreak: await mvdStreak(db, today),
+    northStar: season?.north_star ?? null,
+    pillarOrder: season?.pillar_order ?? ["wealth", "health", "wisdom", "joy"],
+    focus: focus.map((g) => ({ ...g, gap: goalGap(g, today) })),
+    // Max 4 on screen: one per pillar.
+    focusItems: pickOnePerPillar(focusItems),
+    due: comingBack ? dueToday.filter((i) => i.due_date === today || i.remind_at) : dueToday,
+    // Items back from a pause show once, at most 3 at a time.
+    resumed: resumedItems.slice(0, 3),
+    setupDone: !!season,
+  };
+}
+
+function pickOnePerPillar(items: Item[]): Item[] {
+  const seen = new Set<string>();
+  const out: Item[] = [];
+  for (const i of items) {
+    const key = i.pillar ?? "none";
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(i);
+    if (out.length === 4) break;
+  }
+  return out;
+}

@@ -9,6 +9,8 @@ import { runResumeTriggers } from "./domain/resume.js";
 import { localDate } from "./domain/time.js";
 import { loadEnv } from "./env.js";
 import { Google } from "./google/google.js";
+import { ClaudeMail } from "./ai/gmail.js";
+import { syncGmailSpends } from "./domain/spends.js";
 
 const env = loadEnv();
 const db = createPgDb(env.LIFEOS_DATABASE_URL);
@@ -23,7 +25,10 @@ const google = env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.LIFEOS_PU
       tokenKey: env.LIFEOS_TOKEN_KEY, timeZone: env.LIFEOS_TZ,
     })
   : null;
+// Haiku reads the few bank emails code can't, and writes Gmail drafts.
+const mail = new ClaudeMail({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST });
 const app = createApp({
+  mail,
   db,
   brain: new RoutedBrain({
     fast: new ClaudeBrain({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: env.LIFEOS_CAPTURE_EFFORT }),
@@ -51,6 +56,13 @@ async function tick() {
       `insert into job_runs (job, run_on) values ('journal_weekly', $1) on conflict do nothing returning job`, [today],
     );
     if (weekly) await weeklyReflection(db, journaler, today);
+  }
+  // Spends from bank emails, once an hour, when Gmail is connected.
+  if (google && (await google.status()).features.gmail) {
+    const [spends] = await db.query(
+      `insert into job_runs (job, run_on) values ($1, $2) on conflict do nothing returning job`, [`gmail_spends_${hour}`, today],
+    );
+    if (spends) await syncGmailSpends(db, google, mail);
   }
 }
 setInterval(() => { tick().catch((e) => console.error("job failed", e)); }, 10 * 60_000);

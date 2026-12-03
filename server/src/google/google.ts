@@ -11,7 +11,8 @@ import { open, parseKey, seal } from "./crypto.js";
 
 export const FEATURE_SCOPES = {
   basic: ["openid", "https://www.googleapis.com/auth/userinfo.email"],
-  calendar: ["https://www.googleapis.com/auth/calendar.events"],
+  // calendar.app.created lets LifeOS make its own "LifeOS" calendar and manage only the events on it.
+  calendar: ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.app.created"],
   gmail: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"],
   youtube: ["https://www.googleapis.com/auth/youtube"],
   contacts: ["https://www.googleapis.com/auth/contacts.readonly"],
@@ -163,7 +164,32 @@ export class Google {
     return body as T;
   }
 
+  // ---------- ids LifeOS keeps (calendar, playlists, cursors) ----------
+
+  async resource(key: string): Promise<string | null> {
+    const [r] = await this.db.query<{ value: string }>(`select value from google_resources where key = $1`, [key]);
+    return r?.value ?? null;
+  }
+  async setResource(key: string, value: string | null) {
+    if (value == null) { await this.db.query(`delete from google_resources where key = $1`, [key]); return; }
+    await this.db.query(
+      `insert into google_resources (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value, updated_at = now()`,
+      [key, value],
+    );
+  }
+
   // ---------- Calendar ----------
+
+  /** The separate "LifeOS" calendar, made on first use so LifeOS never clutters the main one. */
+  async calendarId(): Promise<string> {
+    const known = await this.resource("calendar");
+    if (known) return known;
+    const cal = await this.api<{ id: string }>("calendar", "https://www.googleapis.com/calendar/v3/calendars", {
+      method: "POST", body: JSON.stringify({ summary: "LifeOS", timeZone: this.cfg.timeZone, description: "Events and reminders added from LifeOS" }),
+    });
+    await this.setResource("calendar", cal.id);
+    return cal.id;
+  }
 
   /** Put an event or reminder on the primary calendar. Reminders become a 15-minute block. */
   async addToCalendar(item: Item): Promise<{ id: string; link: string }> {
@@ -177,8 +203,9 @@ export class Google {
           start: { dateTime: start, timeZone: tz },
           end: { dateTime: item.event_end ?? new Date(Date.parse(start!) + (item.event_start ? 60 : 15) * 60_000).toISOString(), timeZone: tz },
         };
+    const calendarId = await this.calendarId();
     const ev = await this.api<{ id: string; htmlLink: string }>(
-      "calendar", "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+      "calendar", `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`,
       {
         method: "POST",
         body: JSON.stringify({
@@ -196,13 +223,154 @@ export class Google {
 
   async removeFromCalendar(eventId: string) {
     try {
-      await this.api("calendar", `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`, { method: "DELETE" });
+      const calendarId = await this.calendarId();
+      await this.api("calendar", `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`, { method: "DELETE" });
     } catch (e) {
       // Already gone from the calendar is fine.
-      if (!(e instanceof GoogleError && /\((404|410)\)/.test(e.message))) throw e;
+      if (!isGone(e)) throw e;
+    }
+  }
+
+  // ---------- YouTube and YouTube Music ----------
+
+  /** The private "LifeOS Watch" / "LifeOS Songs" playlist, made on first use. Songs play in YouTube Music too. */
+  async playlistId(list: "watch" | "songs"): Promise<string> {
+    const key = `playlist.${list}`;
+    const known = await this.resource(key);
+    if (known) return known;
+    const pl = await this.api<{ id: string }>("youtube", "https://www.googleapis.com/youtube/v3/playlists?part=snippet,status", {
+      method: "POST",
+      body: JSON.stringify({
+        snippet: { title: list === "watch" ? "LifeOS Watch" : "LifeOS Songs", description: "Kept in step with your LifeOS list" },
+        status: { privacyStatus: "private" },
+      }),
+    });
+    await this.setResource(key, pl.id);
+    return pl.id;
+  }
+
+  /** The video for a list item: its own YouTube link if it has one, else the top search result. */
+  async findVideo(item: Pick<Item, "title" | "url" | "list" | "person">): Promise<{ id: string; title: string } | null> {
+    const own = youtubeIdFromUrl(item.url);
+    if (own) return { id: own, title: item.title };
+    const q = [item.title, item.person, item.list === "watch" ? "trailer" : null].filter(Boolean).join(" ");
+    const p = new URLSearchParams({ part: "snippet", type: "video", maxResults: "1", q, regionCode: "IN" });
+    if (item.list === "songs") p.set("videoCategoryId", "10");
+    const r = await this.api<{ items?: { id: { videoId: string }; snippet: { title: string } }[] }>(
+      "youtube", `https://www.googleapis.com/youtube/v3/search?${p}`,
+    );
+    const v = r.items?.[0];
+    return v ? { id: v.id.videoId, title: v.snippet.title } : null;
+  }
+
+  async addToPlaylist(list: "watch" | "songs", videoId: string): Promise<string> {
+    const playlistId = await this.playlistId(list);
+    try {
+      const r = await this.api<{ id: string }>("youtube", "https://www.googleapis.com/youtube/v3/playlistItems?part=snippet", {
+        method: "POST",
+        body: JSON.stringify({ snippet: { playlistId, resourceId: { kind: "youtube#video", videoId } } }),
+      });
+      return r.id;
+    } catch (e) {
+      // The playlist was deleted in YouTube: make a new one once.
+      if (!isGone(e)) throw e;
+      await this.setResource(`playlist.${list}`, null);
+      return this.addToPlaylist(list, videoId);
+    }
+  }
+
+  async removeFromPlaylist(playlistItemId: string) {
+    try {
+      await this.api("youtube", `https://www.googleapis.com/youtube/v3/playlistItems?id=${encodeURIComponent(playlistItemId)}`, { method: "DELETE" });
+    } catch (e) {
+      if (!isGone(e)) throw e;
+    }
+  }
+
+  // ---------- Gmail (read and drafts; LifeOS never sends) ----------
+
+  async searchMail(q: string, max = 50): Promise<string[]> {
+    const ids: string[] = [];
+    let pageToken: string | undefined;
+    do {
+      const p = new URLSearchParams({ q, maxResults: String(Math.min(100, max - ids.length)) });
+      if (pageToken) p.set("pageToken", pageToken);
+      const r = await this.api<{ messages?: { id: string }[]; nextPageToken?: string }>(
+        "gmail", `https://gmail.googleapis.com/gmail/v1/users/me/messages?${p}`,
+      );
+      ids.push(...(r.messages ?? []).map((m) => m.id));
+      pageToken = r.nextPageToken;
+    } while (pageToken && ids.length < max);
+    return ids;
+  }
+
+  async readMail(id: string): Promise<MailMessage> {
+    const m = await this.api<GmailMessage>("gmail", `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=full`);
+    const header = (n: string) => m.payload?.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? "";
+    return {
+      id: m.id,
+      at: new Date(Number(m.internalDate)).toISOString(),
+      from: header("from"),
+      subject: header("subject"),
+      text: mailText(m.payload) || m.snippet || "",
+    };
+  }
+
+  /** Save a draft in Gmail. LifeOS has no permission to send it; Saksham reviews and sends it himself. */
+  async createDraft(d: { to?: string | null; subject: string; body: string }): Promise<{ id: string; link: string }> {
+    const raw = [
+      d.to ? `To: ${d.to}` : null,
+      `Subject: =?UTF-8?B?${Buffer.from(d.subject, "utf8").toString("base64")}?=`,
+      "MIME-Version: 1.0",
+      "Content-Type: text/plain; charset=UTF-8",
+      "Content-Transfer-Encoding: base64",
+      "",
+      Buffer.from(d.body, "utf8").toString("base64"),
+    ].filter((l) => l !== null).join("\r\n");
+    const r = await this.api<{ id: string; message: { id: string } }>("gmail", "https://gmail.googleapis.com/gmail/v1/users/me/drafts", {
+      method: "POST", body: JSON.stringify({ message: { raw: Buffer.from(raw, "utf8").toString("base64url") } }),
+    });
+    return { id: r.id, link: `https://mail.google.com/mail/u/0/#drafts?compose=${r.message.id}` };
+  }
+
+  async deleteDraft(id: string) {
+    try {
+      await this.api("gmail", `https://gmail.googleapis.com/gmail/v1/users/me/drafts/${encodeURIComponent(id)}`, { method: "DELETE" });
+    } catch (e) {
+      if (!isGone(e)) throw e;
     }
   }
 }
+
+export interface MailMessage { id: string; at: string; from: string; subject: string; text: string }
+interface GmailPart { mimeType?: string; body?: { data?: string }; parts?: GmailPart[]; headers?: { name: string; value: string }[] }
+interface GmailMessage { id: string; internalDate: string; snippet?: string; payload?: GmailPart }
+
+/** Plain text of an email: the text/plain part, else the HTML part with tags stripped. */
+export function mailText(part?: GmailPart): string {
+  if (!part) return "";
+  const decode = (d?: string) => (d ? Buffer.from(d, "base64url").toString("utf8") : "");
+  const find = (p: GmailPart, type: string): string | null => {
+    if (p.mimeType === type && p.body?.data) return decode(p.body.data);
+    for (const c of p.parts ?? []) { const t = find(c, type); if (t) return t; }
+    return null;
+  };
+  const plain = find(part, "text/plain");
+  if (plain) return plain.replace(/\s+/g, " ").trim();
+  const html = find(part, "text/html");
+  return html
+    ? html.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
+        .replace(/&#8377;|&#x20b9;/gi, "₹").replace(/\s+/g, " ").trim()
+    : "";
+}
+
+export function youtubeIdFromUrl(url?: string | null): string | null {
+  if (!url) return null;
+  const m = url.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : null;
+}
+
+const isGone = (e: unknown) => e instanceof GoogleError && /\((404|410)\)/.test(e.message);
 
 function nextDay(d: string) {
   const x = new Date(`${d}T00:00:00Z`);

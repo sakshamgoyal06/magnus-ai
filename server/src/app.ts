@@ -6,7 +6,10 @@ import type { Brain } from "./ai/brain.js";
 import type { Journaler } from "./ai/journal.js";
 import type { Transcriber } from "./ai/transcribe.js";
 import type { Db } from "./db/db.js";
+import type { DraftWriter } from "./ai/gmail.js";
+import type { Item } from "./domain/types.js";
 import { FEATURES, GoogleError, type Feature, type Google } from "./google/google.js";
+import { editSpend, monthSpends, setSpendDeleted, SPEND_CATEGORIES, syncGmailSpends, type SpendReader } from "./domain/spends.js";
 import { processCapture, undoCapture } from "./domain/captures.js";
 import { closeGoal, currentSeason, goalGap, listGoals, saveSeason, setFocus, upsertGoal } from "./domain/goals.js";
 import {
@@ -29,6 +32,8 @@ export interface AppDeps {
   journaler: Journaler;
   /** Null when the four Google variables aren't set. */
   google?: Google | null;
+  /** Haiku: reads alert emails the code can't, and writes Gmail drafts. */
+  mail?: (SpendReader & DraftWriter) | null;
   transcriber: Transcriber | null;
   ownerToken: string;
   timeZone: string;
@@ -509,6 +514,105 @@ export function createApp(deps: AppDeps) {
       `update items set google_event_id = null, google_event_link = null, updated_at = now() where id = $1 returning *`, [item.id],
     );
     res.json(row);
+  }));
+
+  // YouTube and YouTube Music: list items go on the private LifeOS Watch / LifeOS Songs playlists.
+  const toPlaylist = async (item: Item) => {
+    if (item.list !== "watch" && item.list !== "songs") throw new GoogleError("Only Watch and Songs items go on a YouTube playlist.", 400);
+    if (item.youtube_playlist_item_id) return item;
+    const video = item.youtube_video_id ? { id: item.youtube_video_id } : await google().findVideo(item);
+    if (!video) throw new GoogleError(`Couldn't find "${item.title}" on YouTube. Add its link to the item and try again.`, 404);
+    const pi = await google().addToPlaylist(item.list, video.id);
+    const [row] = await db.query<Item>(
+      `update items set youtube_video_id = $2, youtube_playlist_item_id = $3, updated_at = now() where id = $1 returning *`,
+      [item.id, video.id, pi],
+    );
+    return row;
+  };
+  r.post("/items/:id/youtube", h(async (req, res) => {
+    const item = await getItem(db, String(req.params.id));
+    if (!item) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(await toPlaylist(item));
+  }));
+  r.delete("/items/:id/youtube", h(async (req, res) => {
+    const item = await getItem(db, String(req.params.id));
+    if (!item) { res.status(404).json({ error: "Not found" }); return; }
+    if (item.youtube_playlist_item_id) await google().removeFromPlaylist(item.youtube_playlist_item_id);
+    const [row] = await db.query(
+      `update items set youtube_playlist_item_id = null, updated_at = now() where id = $1 returning *`, [item.id],
+    );
+    res.json(row);
+  }));
+  /** Put every open item of a list on its playlist (up to 25 at a time; each search costs YouTube quota). */
+  r.post("/google/youtube/sync", h(async (req, res) => {
+    const b = z.object({ list: z.enum(["watch", "songs"]) }).parse(req.body);
+    const todo = await db.query<Item>(
+      `select * from items where list = $1 and deleted_at is null and status in ('active', 'doing') and youtube_playlist_item_id is null
+       order by created_at desc limit 25`, [b.list],
+    );
+    const added: Item[] = [];
+    const missed: string[] = [];
+    for (const it of todo) {
+      try { added.push(await toPlaylist(it)); } catch (e) {
+        if (e instanceof GoogleError && e.status === 404) { missed.push(it.title); continue; }
+        throw e;
+      }
+    }
+    res.json({ added, missed });
+  }));
+
+  // Gmail drafts: LifeOS writes, Saksham sends from Gmail. There is no send permission.
+  r.post("/items/:id/draft", h(async (req, res) => {
+    const item = await getItem(db, String(req.params.id));
+    if (!item) { res.status(404).json({ error: "Not found" }); return; }
+    if (item.gmail_draft_id) { res.json(item); return; }
+    const b = z.object({ to: z.string().email().nullish() }).parse(req.body ?? {});
+    const text = deps.mail
+      ? await deps.mail.writeDraft({ title: item.title, words: item.original_text, notes: item.notes, person: item.person })
+      : { subject: item.title, body: item.original_text ?? item.notes ?? "" };
+    const d = await google().createDraft({ to: b.to ?? null, ...text });
+    const [row] = await db.query(
+      `update items set gmail_draft_id = $2, gmail_draft_link = $3, updated_at = now() where id = $1 returning *`, [item.id, d.id, d.link],
+    );
+    res.json(row);
+  }));
+  r.delete("/items/:id/draft", h(async (req, res) => {
+    const item = await getItem(db, String(req.params.id));
+    if (!item) { res.status(404).json({ error: "Not found" }); return; }
+    if (item.gmail_draft_id) await google().deleteDraft(item.gmail_draft_id);
+    const [row] = await db.query(
+      `update items set gmail_draft_id = null, gmail_draft_link = null, updated_at = now() where id = $1 returning *`, [item.id],
+    );
+    res.json(row);
+  }));
+
+  // Spends from bank alert emails.
+  r.get("/spends", h(async (req, res) => {
+    const month = z.string().regex(/^\d{4}-\d{2}$/).default(today().slice(0, 7)).parse(req.query.month);
+    const [last] = await db.query<{ updated_at: string }>(`select updated_at from google_resources where key = 'gmail.spends.after'`);
+    res.json({ ...(await monthSpends(db, month, deps.timeZone)), lastSync: last?.updated_at ?? null, categories: SPEND_CATEGORIES });
+  }));
+  r.post("/spends/sync", h(async (_req, res) => {
+    res.json(await syncGmailSpends(db, google(), deps.mail ?? null));
+  }));
+  r.patch("/spends/:id", h(async (req, res) => {
+    const b = z.object({
+      amount: z.number().nonnegative().optional(), merchant: z.string().nullable().optional(),
+      category: z.enum(SPEND_CATEGORIES).optional(), direction: z.enum(["debit", "credit"]).optional(),
+    }).parse(req.body);
+    const s = await editSpend(db, String(req.params.id), b);
+    if (!s) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(s);
+  }));
+  r.delete("/spends/:id", h(async (req, res) => {
+    const s = await setSpendDeleted(db, String(req.params.id), true);
+    if (!s) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(s);
+  }));
+  r.post("/spends/:id/restore", h(async (req, res) => {
+    const s = await setSpendDeleted(db, String(req.params.id), false);
+    if (!s) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(s);
   }));
 
   app.use("/v1", r);

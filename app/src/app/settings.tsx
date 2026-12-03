@@ -3,7 +3,7 @@ import Constants from "expo-constants";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Linking, Pressable, Share, Switch, View } from "react-native";
-import { Body, Button, Card, Field, H1, H2, Label, Muted, Row, Screen } from "../components/ui";
+import { Body, Button, Card, Chip, Field, H1, H2, Label, Muted, Row, Screen } from "../components/ui";
 import { api, getConnection, setConnection } from "../lib/api";
 import { calendarAllowed, chosenCalendars, listCalendars, setChosenCalendars, askCalendar, type CalInfo } from "../lib/calendar";
 import { getKv, outboxCount, outboxRetryNow, wipeLocal } from "../lib/db";
@@ -12,6 +12,7 @@ import { addPlaceHere, askLocation, removePlace, savedPlaces, syncGeofences } fr
 import { clearConnection } from "../lib/settings";
 import { emit } from "../lib/bus";
 import { clearLocalJournal, journalApi } from "../lib/journal";
+import { setVoiceLang, VOICE_LANGS, voiceLang, type VoiceLang } from "../lib/dictation";
 import { flush, refreshItems } from "../lib/sync";
 import { useTheme } from "../lib/theme";
 import type { Season, Status_ } from "../lib/types";
@@ -25,6 +26,7 @@ export default function Settings() {
   const [places, setPlaces] = useState(savedPlaces());
   const [placeName, setPlaceName] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [lang, setLang] = useState<VoiceLang>(voiceLang());
 
   useEffect(() => {
     api.status().then(setStatus).catch(() => {});
@@ -66,7 +68,7 @@ export default function Settings() {
       <H2>Server</H2>
       <Card>
         <Body numberOfLines={1}>{conn?.serverUrl ?? "Not connected"}</Body>
-        {status ? <Muted>{status.items} items · {status.goals} goals · {status.timeZone}{status.speechToText ? "" : " · voice notes not set up"}</Muted> : <Muted>Checking…</Muted>}
+        {status ? <Muted>{status.items} items · {status.goals} goals · {status.timeZone}</Muted> : <Muted>Checking…</Muted>}
         <Muted>{outboxCount()} waiting to send</Muted>
         <Row gap={8}>
           <Button small kind="secondary" title="Sync now" busy={busy === "sync"} onPress={() => { setBusy("sync"); outboxRetryNow(); void Promise.all([flush(), refreshItems(true)]).finally(() => setBusy(null)); }} />
@@ -106,6 +108,15 @@ export default function Settings() {
           <Button small title="Here" busy={busy === "place"} onPress={() => void addPlace()} />
         </Row>
         <Button small kind="ghost" title="Re-check place reminders" onPress={() => void syncGeofences()} />
+      </Card>
+
+      <H2>Voice</H2>
+      <Card>
+        <Muted>Voice is typed out on your phone by Google's free speech recognition, then sent as text. For voice without internet, download the offline pack in Android Settings → Google → Voice.</Muted>
+        <Row gap={8} style={{ flexWrap: "wrap" }}>
+          {VOICE_LANGS.map((l) => <Chip key={l.code} label={l.label} selected={lang === l.code} onPress={() => { setVoiceLang(l.code); setLang(l.code); }} />)}
+        </Row>
+        <Muted>English and Hinglish writes Hindi words in Roman letters. हिन्दी writes them in Devanagari.</Muted>
       </Card>
 
       <H2>Journal</H2>

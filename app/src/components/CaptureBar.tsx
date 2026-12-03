@@ -1,9 +1,10 @@
 import Feather from "@expo/vector-icons/Feather";
-import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from "expo-audio";
 import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
 import React, { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import { Alert, Pressable, Text, TextInput, View } from "react-native";
+import { useDictation } from "../lib/dictation";
+import { useNow } from "../lib/hooks";
 import { journal, journalPrefix } from "../lib/journal";
 import { mmss } from "../lib/logic";
 import { capture } from "../lib/sync";
@@ -21,8 +22,9 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
   const [text, setText] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const rec = useAudioRecorderState(recorder, 250);
+  const dict = useDictation();
+  const now = useNow(500);
+  const seconds = dict.startedAt ? Math.max(0, (now.getTime() - dict.startedAt) / 1000) : 0;
   const [voice, setVoiceState] = useState<"idle" | "holding" | "locked" | "cancel">("idle");
   const voiceRef = useRef(voice);
   const setVoice = (v: typeof voice) => { voiceRef.current = v; setVoiceState(v); };
@@ -30,31 +32,26 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
   const pressing = useRef(false);
 
   async function beginRecording() {
-    const perm = await requestRecordingPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert("Microphone is off", "Allow the microphone in Settings to send voice notes.");
-      return false;
-    }
-    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-    await recorder.prepareToRecordAsync();
-    recorder.record();
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    return true;
+    const ok = await dict.start();
+    if (ok) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    return ok;
   }
 
+  // Voice is typed out live by the phone's Google speech recognition and sent as text.
   async function finishRecording(send: boolean) {
-    const wasRecording = recorder.isRecording || rec.isRecording;
+    const wasListening = voiceRef.current !== "idle";
     setVoice("idle");
-    if (!wasRecording) return;
-    await recorder.stop();
-    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
-    const uri = recorder.uri;
-    const seconds = rec.durationMillis / 1000;
-    if (!send || !uri) return;
-    if (seconds < 0.8) { void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); return; }
+    if (!wasListening) return;
+    if (!send) { dict.cancel(); return; }
+    const words = await dict.stop();
+    if (!words) { void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); return; }
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    await capture({ kind: "voice", audioUri: uri, text: text.trim() || null, imageUris: photos });
-    setText(""); setPhotos([]);
+    const typed = text.trim();
+    const all = [typed, words].filter(Boolean).join("\n");
+    const diary = !photos.length ? journalPrefix(all) : null;
+    setText(""); const imgs = photos; setPhotos([]);
+    if (diary) { await journal({ kind: "voice", text: diary }); onJournal?.(); return; }
+    await capture({ kind: "voice", text: all, imageUris: imgs });
     onSent?.();
   }
 
@@ -111,9 +108,9 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
       {recording ? (
         <Row style={{ minHeight: 48, paddingHorizontal: 12, borderRadius: 24, backgroundColor: voice === "cancel" ? t.critical + "22" : t.surface, borderWidth: 1, borderColor: t.line }}>
           <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: t.critical }} />
-          <Text style={{ fontFamily: font.mono, fontSize: 15, color: t.ink }}>{mmss(rec.durationMillis / 1000)}</Text>
-          <Muted style={{ flex: 1 }}>
-            {voice === "cancel" ? "Release to cancel" : voice === "locked" ? "Recording. Tap send when done." : "← slide to cancel · ↑ slide to lock"}
+          <Text style={{ fontFamily: font.mono, fontSize: 15, color: t.ink }}>{mmss(seconds)}</Text>
+          <Muted style={{ flex: 1 }} numberOfLines={2}>
+            {voice === "cancel" ? "Release to cancel" : dict.live ? dict.live : voice === "locked" ? "Listening. Tap send when done." : "← slide to cancel · ↑ slide to lock"}
           </Muted>
           {voice === "locked" ? (
             <Row>
@@ -159,7 +156,7 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
             void beginRecording().then((ok) => {
               if (!ok) return;
               if (pressing.current) setVoice("holding");
-              else void recorder.stop().catch(() => {}); // let go before the mic was ready: treat as a tap
+              else dict.cancel(); // let go before the mic was ready: treat as a tap
             });
           }}
           onResponderMove={(e) => {

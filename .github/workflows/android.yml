@@ -1,7 +1,8 @@
 name: android
 
-# Builds the LifeOS APK. Every push that touches app/ produces an APK artifact; pushes to main
-# also publish it as a pre-release so it can be installed straight from the phone.
+# Pushes and PRs that touch app/ only typecheck and test (cheap). The APK is built only when
+# asked for (Actions → android → Run workflow), because APK builds use up Actions minutes
+# (Saksham, 3 Dec 2026). Run from main, it also publishes a pre-release to install from the phone.
 on:
   push:
     branches: [main]
@@ -18,7 +19,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - name: Typecheck and unit tests
+        run: |
+          npx tsc --noEmit
+          npm test
+
   apk:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -73,7 +94,7 @@ jobs:
           retention-days: 30
 
       - name: Publish pre-release (main only)
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

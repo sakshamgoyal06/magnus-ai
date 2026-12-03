@@ -76,7 +76,7 @@ create table if not exists journal_reflections (
 create index if not exists journal_reflections_due on journal_reflections (show_from) where dismissed_at is null;
 
 -- Daily mood, derived, so there is nothing to keep in sync.
-create or replace view journal_days as
+create or replace view journal_days with (security_invoker = true) as
   select entry_date as day,
          round(avg(mood)::numeric, 2) as mood,
          round(avg(energy)::numeric, 2) as energy,
@@ -89,3 +89,10 @@ alter table journal_entries enable row level security;
 alter table journal_threads enable row level security;
 alter table journal_mentions enable row level security;
 alter table journal_reflections enable row level security;
+
+-- The view must not leak through the public API roles either.
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke all on journal_days from anon, authenticated;
+  end if;
+end $$;

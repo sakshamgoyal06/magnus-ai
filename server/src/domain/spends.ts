@@ -9,7 +9,7 @@ import type { Google, MailMessage } from "../google/google.js";
 
 export const SPEND_CATEGORIES = [
   "food", "groceries", "shopping", "travel", "fuel", "bills", "rent", "health", "entertainment",
-  "education", "investments", "transfers", "cash", "other",
+  "education", "investments", "people", "transfers", "cash", "other",
 ] as const;
 export type SpendCategory = (typeof SPEND_CATEGORIES)[number];
 
@@ -20,7 +20,11 @@ export const BANK_SENDERS = [
   "bankofbaroda.co.in", "pnb.co.in", "canarabank.com", "unionbankofindia.co.in", "sc.com", "hsbc.co.in",
   "americanexpress.co.in", "onecard.app", "getonecard.app", "slicepay.in", "jupiter.money", "fi.money",
   "paytmbank.com", "paytm.com", "phonepe.com", "amazonpay.in", "mobikwik.com", "cred.club",
+  // Banks moving to the RBI's .bank.in domains (alerts@hdfcbank.bank.in, ...).
+  "bank.in",
 ];
+/** Categories left out of "spent" (money moving between your own accounts or into investments). */
+export const NOT_SPENDING: SpendCategory[] = ["transfers", "investments"];
 export const GMAIL_QUERY =
   `from:(${BANK_SENDERS.join(" OR ")}) ` +
   `(debited OR credited OR spent OR "transaction" OR UPI OR purchase OR "paid" OR withdrawn) -subject:(statement OR offer OR OTP)`;
@@ -34,34 +38,60 @@ export interface ParsedSpend {
 }
 
 const AMOUNT = /(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)/i;
-const DEBIT = /\b(debited|spent|paid|purchase|withdrawn|sent|charged|used)\b/i;
+/** SBI-style "debited by 500.0" with no currency sign. */
+const AMOUNT_BARE = /\b(?:debited|credited)\s+(?:by|for|with)\s+([\d,]+(?:\.\d{1,2})?)\b/i;
+const DEBIT = /\b(debited|spent|paid|purchase|withdrawn|sent|charged|used|using|deducted)\b/i;
 const CREDIT = /\b(credited|received|refund(?:ed)?|reversed|deposited)\b/i;
-const ACCOUNT = /(?:a\/c|acct|account|card)(?:\s*(?:no\.?|number|ending(?:\s+with)?|ending in))?\s*[:\-]?\s*(?:[x*]+\s*)?([x*]*\d{4})\b/i;
-const MERCHANT = [
-  /\b(?:at|to|towards)\s+(?:VPA\s+)?([A-Za-z0-9@&._'\- ]{2,60}?)(?=\s+(?:on|via|ref|upi|for|from|using|dated|at\s+\d)\b|[.,;(]|$)/i,
-  /\binfo[:\s]+([A-Za-z0-9@&._'\- ]{2,40})/i,
+const ACCOUNT = /(?:a\/c|acct|account|ac|card)(?:\s*(?:no\.?|number|ending(?:\s+with)?|ending in))?\s*[:\-]?\s*(?:[x*]+\s*)?([x*]*\d{3,4})\b/i;
+/** Subjects that are never a completed transaction. */
+const NOT_A_TXN = /\b(otp|one time password|statement|offer|cashback upto|pre-approved|emi offer|payment due|due date|minimum amount due|is due|reminder|collect request|requested money|mandate|e-?mandate)\b/i;
+const FAILED = /\b(?:transaction|payment|txn|transfer)\s+(?:has\s+|was\s+|is\s+)?(?:failed|declined|unsuccessful)\b|\bcould not be (?:processed|completed)\b/i;
+
+const NAME = "[A-Za-z0-9&.'*_ -]";
+/** Merchant patterns, most specific first. Each is tried on the text from the amount onwards. */
+const MERCHANT: RegExp[] = [
+  // HDFC UPI: "to VPA swiggy@icici SWIGGY on 02-12-26" (the name after the handle wins)
+  new RegExp(`\\bVPA\\s+[a-z0-9._-]+@[a-z0-9.-]+\\s+(${NAME}{2,40}?)(?=\\s+on\\b|[.,;]|$)`, "i"),
+  new RegExp(`\\b(?:to|VPA)\\s+(?:VPA\\s+)?([a-z0-9._-]+@[a-z0-9.-]+?)(?=\\s|[,;]|\\.\\s|\\.$|$)`, "i"),
+  // ICICI: "debited for Rs 500.00 on 01-Dec-26; SWIGGY credited."
+  new RegExp(`;\\s*(${NAME}{2,40}?)\\s+credited\\b`, "i"),
+  // Axis: "UPI/P2M/123456/SWIGGY"
+  new RegExp(`\\bUPI\\/P2[AM]\\/\\d+\\/(${NAME}{2,40}?)(?=\\/|[,;]|\\.\\s|\\s{2}|\\s+(?:on|not|if)\\b|$)`, "i"),
+  // SBI: "trf to SWIGGY Refno 1234"
+  new RegExp(`\\btrf to\\s+(${NAME}{2,40}?)(?=\\s+ref|\\s+on\\b|[,;]|\\.\\s|$)`, "i"),
+  // ICICI card: "on 01-Dec-26 on AMAZON PAY INDIA."; SBI card: "at AMAZON on 01/12/26"
+  new RegExp(`\\bon\\s+\\d{1,2}[-/ ]?[A-Za-z0-9]{2,3}[-/ ,]+\\d{2,4}(?:\\s+(?:at\\s+)?\\d{1,2}:\\d{2}(?::\\d{2})?)?\\s+(?:on|at)\\s+(${NAME}{2,40}?)(?=[,;]|\\.\\s|\\.$|\\s+(?:avl|available|ref|on|via)\\b|$)`, "i"),
+  new RegExp(`\\b(?:at|towards|to)\\s+(${NAME}{2,40}?)(?=\\s+(?:on|via|ref|upi|for|from|using|dated|avl|at\\s+\\d)\\b|[,;(]|\\.\\s|\\.$|$)`, "i"),
+  new RegExp(`\\binfo[:\\s]+(${NAME}{2,40}?)(?=[,;]|\\.\\s|$)`, "i"),
 ];
+/** Credits: "by NEFT from ACME PVT LTD", "from rahul@okaxis". */
+const PAYER = new RegExp(`\\bfrom\\s+(?:VPA\\s+)?(${NAME.replace("[", "[@")}{2,40}?)(?=\\s+(?:on|ref|via)\\b|[,;]|\\.\\s|\\.$|$)`, "i");
+const NOT_A_MERCHANT = /^(your|you|a\/?c|ac|acct|account|the|card|bank|rs|inr|₹|\d|x+\d|beneficiary|merchant|upi|vpa)\b/i;
+
+function cleanMerchant(m: string | undefined): string | null {
+  if (!m) return null;
+  const s = m.replace(/\b(VPA|UPI)\b/gi, "").replace(/\s+/g, " ").replace(/[.\-\s]+$/, "").trim();
+  if (s.length < 2 || NOT_A_MERCHANT.test(s) || /^[\d\s,./-]+$/.test(s)) return null;
+  return s;
+}
 
 /** Read the common Indian alert formats. Returns null when the email doesn't clearly say an amount moved. */
 export function parseAlert(subject: string, text: string): ParsedSpend | null {
   const body = `${subject}. ${text}`.replace(/\s+/g, " ");
-  if (/\b(otp|one time password|statement is ready|offer|cashback upto|pre-approved|emi offer)\b/i.test(subject)) return null;
-  const amt = body.match(AMOUNT);
+  if (NOT_A_TXN.test(subject) || FAILED.test(body)) return null;
+  const amt = body.match(AMOUNT) ?? body.match(AMOUNT_BARE);
   if (!amt) return null;
-  const isCredit = CREDIT.test(body) && !(DEBIT.test(body) && body.search(DEBIT) < body.search(CREDIT));
-  const isDebit = DEBIT.test(body);
-  if (!isCredit && !isDebit) return null;
+  const d = body.search(DEBIT);
+  const c = body.search(CREDIT);
+  if (d < 0 && c < 0) return null;
+  const isCredit = c >= 0 && (d < 0 || c < d);
   const amount = Number(amt[1].replace(/,/g, ""));
   if (!Number.isFinite(amount) || amount <= 0) return null;
+  const rest = body.slice(amt.index ?? 0);
   let merchant: string | null = null;
-  for (const re of MERCHANT) {
-    const m = body.slice(body.search(AMOUNT)).match(re) ?? body.match(re);
-    if (m) {
-      merchant = m[1].replace(/\b(VPA|UPI)\b/gi, "").trim();
-      // "to your account" / "to a/c" is not a merchant
-      if (/^(your|a\/c|account|ac|the)\b/i.test(merchant) || merchant.length < 2) merchant = null;
-      if (merchant) break;
-    }
+  for (const re of isCredit ? [PAYER, ...MERCHANT] : MERCHANT) {
+    merchant = cleanMerchant((rest.match(re) ?? body.match(re))?.[1]);
+    if (merchant) break;
   }
   const acc = body.match(ACCOUNT);
   return {
@@ -71,6 +101,25 @@ export function parseAlert(subject: string, text: string): ParsedSpend | null {
     merchant,
     account: acc ? acc[1].replace(/[x*]/gi, "").slice(-4) : null,
   };
+}
+
+/** The key a category fix is remembered by: "swiggy@icici" and "SWIGGY" both give "swiggy". */
+export function merchantKey(merchant: string | null): string | null {
+  if (!merchant) return null;
+  const k = merchant.toLowerCase().replace(/@[a-z0-9.-]+$/, "").replace(/[^a-z0-9]+/g, " ").trim();
+  return k || null;
+}
+
+/**
+ * The few words of the email that say what happened, for the "from the email" line in the app.
+ * Privacy: never the whole email; long numbers (refs, account and card numbers) are masked.
+ */
+export function excerpt(subject: string, text: string): string {
+  const body = text.replace(/\s+/g, " ");
+  const at = Math.max(0, body.search(AMOUNT));
+  const from = Math.max(0, body.lastIndexOf(". ", at) + (body.lastIndexOf(". ", at) >= 0 ? 2 : 0));
+  const line = body.slice(from, from + 180).replace(/\s\S*$/, "");
+  return `${subject}\n${line}`.replace(/\d{6,}/g, "••••").trim();
 }
 
 const CATEGORY_WORDS: [SpendCategory, RegExp][] = [
@@ -88,11 +137,16 @@ const CATEGORY_WORDS: [SpendCategory, RegExp][] = [
   ["cash", /\batm\b|cash withdrawal/i],
 ];
 
+/** Paying a credit card bill: the card spends are already counted, so this is a transfer, not a spend. */
+const CARD_BILL = /credit card (?:bill )?payment|payment (?:received |of [^.]{0,30})?(?:towards|for|on|to) (?:your )?(?:\w+ ){0,3}credit card|\bcc ?(?:bill ?)?payment|card payment received|self transfer|to own account/i;
+
 export function guessCategory(merchant: string | null, text: string): SpendCategory {
   const hay = `${merchant ?? ""} ${text}`;
+  if (CARD_BILL.test(hay)) return "transfers";
   for (const [c, re] of CATEGORY_WORDS) if (re.test(merchant ?? "") ) return c;
   for (const [c, re] of CATEGORY_WORDS) if (re.test(hay)) return c;
-  if (/\bupi\b/i.test(hay) && merchant && /@/.test(merchant)) return "transfers";
+  // A UPI payment to a person's handle (rahul@okaxis): a real spend, shown as "people".
+  if (merchant && /@/.test(merchant)) return "people";
   return "other";
 }
 
@@ -117,7 +171,7 @@ export interface SpendReader {
 
 const LOOKS_LIKE_TXN = /(?:₹|rs\.?|inr)\s*[\d,]+/i;
 
-export interface SyncResult { checked: number; added: number; byAi: number; skipped: number }
+export interface SyncResult { checked: number; added: number; byAi: number; skipped: number; duplicates: number }
 
 /** Read new alert emails since the last run (first run: last 60 days) and add their spends. */
 export async function syncGmailSpends(db: Db, google: Google, reader: SpendReader | null, opts: { max?: number; aiMax?: number } = {}): Promise<SyncResult> {
@@ -132,7 +186,11 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
       ? (await db.query<{ gmail_id: string }>(`select gmail_id from spends where gmail_id = any($1)`, [ids])).map((r) => r.gmail_id)
       : [],
   );
-  const res: SyncResult = { checked: 0, added: 0, byAi: 0, skipped: 0 };
+  const res: SyncResult = { checked: 0, added: 0, byAi: 0, skipped: 0, duplicates: 0 };
+  const rules = new Map(
+    (await db.query<{ merchant_key: string; category: SpendCategory }>(`select merchant_key, category from spend_rules`))
+      .map((r) => [r.merchant_key, r.category]),
+  );
   for (const id of ids) {
     if (known.has(id)) continue;
     res.checked++;
@@ -147,12 +205,22 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
       by = "ai";
     }
     if (!parsed) { res.skipped++; continue; }
-    const original = `${mail.subject}\n${text.slice(0, 400)}`.trim();
+    const bank = bankFrom(mail.from);
+    // The same payment often mails twice (the bank, and PhonePe or the card app): same amount and
+    // direction within 10 minutes from a different sender is one spend.
+    const [twin] = await db.query(
+      `select id from spends where amount = $1 and direction = $2 and coalesce(bank, '') <> coalesce($3, '')
+         and abs(extract(epoch from (spent_at - $4::timestamptz))) < 600 limit 1`,
+      [parsed.amount, parsed.direction, bank, mail.at],
+    );
+    if (twin) { res.duplicates++; continue; }
+    const key = merchantKey(parsed.merchant);
+    const category = (key && rules.get(key)) || guessCategory(parsed.merchant, text);
     const [row] = await db.query(
-      `insert into spends (gmail_id, source, direction, amount, currency, merchant, category, account, bank, spent_at, original_text, parsed_by)
-       values ($1, 'gmail', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) on conflict (gmail_id) do nothing returning id`,
-      [id, parsed.direction, parsed.amount, parsed.currency, parsed.merchant, guessCategory(parsed.merchant, text),
-       parsed.account, bankFrom(mail.from), mail.at, original, by],
+      `insert into spends (gmail_id, source, direction, amount, currency, merchant, merchant_key, category, account, bank, spent_at, original_text, parsed_by)
+       values ($1, 'gmail', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict (gmail_id) do nothing returning id`,
+      [id, parsed.direction, parsed.amount, parsed.currency, parsed.merchant, key, category,
+       parsed.account, bank, mail.at, excerpt(mail.subject, text), by],
     );
     if (row) { res.added++; if (by === "ai") res.byAi++; }
   }
@@ -176,7 +244,7 @@ export async function monthSpends(db: Db, month: string, timeZone: string) {
      order by spent_at desc`,
     [month, timeZone],
   );
-  const out = spends.filter((s) => s.direction === "debit" && s.category !== "transfers" && s.category !== "investments");
+  const out = spends.filter((s) => s.direction === "debit" && !NOT_SPENDING.includes(s.category));
   const byCategory = new Map<string, number>();
   for (const s of out) byCategory.set(s.category, (byCategory.get(s.category) ?? 0) + s.amount);
   return {
@@ -188,19 +256,64 @@ export async function monthSpends(db: Db, month: string, timeZone: string) {
   };
 }
 
+/** Spent per month for the 6 months up to `month` (oldest first), for the small bar chart. */
+export async function monthTotals(db: Db, month: string, timeZone: string, months = 6) {
+  const rows = await db.query<{ month: string; spent: number }>(
+    `select to_char(spent_at at time zone $2, 'YYYY-MM') as month, sum(amount)::float8 as spent from spends
+     where deleted_at is null and direction = 'debit' and category <> all($3)
+       and spent_at >= (to_date($1, 'YYYY-MM') - make_interval(months => $4 - 1))::timestamp at time zone $2
+       and spent_at < (to_date($1, 'YYYY-MM') + interval '1 month')::timestamp at time zone $2
+     group by 1`,
+    [month, timeZone, NOT_SPENDING, months],
+  );
+  const out: { month: string; spent: number }[] = [];
+  const [y, m] = month.split("-").map(Number);
+  for (let i = months - 1; i >= 0; i--) {
+    const d = new Date(Date.UTC(y, m - 1 - i, 1));
+    const key = d.toISOString().slice(0, 7);
+    out.push({ month: key, spent: round(rows.find((r) => r.month === key)?.spent ?? 0) });
+  }
+  return out;
+}
+
 export async function getSpend(db: Db, id: string): Promise<Spend | null> {
   const [s] = await db.query<Spend>(`select ${SPEND_COLS} from spends where id = $1`, [id]);
   return s ?? null;
 }
 
-export async function editSpend(db: Db, id: string, p: Partial<Pick<Spend, "amount" | "merchant" | "category" | "direction">>) {
-  const [s] = await db.query<Spend>(
-    `update spends set amount = coalesce($2, amount), merchant = case when $3::boolean then $4 else merchant end,
-       category = coalesce($5, category), direction = coalesce($6, direction), edited_at = now()
-     where id = $1 returning ${SPEND_COLS}`,
-    [id, p.amount ?? null, p.merchant !== undefined, p.merchant ?? null, p.category ?? null, p.direction ?? null],
-  );
-  return s ?? null;
+/**
+ * Fix a spend. A new category is remembered for the merchant (unless `justThis`): other spends at
+ * the same merchant that were never hand-edited move too, and future ones land there.
+ * Returns the spend and how many others moved, so the app can say so (with Undo via another edit).
+ */
+export async function editSpend(
+  db: Db, id: string, p: Partial<Pick<Spend, "amount" | "merchant" | "category" | "direction">> & { justThis?: boolean },
+): Promise<{ spend: Spend; alsoMoved: number } | null> {
+  return db.transaction(async (tx) => {
+    const [s] = await tx.query<Spend & { merchant_key: string | null }>(
+      `update spends set amount = coalesce($2, amount), merchant = case when $3::boolean then $4 else merchant end,
+         merchant_key = case when $3::boolean then $7 else merchant_key end,
+         category = coalesce($5, category), direction = coalesce($6, direction), edited_at = now()
+       where id = $1 returning ${SPEND_COLS}, merchant_key`,
+      [id, p.amount ?? null, p.merchant !== undefined, p.merchant ?? null, p.category ?? null, p.direction ?? null,
+       merchantKey(p.merchant ?? null)],
+    );
+    if (!s) return null;
+    let alsoMoved = 0;
+    if (p.category && s.merchant_key && !p.justThis) {
+      await tx.query(
+        `insert into spend_rules (merchant_key, category) values ($1, $2)
+         on conflict (merchant_key) do update set category = excluded.category, updated_at = now()`,
+        [s.merchant_key, p.category],
+      );
+      alsoMoved = (await tx.query(
+        `update spends set category = $2 where merchant_key = $1 and id <> $3 and edited_at is null and category <> $2 returning id`,
+        [s.merchant_key, p.category, id],
+      )).length;
+    }
+    const { merchant_key: _k, ...spend } = s;
+    return { spend, alsoMoved };
+  });
 }
 
 export async function setSpendDeleted(db: Db, id: string, deleted: boolean) {

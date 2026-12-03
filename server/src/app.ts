@@ -9,7 +9,7 @@ import type { Db } from "./db/db.js";
 import type { DraftWriter } from "./ai/gmail.js";
 import type { Item } from "./domain/types.js";
 import { FEATURES, GoogleError, type Feature, type Google } from "./google/google.js";
-import { editSpend, monthSpends, setSpendDeleted, SPEND_CATEGORIES, syncGmailSpends, type SpendReader } from "./domain/spends.js";
+import { editSpend, monthSpends, monthTotals, setSpendDeleted, SPEND_CATEGORIES, syncGmailSpends, type SpendReader } from "./domain/spends.js";
 import { processCapture, undoCapture } from "./domain/captures.js";
 import { closeGoal, currentSeason, goalGap, listGoals, saveSeason, setFocus, upsertGoal } from "./domain/goals.js";
 import {
@@ -590,7 +590,10 @@ export function createApp(deps: AppDeps) {
   r.get("/spends", h(async (req, res) => {
     const month = z.string().regex(/^\d{4}-\d{2}$/).default(today().slice(0, 7)).parse(req.query.month);
     const [last] = await db.query<{ updated_at: string }>(`select updated_at from google_resources where key = 'gmail.spends.after'`);
-    res.json({ ...(await monthSpends(db, month, deps.timeZone)), lastSync: last?.updated_at ?? null, categories: SPEND_CATEGORIES });
+    res.json({
+      ...(await monthSpends(db, month, deps.timeZone)), trend: await monthTotals(db, month, deps.timeZone),
+      lastSync: last?.updated_at ?? null, categories: SPEND_CATEGORIES,
+    });
   }));
   r.post("/spends/sync", h(async (_req, res) => {
     res.json(await syncGmailSpends(db, google(), deps.mail ?? null));
@@ -599,6 +602,7 @@ export function createApp(deps: AppDeps) {
     const b = z.object({
       amount: z.number().nonnegative().optional(), merchant: z.string().nullable().optional(),
       category: z.enum(SPEND_CATEGORIES).optional(), direction: z.enum(["debit", "credit"]).optional(),
+      justThis: z.boolean().optional(),
     }).parse(req.body);
     const s = await editSpend(db, String(req.params.id), b);
     if (!s) { res.status(404).json({ error: "Not found" }); return; }

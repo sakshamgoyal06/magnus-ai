@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ChatContext } from "../domain/chatContext.js";
 import { ITEM_TYPES, LISTS, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.js";
 
 /**
@@ -78,6 +79,10 @@ export interface BrainInput {
   poemSeeds: string[];
   /** How today feels from the journal ("low", "good"...), so replies match the day. */
   mood?: string | null;
+  /** How it came in. Voice text comes from the phone's speech recognition and may have misheard words. */
+  via?: "text" | "voice" | "photo" | "share";
+  /** Recent chat turns, journal, what's on his mind, what's coming up, goals: so Magnus can talk, not just file. */
+  context?: ChatContext | null;
 }
 
 export interface BrainOutput {

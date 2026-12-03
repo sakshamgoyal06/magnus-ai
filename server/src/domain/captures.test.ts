@@ -118,4 +118,24 @@ describe("capture pipeline", () => {
     expect((await listItems(db)).map((i) => i.title)).toEqual(["Sapiens"]);
     expect(await undoCapture(db, r.captureId, "Asia/Kolkata", now())).toBe(false);
   });
+
+  it("talks back without filing anything, and remembers the conversation and what's coming up", async () => {
+    await createItem(db, { type: "event", title: "Quarterly review", eventStart: "2026-12-03T05:30:00Z" });
+    const brain = new FakeBrain((i) => ({
+      reply: i.text === "kal ka review ka darr lag raha hai" ? "Review kal 11 baje hai. Teen points likh lo aaj raat." : "Haan, wahi.",
+      invalid: 0, actions: [],
+    }));
+    const r = await processCapture(deps(brain), { clientId: "t1", kind: "voice", text: "kal ka review ka darr lag raha hai" });
+    expect(r.cards).toEqual([]);
+    expect(r.reply).toContain("Review");
+    expect(await listItems(db, { type: "moment" })).toHaveLength(0);
+    expect(brain.calls[0].via).toBe("voice");
+    expect(brain.calls[0].context!.upcoming.map((u) => u.title)).toEqual(["Quarterly review"]);
+    expect(brain.calls[0].context!.upcoming[0].when).toContain("11:00");
+
+    await processCapture(deps(brain), { clientId: "t2", kind: "text", text: "aur Friday?" });
+    expect(brain.calls[1].context!.turns).toEqual([
+      { said: "kal ka review ka darr lag raha hai", answered: "Review kal 11 baje hai. Teen points likh lo aaj raat." },
+    ]);
+  });
 });

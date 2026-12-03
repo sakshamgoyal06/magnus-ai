@@ -88,6 +88,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
       {!undone ? (
         <Row gap={16} style={{ marginTop: 2, flexWrap: "wrap" }}>
           {item ? <Link label="Edit" onPress={() => router.push(`/item/${item.id}`)} /> : null}
+          {item?.type === "moment" ? <Link label="See moments" onPress={() => router.push("/moments")} /> : null}
           {card.kind === "duplicate" ? <Link label="Keep only the old one" onPress={() => void keepOriginal()} disabled={busy} /> : null}
           {onUndo ? <Link label={busy ? "Undoing…" : "Undo"} onPress={() => void undoOne()} disabled={busy} /> : null}
           {canCalendar ? <Link label={onCalendar ? "On Google Calendar · Remove" : "Add to Google Calendar"} onPress={() => void toggleCalendar()} disabled={busy} /> : null}

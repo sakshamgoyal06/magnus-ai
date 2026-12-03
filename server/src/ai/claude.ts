@@ -15,7 +15,8 @@ const SAVE_ITEM = {
     "shopping (one thing to buy), list_item (goes on a Joy list: watch, songs, read, poetry, stories, travel, food, wishlist), " +
     "idea (business, product or life idea; list 'ideas'), follow_up (something to come back to), decision (a choice made, with its reason in notes), " +
     "waiting_on (something another person owes).",
-  strict: true,
+  // Not strict: the API allows at most 16 nullable/union parameters across all strict tools in one
+  // request, and this tool alone has 24. parseToolCall fills missing fields with null and validates.
   input_schema: {
     type: "object",
     additionalProperties: false,
@@ -113,6 +114,8 @@ const SET_MODE = {
   },
 } as const;
 
+export const CAPTURE_TOOLS = [SAVE_ITEM, UPDATE_ITEM, SET_MODE];
+
 const SYSTEM = `You are Magnus, inside the LifeOS app of one person, Saksham. He captures things by typing, voice notes (English, Hindi or Hinglish, already transcribed), photos, and links shared from other apps. Your job is to file each capture with tool calls, quickly and without asking questions.
 
 Rules:
@@ -166,7 +169,7 @@ export class ClaudeBrain implements Brain {
         { type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } },
         { type: "text", text: context },
       ],
-      tools: [SAVE_ITEM, UPDATE_ITEM, SET_MODE],
+      tools: CAPTURE_TOOLS,
       tool_choice: { type: "auto" },
       messages: [{ role: "user", content }],
     });

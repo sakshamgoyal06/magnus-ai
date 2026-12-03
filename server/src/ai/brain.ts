@@ -99,7 +99,29 @@ export interface Brain {
 export function parseToolCall(name: string, input: unknown): BrainAction | null {
   const schema = name === "save_item" ? SaveItem : name === "update_item" ? UpdateItem : name === "set_mode" ? SetMode : null;
   if (!schema) return null;
-  const parsed = schema.safeParse(input);
+  const parsed = schema.safeParse(name === "save_item" ? fillNulls(input, SAVE_ITEM_NESTED) : input);
   if (!parsed.success) return null;
   return { tool: name, input: parsed.data } as BrainAction;
+}
+
+const SAVE_ITEM_NESTED = { fit: ["minutes", "energy", "where", "with", "cost"], progress: ["current", "total", "unit", "stage"] };
+
+/**
+ * save_item is not a strict tool (too many nullable fields for the API's strict-mode limit), so the
+ * model may leave out fields it has nothing for. Treat a missing optional field as null.
+ */
+function fillNulls(input: unknown, nested: Record<string, string[]>): unknown {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+  const out: Record<string, unknown> = { ...(input as Record<string, unknown>) };
+  for (const key of Object.keys(SaveItem.shape)) if (out[key] === undefined) out[key] = null;
+  for (const [key, fields] of Object.entries(nested)) {
+    const v = out[key];
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      const inner: Record<string, unknown> = { ...(v as Record<string, unknown>) };
+      for (const f of fields) if (inner[f] === undefined) inner[f] = null;
+      if (key === "fit" && inner.tags === undefined) inner.tags = [];
+      out[key] = inner;
+    }
+  }
+  return out;
 }

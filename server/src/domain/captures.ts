@@ -4,6 +4,7 @@ import type { Db } from "../db/db.js";
 import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete } from "./items.js";
 import { activeMode, endMode, MODE_RULES, startMode } from "./modes.js";
 import { resumeForPerson } from "./resume.js";
+import { todayMood } from "./journal.js";
 import { describeNow, localDate } from "./time.js";
 import { LIST_PILLAR, type Item, type ListName } from "./types.js";
 
@@ -117,6 +118,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput): Pr
       activeMode: mode ? `${MODE_RULES[mode.kind].label} until ${mode.ends_on}` : null,
       openItems,
       poemSeeds: seeds.map((s) => s.title),
+      mood: await todayMood(db, today),
     });
     actions = out.actions;
     reply = out.reply;

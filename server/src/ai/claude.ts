@@ -139,10 +139,11 @@ export class ClaudeBrain implements Brain {
     const context = [
       `Now: ${input.now} (${input.timeZone}). Today is ${input.today}.`,
       input.activeMode ? `Active life mode: ${input.activeMode}.` : "No life mode is on.",
+      input.mood ? `From his journal, today feels ${input.mood}. Match your tone to that.` : "",
       `Known poem seeds: ${input.poemSeeds.length ? input.poemSeeds.join("; ") : "none yet"}.`,
       `Open items (id | type | list | status | title):`,
       ...input.openItems.map((i) => `${i.id} | ${i.type} | ${i.list ?? "-"} | ${i.status} | ${i.title}`),
-    ].join("\n");
+    ].filter(Boolean).join("\n");
 
     const content: Anthropic.Beta.Messages.BetaContentBlockParam[] = input.images.map((img) => ({
       type: "image" as const,

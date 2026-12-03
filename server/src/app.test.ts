@@ -33,7 +33,7 @@ async function call(path: string, init: RequestInit & { json?: unknown } = {}) {
 
 beforeEach(async () => {
   db = await createTestDb();
-  const app = createApp({ db, brain, transcriber: null, ownerToken: TOKEN, timeZone: "Asia/Kolkata", now: () => new Date("2026-12-03T04:00:00Z") });
+  const app = createApp({ db, brain, journaler: { async structure() { return { structured: null, invalid: true }; } }, transcriber: null, ownerToken: TOKEN, timeZone: "Asia/Kolkata", now: () => new Date("2026-12-03T04:00:00Z") });
   server = app.listen(0);
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -118,5 +118,19 @@ describe("API", () => {
     expect(sd.body.shutdown_note).toBe("aaj ka din theek tha");
     const ap = await call("/v1/day/approve", { method: "POST", json: {} });
     expect(ap.body.approved_at).toBeTruthy();
+  });
+
+  it("journal: one-tap mood, list, patterns and reflection", async () => {
+    const mood = await call("/v1/journal/entries", { method: "POST", json: { clientId: "mood-0001", kind: "mood", mood: 2 } });
+    expect(mood.status).toBe(200);
+    expect(mood.body.entry.mood).toBe(2);
+    const list = await call("/v1/journal/entries");
+    expect(list.body.entries).toHaveLength(1);
+    const p = await call("/v1/journal/patterns");
+    expect(p.body.days[0].mood).toBe(2);
+    expect((await call("/v1/journal/reflection")).body.reflection).toBeNull();
+    const failed = await call("/v1/journal/entries", { method: "POST", json: { clientId: "text-0001", kind: "text", text: "made up" } });
+    expect(failed.status).toBe(503);
+    expect(failed.body.entry.original_text).toBe("made up");
   });
 });

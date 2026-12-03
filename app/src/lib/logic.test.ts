@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backoffMs, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd } from "./logic.ts";
+import { backoffMs, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix } from "./logic.ts";
 
 test("pomodoro: short breaks, long break after 4 focus rounds", () => {
   assert.deepEqual(nextRound("focus", 1), { kind: "short_break", minutes: 5 });
@@ -51,4 +51,11 @@ test("when labels", () => {
   assert.equal(whenLabel({ due_date: "2026-12-01", remind_at: null, event_start: null }, now), "Overdue");
   assert.equal(whenLabel({ due_date: "2026-12-04", remind_at: null, event_start: null }, now), "Tomorrow");
   assert.equal(addDaysYmd("2026-12-31", 1), "2027-01-01");
+});
+
+test("journalPrefix routes diary text and leaves captures alone", () => {
+  assert.equal(journalPrefix("journal: bahut thak gaya aaj"), "bahut thak gaya aaj");
+  assert.equal(journalPrefix("Dear diary, good day"), "good day");
+  assert.equal(journalPrefix("add journal to shopping"), null);
+  assert.equal(journalPrefix("journaling app idea"), null);
 });

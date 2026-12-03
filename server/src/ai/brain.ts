@@ -76,6 +76,8 @@ export interface BrainInput {
   activeMode: string | null;
   openItems: { id: string; title: string; type: string; list: string | null; status: string }[];
   poemSeeds: string[];
+  /** How today feels from the journal ("low", "good"...), so replies match the day. */
+  mood?: string | null;
 }
 
 export interface BrainOutput {

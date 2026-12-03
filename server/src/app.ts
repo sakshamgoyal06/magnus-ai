@@ -3,10 +3,15 @@ import express, { type NextFunction, type Request, type Response } from "express
 import multer from "multer";
 import { z, ZodError } from "zod";
 import type { Brain } from "./ai/brain.js";
+import type { Journaler } from "./ai/journal.js";
 import type { Transcriber } from "./ai/transcribe.js";
 import type { Db } from "./db/db.js";
 import { processCapture, undoCapture } from "./domain/captures.js";
 import { closeGoal, currentSeason, goalGap, listGoals, saveSeason, setFocus, upsertGoal } from "./domain/goals.js";
+import {
+  createEntry, deleteAllJournal, deleteEntry, editEntry, exportJournal, getEntry, getThread, listEntries, listThreads,
+  mergeThreads, nextReflection, patterns, reactReflection, renameThread, reopenThread, solveThread, ThreadError,
+} from "./domain/journal.js";
 import { changeStatus, createItem, getItem, listItems, logProgress, restore, softDelete, updateItem } from "./domain/items.js";
 import { activeMode, endMode, ModeError, MODE_RULES, startMode } from "./domain/modes.js";
 import { StatusError } from "./domain/status.js";
@@ -20,6 +25,7 @@ import { whatNow } from "./domain/whatNow.js";
 export interface AppDeps {
   db: Db;
   brain: Brain;
+  journaler: Journaler;
   transcriber: Transcriber | null;
   ownerToken: string;
   timeZone: string;
@@ -366,11 +372,99 @@ export function createApp(deps: AppDeps) {
     res.json(row);
   }));
 
+  // Journal. Entries keep the person's words; everything derived is editable. Text never goes to logs.
+  r.post("/journal/entries", upload.single("audio"), h(async (req, res) => {
+    const b = z.object({
+      clientId: z.string().min(8).max(100),
+      kind: z.enum(["voice", "text", "mood"]),
+      text: z.string().max(50_000).optional(),
+      mood: z.coerce.number().int().min(-2).max(2).optional(),
+      capturedAt: z.string().optional(),
+    }).parse(req.body);
+    const audio = req.file;
+    const view = await createEntry(
+      { db, journaler: deps.journaler, transcriber: deps.transcriber, timeZone: deps.timeZone, now: deps.now },
+      { ...b, audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null },
+    );
+    res.status(view.entry.status === "failed" ? 503 : 200).json(view);
+  }));
+
+  r.get("/journal/entries", h(async (req, res) => {
+    const q = z.object({ before: z.string().optional(), limit: z.coerce.number().int().min(1).max(200).default(50) }).parse(req.query);
+    res.json({ entries: await listEntries(db, q) });
+  }));
+
+  r.get("/journal/entries/:id", h(async (req, res) => {
+    const e = await getEntry(db, String(req.params.id));
+    if (!e) { res.status(404).json({ error: "Not found" }); return; }
+    const threads = await db.query(
+      `select t.id, t.title, t.status, m.quote from journal_mentions m join journal_threads t on t.id = m.thread_id where m.entry_id = $1`,
+      [e.id],
+    );
+    res.json({ entry: e, threads });
+  }));
+
+  r.patch("/journal/entries/:id", h(async (req, res) => {
+    const list = z.array(z.string().max(300)).max(20);
+    const b = z.object({
+      mood: z.number().int().min(-2).max(2).nullable().optional(),
+      energy: z.number().int().min(-2).max(2).nullable().optional(),
+      feelings: list.optional(), themes: list.optional(), wins: list.optional(), struggles: list.optional(),
+      gratitude: list.optional(), people: list.optional(), summary: z.string().max(400).nullable().optional(),
+    }).strict().parse(req.body);
+    const e = await editEntry(db, String(req.params.id), b);
+    if (!e) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(e);
+  }));
+
+  r.delete("/journal/entries/:id", h(async (req, res) => {
+    res.status((await deleteEntry(db, String(req.params.id))) ? 200 : 404).json({ ok: true });
+  }));
+
+  r.get("/journal/threads", h(async (_req, res) => { res.json({ threads: await listThreads(db, today()) }); }));
+
+  r.get("/journal/threads/:id", h(async (req, res) => {
+    const t = await getThread(db, String(req.params.id), today());
+    if (!t) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(t);
+  }));
+
+  r.post("/journal/threads/:id/solve", h(async (req, res) => {
+    const b = z.object({ entryId: z.string().uuid().nullish() }).parse(req.body ?? {});
+    res.json(await solveThread(db, String(req.params.id), today(), deps.timeZone, b.entryId));
+  }));
+  r.post("/journal/threads/:id/reopen", h(async (req, res) => { res.json(await reopenThread(db, String(req.params.id), today())); }));
+  r.post("/journal/threads/:id/rename", h(async (req, res) => {
+    const b = z.object({ title: z.string().min(1).max(200) }).parse(req.body);
+    res.json(await renameThread(db, String(req.params.id), b.title, today()));
+  }));
+  r.post("/journal/threads/:id/merge", h(async (req, res) => {
+    const b = z.object({ into: z.string().uuid() }).parse(req.body);
+    res.json(await mergeThreads(db, String(req.params.id), b.into, today()));
+  }));
+
+  r.get("/journal/reflection", h(async (_req, res) => {
+    res.json({ reflection: await nextReflection(db, deps.now?.() ?? new Date()) });
+  }));
+  r.post("/journal/reflections/:id/react", h(async (req, res) => {
+    const b = z.object({ reaction: z.enum(["helpful", "not_helpful"]).nullable().default(null) }).parse(req.body ?? {});
+    res.json({ ok: await reactReflection(db, String(req.params.id), b.reaction) });
+  }));
+
+  r.get("/journal/patterns", h(async (_req, res) => { res.json(await patterns(db, today())); }));
+  r.get("/journal/export", h(async (_req, res) => { res.json(await exportJournal(db)); }));
+  r.post("/journal/delete-all", h(async (req, res) => {
+    z.object({ confirm: z.literal("delete my journal") }).parse(req.body);
+    await deleteAllJournal(db);
+    res.json({ ok: true });
+  }));
+
   app.use("/v1", r);
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ZodError) { res.status(400).json({ error: "Invalid request", issues: err.issues }); return; }
     if (err instanceof StatusError || err instanceof ModeError) { res.status(409).json({ error: err.message }); return; }
+    if (err instanceof ThreadError) { res.status(404).json({ error: err.message }); return; }
     if (err instanceof Error && err.message === "Item not found") { res.status(404).json({ error: err.message }); return; }
     console.error(err);
     res.status(500).json({ error: "Something went wrong" });

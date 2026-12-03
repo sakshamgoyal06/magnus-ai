@@ -114,6 +114,10 @@ function App() {
         <Stack.Screen name="modes" />
         <Stack.Screen name="goals" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="entry/[id]" />
+        <Stack.Screen name="thread/[id]" />
+        <Stack.Screen name="threads" />
+        <Stack.Screen name="patterns" />
       </Stack>
     </>
   );

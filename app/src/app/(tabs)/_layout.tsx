@@ -7,7 +7,7 @@ import { CaptureBar, type CaptureBarHandle } from "../../components/CaptureBar";
 import { OfflineBanner } from "../../components/OfflineBanner";
 import { font, useTheme } from "../../lib/theme";
 
-/** Today · Chat · Lists · Week, with the capture bar sitting on top of the tab bar on every tab. */
+/** Today · Chat · Journal · Lists · Week, with the capture bar sitting on top of the tab bar on every tab. */
 export default function TabsLayout() {
   const t = useTheme();
   const bar = useRef<CaptureBarHandle>(null);
@@ -43,7 +43,9 @@ export default function TabsLayout() {
         <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined}>
           <View>
             <OfflineBanner />
-            <CaptureBar ref={bar} onSent={() => { if (!path.startsWith("/chat")) router.navigate("/chat"); }} />
+            {/* The Journal tab has its own composer; the capture bar files things, the journal keeps feelings. */}
+            {path.startsWith("/journal") ? null : <CaptureBar ref={bar} onSent={() => { if (!path.startsWith("/chat")) router.navigate("/chat"); }}
+              onJournal={() => { if (!path.startsWith("/journal")) router.navigate("/journal"); }} />}
             <BottomTabBar {...props} />
           </View>
         </KeyboardAvoidingView>
@@ -51,6 +53,7 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="today" options={{ title: "Today", tabBarIcon: icon("sun") }} />
       <Tabs.Screen name="chat" options={{ title: "Chat", tabBarIcon: icon("message-circle") }} />
+      <Tabs.Screen name="journal" options={{ title: "Journal", tabBarIcon: icon("feather") }} />
       <Tabs.Screen name="lists" options={{ title: "Lists", tabBarIcon: icon("bookmark") }} />
       <Tabs.Screen name="week" options={{ title: "Week", tabBarIcon: icon("calendar") }} />
     </Tabs>

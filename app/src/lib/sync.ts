@@ -87,6 +87,14 @@ async function runOne(id: string, op: string, payload: any, attempts = 0): Promi
       outboxDone(id);
       return res;
     }
+    if (op === "journal") {
+      const { uploadJournal, onJournalSent } = await import("./journal");
+      const res = await uploadJournal(payload);
+      onJournalSent(payload, res);
+      outboxDone(id);
+      emit("journal");
+      return res;
+    }
     if (op === "call") {
       const res = await rawCall(payload);
       outboxDone(id);
@@ -104,11 +112,13 @@ async function runOne(id: string, op: string, payload: any, attempts = 0): Promi
       const n = attempts + 1;
       outboxFailed(id, n, Date.now() + backoffMs(n), msg);
       if (op === "capture") { updateChat(id, { state: "queued" }); emit("chat"); }
+      if (op === "journal") { (await import("./journal")).setLocalState(id, "queued"); emit("journal"); }
       return OFFLINE;
     }
     // The server refused it (bad request, gone). Don't retry forever; show it as failed.
     outboxDone(id);
     if (op === "capture") { updateChat(id, { state: "failed", reply: msg }); emit("chat"); }
+    if (op === "journal") { (await import("./journal")).setLocalState(id, "failed"); emit("journal"); }
     return null;
   }
 }

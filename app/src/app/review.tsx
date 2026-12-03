@@ -8,23 +8,27 @@ import { api } from "../lib/api";
 import { useCached } from "../lib/hooks";
 import { PILLAR_LABEL, PILLARS, useTheme } from "../lib/theme";
 import type { Item, Week } from "../lib/types";
+import { MoodStrip } from "../components/Journal";
+import { journalApi, type Patterns } from "../lib/journal";
 
-type Deck = { kind: "wins"; done: Item[] } | { kind: "someday"; item: Item } | { kind: "waiting"; item: Item } | { kind: "moved"; item: Item } | { kind: "end" };
+type Deck = { kind: "wins"; done: Item[] } | { kind: "journal"; p: Patterns } | { kind: "someday"; item: Item } | { kind: "waiting"; item: Item } | { kind: "moved"; item: Item } | { kind: "end" };
 
 /** Sunday review: one card at a time, about ten, five minutes. Keep, move or let go. */
 export default function Review() {
   const t = useTheme();
   const { data } = useCached<Week>("week", () => api.week(), []);
+  const journal = useCached<Patterns>("journal.patterns", () => journalApi.patterns(), []);
   const [i, setI] = useState(0);
   const deck = useMemo<Deck[]>(() => {
     if (!data) return [];
     const cards: Deck[] = [{ kind: "wins", done: data.done }];
+    if (journal.data?.days.length) cards.push({ kind: "journal", p: journal.data });
     data.moved.slice(0, 3).forEach((item) => cards.push({ kind: "moved", item }));
     data.waiting.slice(0, 3).forEach((item) => cards.push({ kind: "waiting", item }));
     data.someday.slice(0, 5).forEach((item) => cards.push({ kind: "someday", item }));
     cards.push({ kind: "end" });
     return cards;
-  }, [data]);
+  }, [data, journal.data]);
   const card = deck[i];
   const next = () => setI((n) => n + 1);
 
@@ -46,6 +50,16 @@ export default function Review() {
           })}
           {card.done.slice(0, 5).map((d) => <Muted key={d.id}>✓ {d.title}</Muted>)}
           <Button title="Next" onPress={next} />
+        </Card>
+      ) : null}
+      {card?.kind === "journal" ? (
+        <Card edge={t.pillar.joy}>
+          <Label>Your week, from the journal</Label>
+          <MoodStrip days={card.p.days} />
+          {card.p.weekly ? <Body>{card.p.weekly.text}</Body> : null}
+          <Body>{card.p.threads.open} on your mind · {card.p.threads.solved} got past</Body>
+          <Button title="Next" onPress={next} />
+          <Button kind="ghost" title="See threads" onPress={() => router.push("/threads")} />
         </Card>
       ) : null}
       {card && (card.kind === "someday" || card.kind === "moved" || card.kind === "waiting") ? (

@@ -1,7 +1,7 @@
 import Feather from "@expo/vector-icons/Feather";
 import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
-import React, { forwardRef, useImperativeHandle, useRef, useState } from "react";
+import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Alert, Pressable, Text, TextInput, View } from "react-native";
 import { useDictation } from "../lib/dictation";
 import { useNow } from "../lib/hooks";
@@ -14,8 +14,9 @@ import { Muted, Row } from "./ui";
 export interface CaptureBarHandle { focusText(): void; startVoice(): void; photo(): void }
 
 /**
- * The capture bar on every tab. Type and send; hold the mic to talk (slide left to cancel, slide
- * up to lock); camera for a photo. Everything goes to the outbox first, so it works offline.
+ * The capture bar on every tab. Type and send; tap the mic to talk hands-free, and tap the stop
+ * square to send (like the Claude app); camera for a photo. Everything goes to the outbox first,
+ * so it works offline.
  */
 export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; onJournal?: () => void; placeholder?: string }>(function CaptureBar({ onSent, onJournal, placeholder }, ref) {
   const t = useTheme();
@@ -25,11 +26,9 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
   const dict = useDictation();
   const now = useNow(500);
   const seconds = dict.startedAt ? Math.max(0, (now.getTime() - dict.startedAt) / 1000) : 0;
-  const [voice, setVoiceState] = useState<"idle" | "holding" | "locked" | "cancel">("idle");
+  const [voice, setVoiceState] = useState<"idle" | "starting" | "recording">("idle");
   const voiceRef = useRef(voice);
   const setVoice = (v: typeof voice) => { voiceRef.current = v; setVoiceState(v); };
-  const start = useRef({ x: 0, y: 0, at: 0 });
-  const pressing = useRef(false);
 
   async function beginRecording() {
     const ok = await dict.start();
@@ -90,11 +89,24 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
 
   useImperativeHandle(ref, () => ({
     focusText: () => input.current?.focus(),
-    startVoice: () => { void beginRecording().then((ok) => ok && setVoice("locked")); },
+    startVoice: () => void tapMic(),
     photo: () => void pickPhoto(true),
   }));
 
-  const recording = voice !== "idle";
+  // Speech recognition gave up on its own (an error, the mic taken away): back to the plain bar.
+  useEffect(() => { if (!dict.listening && voiceRef.current === "recording") setVoice("idle"); }, [dict.listening]);
+
+  /** Tap once to start listening, tap the stop square to send. */
+  async function tapMic() {
+    const v = voiceRef.current;
+    if (v === "recording") { void finishRecording(true); return; }
+    if (v === "starting") return;
+    setVoice("starting");
+    const ok = await beginRecording();
+    setVoice(ok ? "recording" : "idle");
+  }
+
+  const recording = voice === "recording";
   const hasContent = !!text.trim() || photos.length > 0;
 
   return (
@@ -106,21 +118,17 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
         </Row>
       ) : null}
       {recording ? (
-        <Row style={{ minHeight: 48, paddingHorizontal: 12, borderRadius: 24, backgroundColor: voice === "cancel" ? t.critical + "22" : t.surface, borderWidth: 1, borderColor: t.line }}>
-          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: t.critical }} />
-          <Text style={{ fontFamily: font.mono, fontSize: 15, color: t.ink }}>{mmss(seconds)}</Text>
-          <Muted style={{ flex: 1 }} numberOfLines={2}>
-            {voice === "cancel" ? "Release to cancel" : dict.live ? dict.live : voice === "locked" ? "Listening. Tap send when done." : "← slide to cancel · ↑ slide to lock"}
-          </Muted>
-          {voice === "locked" ? (
-            <Row>
-              <Pressable onPress={() => void finishRecording(false)} style={{ padding: 8 }} accessibilityLabel="Cancel recording"><Text style={{ color: t.muted, fontSize: 15, fontFamily: font.bodySemi }}>Cancel</Text></Pressable>
-              <Pressable onPress={() => void finishRecording(true)} accessibilityLabel="Send voice note"
-                style={{ backgroundColor: t.action, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 }}>
-                <Text style={{ color: t.actionInk, fontFamily: font.bodySemi }}>Send</Text>
-              </Pressable>
-            </Row>
-          ) : null}
+        <Row gap={8}>
+          <Pressable onPress={() => void finishRecording(false)} accessibilityLabel="Discard recording"
+            style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: t.surface, borderWidth: 1, borderColor: t.line }}>
+            <Feather name="x" size={20} color={t.ink} />
+          </Pressable>
+          <Row style={{ flex: 1, minHeight: 44, paddingHorizontal: 12, borderRadius: 22, backgroundColor: t.surface, borderWidth: 1, borderColor: t.line }}>
+            <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: t.critical }} />
+            <Text style={{ fontFamily: font.mono, fontSize: 15, color: t.ink }}>{mmss(seconds)}</Text>
+            <Muted style={{ flex: 1 }} numberOfLines={2}>{dict.live ? dict.live : "Listening… tap ■ to send"}</Muted>
+          </Row>
+          <View style={{ width: 44 }} />
         </Row>
       ) : (
         <Row gap={8}>
@@ -143,43 +151,13 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
           ) : <View style={{ width: 44 }} />}
         </Row>
       )}
-      {!hasContent && voice !== "locked" ? (
-        <View
-          style={{ position: "absolute", right: 12, bottom: 8, width: recording ? 64 : 44, height: recording ? 64 : 44, borderRadius: 32,
-            alignItems: "center", justifyContent: "center", backgroundColor: recording ? t.critical : t.action, }}
-          onStartShouldSetResponder={() => true}
-          onMoveShouldSetResponder={() => true}
-          onResponderTerminationRequest={() => false}
-          onResponderGrant={(e) => {
-            start.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, at: Date.now() };
-            pressing.current = true;
-            void beginRecording().then((ok) => {
-              if (!ok) return;
-              if (pressing.current) setVoice("holding");
-              else dict.cancel(); // let go before the mic was ready: treat as a tap
-            });
-          }}
-          onResponderMove={(e) => {
-            const dx = e.nativeEvent.pageX - start.current.x;
-            const dy = e.nativeEvent.pageY - start.current.y;
-            const v = voiceRef.current;
-            if (v === "idle" || v === "locked") return;
-            if (dy < -70) { setVoice("locked"); void Haptics.selectionAsync(); }
-            else if (dx < -90) { if (v !== "cancel") { setVoice("cancel"); void Haptics.selectionAsync(); } }
-            else if (v === "cancel") setVoice("holding");
-          }}
-          onResponderRelease={() => {
-            pressing.current = false;
-            const v = voiceRef.current;
-            if (v === "locked") return;
-            const quick = Date.now() - start.current.at <= 600;
-            void finishRecording(v === "holding" && !quick);
-            if (quick) Alert.alert("Hold to talk", "Keep the mic pressed while you speak. Slide up to keep recording hands-free.");
-          }}
-          accessibilityRole="button" accessibilityLabel="Hold to record a voice note"
-        >
-          <Feather name="mic" size={recording ? 26 : 20} color={recording ? "#FFFFFF" : t.actionInk} />
-        </View>
+      {!hasContent || recording ? (
+        <Pressable onPress={() => void tapMic()} disabled={voice === "starting"}
+          style={({ pressed }) => ({ position: "absolute", right: 12, bottom: 8, width: 44, height: 44, borderRadius: 22,
+            alignItems: "center", justifyContent: "center", backgroundColor: recording ? t.critical : t.action, opacity: pressed || voice === "starting" ? 0.7 : 1 })}
+          accessibilityRole="button" accessibilityLabel={recording ? "Stop and send voice note" : "Record a voice note"}>
+          {recording ? <View style={{ width: 16, height: 16, borderRadius: 3, backgroundColor: "#FFFFFF" }} /> : <Feather name="mic" size={20} color={t.actionInk} />}
+        </Pressable>
       ) : null}
     </View>
   );

@@ -65,6 +65,8 @@ export type Source = z.infer<typeof Source>;
 export interface Item {
   id: string;
   capture_id: string | null;
+  google_event_id?: string | null;
+  google_event_link?: string | null;
   type: ItemType;
   list: ListName | null;
   title: string;

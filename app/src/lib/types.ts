@@ -22,6 +22,7 @@ export interface Item {
   cover_url: string | null; fit: Fit | null; rating: Rating | null; done_note: string | null; group_id: string | null;
   parent_id: string | null; goal_id: string | null; moved_count: number; completed_at: string | null;
   deleted_at: string | null; created_at: string; updated_at: string;
+  google_event_id?: string | null; google_event_link?: string | null;
 }
 
 export type Card =

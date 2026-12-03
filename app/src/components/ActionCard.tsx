@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import React, { useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
 import { api } from "../lib/api";
+import { addToCalendar, cachedGoogle, removeFromCalendar } from "../lib/google";
 import { emit } from "../lib/bus";
 import { removeCachedItem } from "../lib/db";
 import { cancelReminder } from "../lib/notify";
@@ -36,6 +37,19 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
   const item = "item" in card ? card.item : null;
   const edge = item?.pillar ? t.pillar[item.pillar] : card.kind === "mode" ? t.muted : t.line;
   const when = item ? whenLabel(item, new Date()) : null;
+  const [calItem, setCalItem] = useState(item);
+  const google = cachedGoogle();
+  const canCalendar = !!item && !undone && !!google?.features.calendar && !!(item.event_start || item.remind_at || item.due_date)
+    && (item.type === "event" || item.type === "reminder");
+  const onCalendar = !!calItem?.google_event_id;
+
+  async function toggleCalendar() {
+    if (!item) return;
+    setBusy(true);
+    try { setCalItem(onCalendar ? await removeFromCalendar(item.id) : await addToCalendar(item.id)); }
+    catch (e) { Alert.alert("Google Calendar", e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
 
   async function undoOne() {
     if (!onUndo) return;
@@ -71,10 +85,11 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
       ) : null}
       {item?.original_text && item.original_text !== item.title ? <Muted numberOfLines={2} style={{ fontStyle: "italic" }}>“{item.original_text}”</Muted> : null}
       {!undone ? (
-        <Row gap={16} style={{ marginTop: 2 }}>
+        <Row gap={16} style={{ marginTop: 2, flexWrap: "wrap" }}>
           {item ? <Link label="Edit" onPress={() => router.push(`/item/${item.id}`)} /> : null}
           {card.kind === "duplicate" ? <Link label="Keep only the old one" onPress={() => void keepOriginal()} disabled={busy} /> : null}
           {onUndo ? <Link label={busy ? "Undoing…" : "Undo"} onPress={() => void undoOne()} disabled={busy} /> : null}
+          {canCalendar ? <Link label={onCalendar ? "On Google Calendar · Remove" : "Add to Google Calendar"} onPress={() => void toggleCalendar()} disabled={busy} /> : null}
         </Row>
       ) : null}
     </View>

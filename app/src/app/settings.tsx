@@ -2,7 +2,7 @@ import Feather from "@expo/vector-icons/Feather";
 import Constants from "expo-constants";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { Alert, Linking, Pressable, Share, Switch, View } from "react-native";
+import { Alert, AppState, Linking, Pressable, Share, Switch, View } from "react-native";
 import { Body, Button, Card, Chip, Field, H1, H2, Label, Muted, Row, Screen } from "../components/ui";
 import { api, getConnection, setConnection } from "../lib/api";
 import { calendarAllowed, chosenCalendars, listCalendars, setChosenCalendars, askCalendar, type CalInfo } from "../lib/calendar";
@@ -12,6 +12,7 @@ import { addPlaceHere, askLocation, removePlace, savedPlaces, syncGeofences } fr
 import { clearConnection } from "../lib/settings";
 import { emit } from "../lib/bus";
 import { clearLocalJournal, journalApi } from "../lib/journal";
+import { cachedGoogle, connectGoogle, disconnectGoogle, FEATURE_LABEL, googleStatus, type GoogleFeature, type GoogleStatus } from "../lib/google";
 import { setVoiceLang, VOICE_LANGS, voiceLang, type VoiceLang } from "../lib/dictation";
 import { flush, refreshItems } from "../lib/sync";
 import { useTheme } from "../lib/theme";
@@ -27,9 +28,14 @@ export default function Settings() {
   const [placeName, setPlaceName] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [lang, setLang] = useState<VoiceLang>(voiceLang());
+  const [google, setGoogle] = useState<GoogleStatus | null>(cachedGoogle());
 
   useEffect(() => {
     api.status().then(setStatus).catch(() => {});
+    void googleStatus().then(setGoogle).catch(() => {});
+    // Back from the Google sign-in page in the browser: show the new status.
+    const sub = AppState.addEventListener("change", (st) => { if (st === "active") void googleStatus().then(setGoogle).catch(() => {}); });
+    return () => sub.remove();
     void calendarAllowed().then((ok) => { if (ok) void listCalendars().then(setCals); });
   }, []);
 
@@ -108,6 +114,32 @@ export default function Settings() {
           <Button small title="Here" busy={busy === "place"} onPress={() => void addPlace()} />
         </Row>
         <Button small kind="ghost" title="Re-check place reminders" onPress={() => void syncGeofences()} />
+      </Card>
+
+      <H2>Google</H2>
+      <Card>
+        {!google ? <Muted>Checking…</Muted> : !google.configured ? (
+          <Muted>Google isn't set up on your server yet. Follow the steps in the Google sign-in doc, then come back here.</Muted>
+        ) : google.connected ? (
+          <>
+            <Body>Connected as {google.email ?? "your Google account"}</Body>
+            <Muted>{(Object.keys(FEATURE_LABEL) as GoogleFeature[]).filter((f) => google.features[f]).map((f) => FEATURE_LABEL[f]).join(" · ") || "No permissions yet"}</Muted>
+            <Row gap={8} style={{ flexWrap: "wrap" }}>
+              {(Object.keys(FEATURE_LABEL) as GoogleFeature[]).some((f) => !google.features[f])
+                ? <Button small kind="secondary" title="Allow the rest" busy={busy === "google"} onPress={() => { setBusy("google"); void connectGoogle().catch((e) => Alert.alert("Google", String(e))).finally(() => setBusy(null)); }} />
+                : null}
+              <Button small kind="ghost" title="Disconnect" onPress={() => Alert.alert("Disconnect Google?", "LifeOS stops reading and writing your Google data. Events already added stay on your calendar.", [
+                { text: "Cancel" },
+                { text: "Disconnect", style: "destructive", onPress: () => void disconnectGoogle().then(() => googleStatus().then(setGoogle)).catch((e) => Alert.alert("Google", String(e))) },
+              ])} />
+            </Row>
+          </>
+        ) : (
+          <>
+            <Muted>One sign-in for Calendar, Gmail (read and drafts, never send), YouTube, Contacts, Tasks, Drive and the Photos picker. Google will say the app isn't verified: tap Advanced → Go to LifeOS.</Muted>
+            <Button small title="Connect Google" busy={busy === "google"} onPress={() => { setBusy("google"); void connectGoogle().catch((e) => Alert.alert("Google", e instanceof Error ? e.message : String(e))).finally(() => setBusy(null)); }} />
+          </>
+        )}
       </Card>
 
       <H2>Voice</H2>

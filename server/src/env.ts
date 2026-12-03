@@ -13,6 +13,11 @@ const schema = z.object({
   LIFEOS_MODEL_SMART: z.string().default("claude-sonnet-5-5"),
   LIFEOS_CAPTURE_EFFORT: z.enum(["low", "medium", "high"]).default("low"),
   LIFEOS_TZ: z.string().default("Asia/Kolkata"),
+  // Google sign-in (optional; all four turn it on). See the "LifeOS Google sign-in" design doc.
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  LIFEOS_PUBLIC_URL: z.string().url().optional(),
+  LIFEOS_TOKEN_KEY: z.string().optional(),
   PORT: z.coerce.number().default(8080),
 });
 

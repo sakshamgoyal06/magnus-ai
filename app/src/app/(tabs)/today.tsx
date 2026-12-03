@@ -3,11 +3,13 @@ import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
 import { ItemRow } from "../../components/ItemRow";
+import { ReflectionCard } from "../../components/Journal";
 import { Big, Body, Button, Card, H1, H2, H3, Label, Mono, Muted, PillarDot, Row, Screen } from "../../components/ui";
 import { markDone } from "../../lib/actions";
 import { api } from "../../lib/api";
 import { todaysEvents, type CalEvent } from "../../lib/calendar";
 import { getKv } from "../../lib/db";
+import { journalApi, type Reflection } from "../../lib/journal";
 import { useCached, useNow } from "../../lib/hooks";
 import { conflicts, dayModeCopy, greeting, hhmm, minutesFree } from "../../lib/logic";
 import { call } from "../../lib/sync";
@@ -21,6 +23,7 @@ export default function Today() {
   const { data, loading, offline, refresh, setData } = useCached<TodayT>("today", () => api.today(), ["today"]);
   const season = useCached<{ season: Season | null }>("seasonWrap", () => api.season());
   const [events, setEvents] = useState<CalEvent[]>([]);
+  const reflection = useCached<{ reflection: Reflection | null }>("journal.reflection", () => journalApi.reflection(), ["journal"]);
 
   useEffect(() => { void todaysEvents(now).then(setEvents).catch(() => setEvents([])); }, [now.getHours(), data?.today]);
   useEffect(() => { if (data) void updateTodayWidget(data, getKv("whatNow.last")); }, [data]);
@@ -71,6 +74,10 @@ export default function Today() {
         <Pressable onPress={() => router.push("/settings")} hitSlop={10} accessibilityLabel="Settings"><Feather name="settings" size={22} color={t.muted} /></Pressable>
       </Row>
       {data.northStar ? <Body style={{ color: t.muted, fontStyle: "italic" }}>“{data.northStar}”</Body> : null}
+
+      {reflection.data?.reflection ? (
+        <ReflectionCard r={reflection.data.reflection} onDone={() => reflection.setData({ reflection: null })} />
+      ) : null}
 
       {data.comingBack ? (
         <Card edge={t.pillar.joy}>

@@ -4,6 +4,7 @@ import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
 import React, { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import { Alert, Pressable, Text, TextInput, View } from "react-native";
+import { journal, journalPrefix } from "../lib/journal";
 import { mmss } from "../lib/logic";
 import { capture } from "../lib/sync";
 import { font, useTheme } from "../lib/theme";
@@ -15,7 +16,7 @@ export interface CaptureBarHandle { focusText(): void; startVoice(): void; photo
  * The capture bar on every tab. Type and send; hold the mic to talk (slide left to cancel, slide
  * up to lock); camera for a photo. Everything goes to the outbox first, so it works offline.
  */
-export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; placeholder?: string }>(function CaptureBar({ onSent, placeholder }, ref) {
+export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; onJournal?: () => void; placeholder?: string }>(function CaptureBar({ onSent, onJournal, placeholder }, ref) {
   const t = useTheme();
   const [text, setText] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
@@ -60,6 +61,13 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; pl
   async function sendText() {
     const words = text.trim();
     if (!words && !photos.length) return;
+    const diary = !photos.length ? journalPrefix(words) : null;
+    if (diary) {
+      setText("");
+      await journal({ kind: "text", text: diary });
+      onJournal?.();
+      return;
+    }
     setText(""); const imgs = photos; setPhotos([]);
     await capture({ kind: imgs.length ? "photo" : "text", text: words || null, imageUris: imgs });
     onSent?.();

@@ -2,7 +2,7 @@ import Feather from "@expo/vector-icons/Feather";
 import Constants from "expo-constants";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { Alert, Linking, Pressable, Switch, View } from "react-native";
+import { Alert, Linking, Pressable, Share, Switch, View } from "react-native";
 import { Body, Button, Card, Field, H1, H2, Label, Muted, Row, Screen } from "../components/ui";
 import { api, getConnection, setConnection } from "../lib/api";
 import { calendarAllowed, chosenCalendars, listCalendars, setChosenCalendars, askCalendar, type CalInfo } from "../lib/calendar";
@@ -10,6 +10,8 @@ import { getKv, outboxCount, outboxRetryNow, wipeLocal } from "../lib/db";
 import { scheduleRhythm } from "../lib/notify";
 import { addPlaceHere, askLocation, removePlace, savedPlaces, syncGeofences } from "../lib/places";
 import { clearConnection } from "../lib/settings";
+import { emit } from "../lib/bus";
+import { clearLocalJournal, journalApi } from "../lib/journal";
 import { flush, refreshItems } from "../lib/sync";
 import { useTheme } from "../lib/theme";
 import type { Season, Status_ } from "../lib/types";
@@ -104,6 +106,24 @@ export default function Settings() {
           <Button small title="Here" busy={busy === "place"} onPress={() => void addPlace()} />
         </Row>
         <Button small kind="ghost" title="Re-check place reminders" onPress={() => void syncGeofences()} />
+      </Card>
+
+      <H2>Journal</H2>
+      <Card>
+        <Muted>Your journal lives only on your LifeOS server and this phone. It is never in the code or the health app.</Muted>
+        <Row gap={8} style={{ flexWrap: "wrap" }}>
+          <Button small kind="secondary" title="Export" busy={busy === "export"} onPress={() => {
+            setBusy("export");
+            void journalApi.export().then((d) => Share.share({ title: "LifeOS journal", message: JSON.stringify(d, null, 1) }))
+              .catch((e) => Alert.alert("Couldn't export", String(e))).finally(() => setBusy(null));
+          }} />
+          <Button small kind="ghost" title="Clear from this phone" onPress={() => { clearLocalJournal(); emit("journal"); Alert.alert("Cleared", "The server still has everything."); }} />
+          <Button small kind="danger" title="Delete all" onPress={() => Alert.alert("Delete your whole journal?", "Every entry, thread and pattern is deleted from the server and this phone. This can't be undone.", [
+            { text: "Cancel" },
+            { text: "Delete everything", style: "destructive", onPress: () => void journalApi.deleteAll().then(() => { clearLocalJournal(); emit("journal"); })
+              .catch((e) => Alert.alert("Couldn't delete", String(e))) },
+          ])} />
+        </Row>
       </Card>
 
       <H2>Health app</H2>

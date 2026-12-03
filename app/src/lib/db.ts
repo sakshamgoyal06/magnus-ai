@@ -25,6 +25,10 @@ export function local(): SQLite.SQLiteDatabase {
       create table if not exists items (id text primary key, list text, status text, json text not null, updated_at text not null);
       create index if not exists items_list on items (list);
       create table if not exists kv (key text primary key, value text not null);
+      create table if not exists journal (
+        client_id text primary key, id text, state text not null, created_at text not null, json text not null
+      );
+      create index if not exists journal_time on journal (created_at);
     `);
   }
   return db;
@@ -123,5 +127,5 @@ export function outboxFailed(id: string, attempts: number, nextAt: number, error
 export function outboxRetryNow() { local().runSync("update outbox set next_at = 0"); }
 
 export function wipeLocal() {
-  local().execSync("delete from outbox; delete from chat; delete from items; delete from kv;");
+  local().execSync("delete from outbox; delete from chat; delete from items; delete from kv; delete from journal;");
 }

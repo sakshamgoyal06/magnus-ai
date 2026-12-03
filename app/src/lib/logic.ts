@@ -143,3 +143,9 @@ export function metres(a: { lat: number; lng: number }, b: { lat: number; lng: n
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 }
+
+/** "journal: …" or "dear diary …" typed in the capture bar goes to the journal. Returns the words after the prefix. */
+export function journalPrefix(text: string): string | null {
+  const m = /^\s*(journal|dear diary|diary)\s*[:,\-–]?\s+([\s\S]+)$/i.exec(text);
+  return m ? m[2].trim() : null;
+}

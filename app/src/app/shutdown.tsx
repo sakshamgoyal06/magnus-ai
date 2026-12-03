@@ -68,6 +68,10 @@ export default function Shutdown() {
         </>
       ) : null}
 
+      <Card onPress={() => router.navigate({ pathname: "/journal", params: { voice: "1" } })}>
+        <Row><Feather name="mic" size={16} color={t.ink} /><Body style={{ flex: 1 }}>Anything on your mind? Talk it out in the journal.</Body></Row>
+        <Muted>Optional. Skipping is fine.</Muted>
+      </Card>
       <Field label="One line about today (optional)" value={note} onChangeText={setNote} placeholder="Kaisa raha din?" multiline />
       <Button title={saved ? "Done. Rest well." : "Close the day"} onPress={() => void finish()} disabled={saved} />
     </Screen>

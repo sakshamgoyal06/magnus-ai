@@ -15,7 +15,7 @@ let conn: Connection | null = null;
 export function setConnection(c: Connection | null) { conn = c; }
 export function getConnection() { return conn; }
 
-async function request<T>(path: string, init: RequestInit & { json?: unknown; timeoutMs?: number } = {}, c = conn): Promise<T> {
+export async function request<T>(path: string, init: RequestInit & { json?: unknown; timeoutMs?: number } = {}, c = conn): Promise<T> {
   if (!c) throw new ApiError(0, "Not connected");
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), init.timeoutMs ?? 20_000);

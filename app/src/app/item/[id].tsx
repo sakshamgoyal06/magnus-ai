@@ -2,6 +2,7 @@ import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
 import { Alert, Linking, Pressable, View } from "react-native";
+import { GmailDraftButton } from "../../components/GmailDraftButton";
 import { ItemRow } from "../../components/ItemRow";
 import { Body, Button, Card, Chip, Field, H1, Label, Muted, PillarDot, ProgressBar, Row, Screen, Sheet } from "../../components/ui";
 import { dropItem, editItem, logProgress, markDone, moveToSomeday, pauseItem, reopenItem, resumeItem, startItem } from "../../lib/actions";
@@ -136,6 +137,7 @@ export default function ItemScreen() {
             <Button small kind="ghost" title="Focus" onPress={() => router.push({ pathname: "/focus", params: { itemId: item.id } })} />
           </Row>
         ) : null}
+        <GmailDraftButton item={item} onChange={setItem} />
         <Button small kind="ghost" title="Pillar / delete…" onPress={() => setSheet("more")} />
       </View>
 

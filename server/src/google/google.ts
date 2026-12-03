@@ -10,7 +10,7 @@ import { open, parseKey, seal } from "./crypto.js";
  */
 
 export const FEATURE_SCOPES = {
-  basic: ["openid", "https://www.googleapis.com/auth/userinfo.email"],
+  basic: ["openid", "https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/userinfo.profile"],
   // calendar.app.created lets LifeOS make its own "LifeOS" calendar and manage only the events on it.
   calendar: ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.app.created"],
   gmail: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"],
@@ -37,17 +37,31 @@ export class GoogleError extends Error {
   constructor(message: string, public status = 409) { super(message); }
 }
 
+export interface GoogleClaims { sub: string; email: string | null; emailVerified: boolean; name: string | null; picture: string | null }
+export interface AuthState { userId: string | null; purpose: "signin" | "connect"; appRedirect: string | null; invite: string | null }
+type Tokens = { access_token: string; refresh_token?: string; expires_in?: number; scope?: string; id_token?: string };
+
+/**
+ * Google for one LifeOS user. `db` answers as that user (row-level security), so every
+ * google_account / google_resources query only ever sees their row. `system` is the server's own
+ * connection, used only for the one-time sign-in states, which exist before anyone is signed in.
+ */
 export class Google {
   private key: Buffer;
-  constructor(private db: Db, private cfg: GoogleConfig, private http: Fetch = fetch) {
+  private system: Db;
+  constructor(private db: Db, private cfg: GoogleConfig, private http: Fetch = fetch, system?: Db) {
     this.key = parseKey(cfg.tokenKey);
+    this.system = system ?? db;
   }
+
+  /** The same Google setup, answering as whoever `db` is scoped to. */
+  withDb(db: Db) { return new Google(db, this.cfg, this.http, this.system); }
 
   get redirectUri() { return `${this.cfg.publicUrl.replace(/\/$/, "")}/google/callback`; }
 
   async status() {
     const [a] = await this.db.query<{ email: string | null; scopes: string[]; connected_at: string }>(
-      `select email, scopes, connected_at from google_account where id = 1`,
+      `select email, scopes, connected_at from google_account where user_id = lifeos_uid()`,
     );
     const has = (f: Feature) => !!a && FEATURE_SCOPES[f].every((s) => a.scopes.includes(s));
     return {
@@ -59,12 +73,13 @@ export class Google {
     };
   }
 
-  /** A one-time sign-in link for the app to open in the browser. */
-  async authUrl(features: Feature[]): Promise<string> {
-    const scopes = [...FEATURE_SCOPES.basic, ...features.flatMap((f) => FEATURE_SCOPES[f])];
+  private async newState(s: AuthState, scopes: string[]) {
     const state = randomBytes(24).toString("base64url");
-    await this.db.query(`delete from google_auth_states where created_at < now() - interval '10 minutes'`);
-    await this.db.query(`insert into google_auth_states (state, scopes) values ($1, $2)`, [state, scopes]);
+    await this.system.query(`delete from google_auth_states where created_at < now() - interval '10 minutes'`);
+    await this.system.query(
+      `insert into google_auth_states (state, scopes, user_id, purpose, app_redirect, invite) values ($1, $2, $3, $4, $5, $6)`,
+      [state, scopes, s.userId, s.purpose, s.appRedirect, s.invite],
+    );
     const p = new URLSearchParams({
       client_id: this.cfg.clientId,
       redirect_uri: this.redirectUri,
@@ -72,37 +87,73 @@ export class Google {
       scope: scopes.join(" "),
       access_type: "offline",
       include_granted_scopes: "true",
-      prompt: "consent",
+      prompt: s.purpose === "signin" ? "select_account" : "consent",
       state,
     });
     return `https://accounts.google.com/o/oauth2/v2/auth?${p}`;
   }
 
-  /** Google sends the browser back here with a code; swap it for tokens and keep them sealed. */
-  async callback(code: string, state: string): Promise<{ email: string | null }> {
-    const [st] = await this.db.query<{ state: string }>(
-      `delete from google_auth_states where state = $1 and created_at > now() - interval '10 minutes' returning state`, [state],
+  /** Sign in to LifeOS: only name and email. Features ask for their own permissions later. */
+  signInUrl(o: { appRedirect: string; invite: string | null }) {
+    return this.newState({ userId: null, purpose: "signin", appRedirect: o.appRedirect, invite: o.invite }, [...FEATURE_SCOPES.basic]);
+  }
+
+  /** A one-time link for the signed-in user to allow more Google features. */
+  async authUrl(features: Feature[], appRedirect: string | null = null): Promise<string> {
+    const [me] = await this.db.query<{ id: string | null }>(`select lifeos_uid() as id`);
+    if (!me?.id) throw new GoogleError("Sign in first.", 401);
+    const scopes = [...FEATURE_SCOPES.basic, ...features.flatMap((f) => FEATURE_SCOPES[f])];
+    return this.newState({ userId: me.id, purpose: "connect", appRedirect, invite: null }, scopes);
+  }
+
+  /** Use up a one-time state (expires after 10 minutes). */
+  async takeState(state: string): Promise<AuthState> {
+    const [st] = await this.system.query<{ user_id: string | null; purpose: string; app_redirect: string | null; invite: string | null }>(
+      `delete from google_auth_states where state = $1 and created_at > now() - interval '10 minutes'
+       returning user_id, purpose, app_redirect, invite`, [state],
     );
-    if (!st) throw new GoogleError("This sign-in link has expired. Start again from LifeOS Settings.", 400);
-    const tok = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri });
-    const email = emailFromIdToken(tok.id_token);
+    if (!st) throw new GoogleError("This sign-in link has expired. Start again from LifeOS.", 400);
+    return { userId: st.user_id, purpose: st.purpose === "signin" ? "signin" : "connect", appRedirect: st.app_redirect, invite: st.invite };
+  }
+
+  /** Swap Google's code for tokens and read who signed in. */
+  async exchange(code: string): Promise<{ tokens: Tokens; claims: GoogleClaims }> {
+    const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri });
+    const claims = claimsFromIdToken(tokens.id_token);
+    if (!claims) throw new GoogleError("Google didn't say who signed in. Try again.", 400);
+    return { tokens, claims };
+  }
+
+  /** Keep this user's Google tokens, sealed. */
+  async storeTokens(tok: Tokens, email: string | null) {
     const scopes = (tok.scope ?? "").split(" ").filter(Boolean);
-    const [prev] = await this.db.query<{ refresh_token_enc: string }>(`select refresh_token_enc from google_account where id = 1`);
+    const [prev] = await this.db.query<{ refresh_token_enc: string; scopes: string[] }>(
+      `select refresh_token_enc, scopes from google_account where user_id = lifeos_uid()`,
+    );
     const refresh = tok.refresh_token ? seal(this.key, tok.refresh_token) : prev?.refresh_token_enc;
-    if (!refresh) throw new GoogleError("Google didn't send a long-lived sign-in. Disconnect and connect again.", 400);
+    if (!refresh) throw new GoogleError("Google didn't send a long-lived sign-in. Disconnect Google in Settings and connect again.", 400);
+    // include_granted_scopes: Google returns everything granted so far, but keep earlier ones if it doesn't.
+    const all = [...new Set([...(prev?.scopes ?? []), ...scopes])];
     await this.db.query(
-      `insert into google_account (id, email, scopes, refresh_token_enc, access_token_enc, access_expires_at)
-       values (1, $1, $2, $3, $4, now() + make_interval(secs => $5))
-       on conflict (id) do update set email = coalesce(excluded.email, google_account.email), scopes = excluded.scopes,
+      `insert into google_account (email, scopes, refresh_token_enc, access_token_enc, access_expires_at)
+       values ($1, $2, $3, $4, now() + make_interval(secs => $5))
+       on conflict (user_id) do update set email = coalesce(excluded.email, google_account.email), scopes = excluded.scopes,
          refresh_token_enc = excluded.refresh_token_enc, access_token_enc = excluded.access_token_enc,
          access_expires_at = excluded.access_expires_at, updated_at = now()`,
-      [email, scopes, refresh, seal(this.key, tok.access_token), Math.max(0, (tok.expires_in ?? 3600) - 60)],
+      [email, all, refresh, seal(this.key, tok.access_token), Math.max(0, (tok.expires_in ?? 3600) - 60)],
     );
-    return { email };
+  }
+
+  /** Old single-step flow, kept for tests and the connect page: take the state, swap the code, store. */
+  async callback(code: string, state: string): Promise<{ email: string | null }> {
+    await this.takeState(state);
+    const { tokens, claims } = await this.exchange(code);
+    await this.storeTokens(tokens, claims.email);
+    return { email: claims.email };
   }
 
   async disconnect() {
-    const [a] = await this.db.query<{ refresh_token_enc: string }>(`select refresh_token_enc from google_account where id = 1`);
+    const [a] = await this.db.query<{ refresh_token_enc: string }>(`select refresh_token_enc from google_account where user_id = lifeos_uid()`);
     if (a) {
       try {
         await this.http("https://oauth2.googleapis.com/revoke", {
@@ -111,14 +162,15 @@ export class Google {
         });
       } catch { /* deleted below either way */ }
     }
-    await this.db.query(`delete from google_account where id = 1`);
+    await this.db.query(`delete from google_account where user_id = lifeos_uid()`);
+    await this.db.query(`delete from google_resources where user_id = lifeos_uid()`);
   }
 
   /** A fresh access token, refreshed when it's about to expire. */
   async accessToken(need: Feature): Promise<string> {
     const [a] = await this.db.query<{ scopes: string[]; refresh_token_enc: string; access_token_enc: string | null; fresh: boolean }>(
       `select scopes, refresh_token_enc, access_token_enc, coalesce(access_expires_at > now(), false) as fresh
-       from google_account where id = 1`,
+       from google_account where user_id = lifeos_uid()`,
     );
     if (!a) throw new GoogleError("Google isn't connected. Connect it in Settings.");
     if (!FEATURE_SCOPES[need].every((s) => a.scopes.includes(s))) {
@@ -127,7 +179,8 @@ export class Google {
     if (a.fresh && a.access_token_enc) return open(this.key, a.access_token_enc);
     const tok = await this.token({ grant_type: "refresh_token", refresh_token: open(this.key, a.refresh_token_enc) });
     await this.db.query(
-      `update google_account set access_token_enc = $1, access_expires_at = now() + make_interval(secs => $2), updated_at = now() where id = 1`,
+      `update google_account set access_token_enc = $1, access_expires_at = now() + make_interval(secs => $2), updated_at = now()
+       where user_id = lifeos_uid()`,
       [seal(this.key, tok.access_token), Math.max(0, (tok.expires_in ?? 3600) - 60)],
     );
     return tok.access_token;
@@ -144,12 +197,12 @@ export class Google {
     };
     if (!res.ok || !body.access_token) {
       if (body.error === "invalid_grant") {
-        await this.db.query(`delete from google_account where id = 1`);
+        await this.db.query(`delete from google_account where user_id = lifeos_uid()`);
         throw new GoogleError("Google sign-in has expired or was removed. Connect Google again in Settings.");
       }
       throw new GoogleError(`Google sign-in failed (${body.error ?? res.status})`, 502);
     }
-    return body as { access_token: string; refresh_token?: string; expires_in?: number; scope?: string; id_token?: string };
+    return body as Tokens;
   }
 
   /** Signed request to a Google API; used by google/youtube.ts too. */
@@ -168,13 +221,13 @@ export class Google {
   // ---------- ids LifeOS keeps (calendar, playlists, cursors) ----------
 
   async resource(key: string): Promise<string | null> {
-    const [r] = await this.db.query<{ value: string }>(`select value from google_resources where key = $1`, [key]);
+    const [r] = await this.db.query<{ value: string }>(`select value from google_resources where user_id = lifeos_uid() and key = $1`, [key]);
     return r?.value ?? null;
   }
   async setResource(key: string, value: string | null) {
-    if (value == null) { await this.db.query(`delete from google_resources where key = $1`, [key]); return; }
+    if (value == null) { await this.db.query(`delete from google_resources where user_id = lifeos_uid() and key = $1`, [key]); return; }
     await this.db.query(
-      `insert into google_resources (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value, updated_at = now()`,
+      `insert into google_resources (key, value) values ($1, $2) on conflict (user_id, key) do update set value = excluded.value, updated_at = now()`,
       [key, value],
     );
   }
@@ -377,6 +430,20 @@ function nextDay(d: string) {
   const x = new Date(`${d}T00:00:00Z`);
   x.setUTCDate(x.getUTCDate() + 1);
   return x.toISOString().slice(0, 10);
+}
+
+/** Who signed in, from Google's id_token. It came straight from Google's token endpoint over TLS, so no signature check is needed. */
+export function claimsFromIdToken(idToken?: string): GoogleClaims | null {
+  if (!idToken) return null;
+  try {
+    const p = JSON.parse(Buffer.from(idToken.split(".")[1], "base64url").toString("utf8")) as {
+      sub?: string; email?: string; email_verified?: boolean; name?: string; picture?: string;
+    };
+    if (!p.sub) return null;
+    return { sub: p.sub, email: p.email ?? null, emailVerified: p.email_verified === true, name: p.name ?? null, picture: p.picture ?? null };
+  } catch {
+    return null;
+  }
 }
 
 /** The email claim from Google's id_token. It came straight from Google over TLS, so no signature check is needed here. */

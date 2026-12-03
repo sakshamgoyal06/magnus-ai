@@ -11,7 +11,7 @@ export interface Db {
 export function createPgDb(url: string): Db {
   assertNotHealthDatabase(url);
   const sql = postgres(url, {
-    max: 5,
+    max: 10,
     ssl: url.includes("localhost") ? false : "require",
     prepare: false,
     // Dates stay "YYYY-MM-DD" strings, timestamps ISO strings, numerics numbers: the same shapes the app sends.
@@ -39,4 +39,31 @@ export function createPgDb(url: string): Db {
     },
   });
   return wrap(sql);
+}
+
+/** The person whose data LifeOS had before accounts existed (see the users migration). */
+export const OWNER_ID = "00000000-0000-4000-8000-000000000001";
+
+/**
+ * Run fn as one user: inside one transaction, switch to the lifeos_app role and set app.user_id,
+ * so row-level security limits every query to that user's rows and stamps new rows with them.
+ */
+export async function asUser<T>(root: Db, userId: string, fn: (tx: Db) => Promise<T>): Promise<T> {
+  return root.transaction(async (tx) => {
+    await tx.query(`select set_config('role', 'lifeos_app', true), set_config('app.user_id', $1, true)`, [userId]);
+    return fn(tx);
+  });
+}
+
+export type ScopedDb = Db & { root: Db; userId: string };
+
+/** A Db where every query runs as one user (each query is its own short transaction). For jobs and tests. */
+export function scopedDb(root: Db, userId: string): ScopedDb {
+  return {
+    root,
+    userId,
+    query: (text, params) => asUser(root, userId, (tx) => tx.query(text, params)),
+    transaction: (fn) => asUser(root, userId, fn),
+    close: () => root.close(),
+  };
 }

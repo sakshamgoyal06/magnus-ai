@@ -3,12 +3,12 @@ import type { Server } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Brain } from "./ai/brain.js";
 import { createApp } from "./app.js";
-import type { Db } from "./db/db.js";
+import type { ScopedDb } from "./db/db.js";
 import { createTestDb } from "./db/testDb.js";
 import { assertNotHealthDatabase } from "./env.js";
 
 const TOKEN = "test-token-that-is-long-enough-123";
-let db: Db;
+let db: ScopedDb;
 let server: Server;
 let base: string;
 const brain: Brain = {
@@ -33,7 +33,7 @@ async function call(path: string, init: RequestInit & { json?: unknown } = {}) {
 
 beforeEach(async () => {
   db = await createTestDb();
-  const app = createApp({ db, brain, journaler: { async structure() { return { structured: null, invalid: true }; } }, transcriber: null, ownerToken: TOKEN, timeZone: "Asia/Kolkata", now: () => new Date("2026-12-03T04:00:00Z") });
+  const app = createApp({ db: db.root, brain, journaler: { async structure() { return { structured: null, invalid: true }; } }, transcriber: null, ownerToken: TOKEN, timeZone: "Asia/Kolkata", now: () => new Date("2026-12-03T04:00:00Z") });
   server = app.listen(0);
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

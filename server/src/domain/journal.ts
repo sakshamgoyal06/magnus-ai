@@ -1,3 +1,4 @@
+import { recordUsage } from "./usage.js";
 import { ENERGIES, MOODS, scale, type Journaler, type Structured } from "../ai/journal.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import type { Db } from "../db/db.js";
@@ -245,6 +246,7 @@ export async function createEntry(deps: JournalDeps, input: EntryInput): Promise
     const mood = scale(MOODS, s.mood);
     const recall = mood <= -1 ? await recallSolved(tx, entry.id, touched, today) : null;
 
+    await recordUsage(tx, "journal", out.model, out.usage, today);
     const meta: EntryMeta = { createdThreadIds: created, solvedSuggestions: suggestions, recall, welcomeBack };
     const [e] = await tx.query<Entry>(
       `update journal_entries set status = 'structured', error = null, mood = $2, energy = $3, feelings = $4, themes = $5,

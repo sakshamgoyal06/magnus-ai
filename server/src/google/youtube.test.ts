@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../app.js";
-import type { Db } from "../db/db.js";
+import type { ScopedDb } from "../db/db.js";
 import { createTestDb } from "../db/testDb.js";
 import { createItem, getItem } from "../domain/items.js";
 import { Google } from "./google.js";
@@ -11,7 +11,7 @@ import { makeMoodMix, pullPlaylist, tidyAfterStatus, youtubeStatus } from "./you
 
 const KEY = randomBytes(32).toString("hex");
 const TOKEN = "test-token-that-is-long-enough-123";
-let db: Db;
+let db: ScopedDb;
 let calls: { url: string; method: string; body: string }[];
 let replies: [string, unknown][];
 const fakeFetch = (async (url: string, init?: RequestInit) => {
@@ -21,13 +21,13 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
   const body = hit ? hit[1] : {};
   return new Response(JSON.stringify(body), { status: (body as { _status?: number })._status ?? 200 });
 }) as typeof fetch;
-const g = () => new Google(db, { clientId: "cid", clientSecret: "s", publicUrl: "https://x.example", tokenKey: KEY, timeZone: "Asia/Kolkata" }, fakeFetch);
+const g = () => new Google(db, { clientId: "cid", clientSecret: "s", publicUrl: "https://x.example", tokenKey: KEY, timeZone: "Asia/Kolkata" }, fakeFetch, db.root);
 
 async function connect(scopes = "https://www.googleapis.com/auth/youtube") {
   const state = new URL(await g().authUrl(["youtube"])).searchParams.get("state")!;
   replies.unshift(["oauth2.googleapis.com/token", {
     access_token: "at", refresh_token: "rt", expires_in: 3600,
-    id_token: `x.${Buffer.from(JSON.stringify({ email: "me@example.com" })).toString("base64url")}.y`,
+    id_token: `x.${Buffer.from(JSON.stringify({ sub: "g-1", email: "me@example.com", email_verified: true })).toString("base64url")}.y`,
     scope: `openid https://www.googleapis.com/auth/userinfo.email ${scopes}`,
   }]);
   await g().callback("code", state);
@@ -91,7 +91,7 @@ describe("youtube", () => {
     await createItem(db, { type: "list_item", list: "watch", title: "Old sitcom", fit: { minutes: 25, tags: ["comfort"] }, source: "app" });
     await createItem(db, { type: "list_item", list: "watch", title: "Horror night", fit: { minutes: 25, tags: ["horror"] }, source: "app" });
     await createItem(db, { type: "list_item", list: "songs", title: "Iktara", source: "app" });
-    const app = createApp({ db, brain: { async process() { return { invalid: 0, reply: null, actions: [] }; } },
+    const app = createApp({ db: db.root, brain: { async process() { return { invalid: 0, reply: null, actions: [] }; } },
       journaler: { async structure() { return { structured: null, invalid: true }; } }, transcriber: null,
       ownerToken: TOKEN, timeZone: "Asia/Kolkata", now: () => new Date("2026-12-03T15:00:00Z"), google: null });
     const server: Server = app.listen(0);

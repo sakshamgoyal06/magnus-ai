@@ -1,15 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Db } from "../db/db.js";
+import type { ScopedDb } from "../db/db.js";
 import { createTestDb } from "../db/testDb.js";
 import { createItem } from "../domain/items.js";
 import { open, parseKey, seal } from "./crypto.js";
 import { emailFromIdToken, Google, GoogleError } from "./google.js";
 
 const KEY = randomBytes(32).toString("hex");
-const idToken = (email: string) => `x.${Buffer.from(JSON.stringify({ email })).toString("base64url")}.y`;
+const idToken = (email: string) => `x.${Buffer.from(JSON.stringify({ sub: "g-" + email, email, email_verified: true })).toString("base64url")}.y`;
 
-let db: Db;
+let db: ScopedDb;
 let calls: { url: string; body: string }[];
 let replies: Record<string, unknown>;
 const fakeFetch = (async (url: string, init?: RequestInit) => {
@@ -18,7 +18,7 @@ const fakeFetch = (async (url: string, init?: RequestInit) => {
   const body = key ? replies[key] : {};
   return new Response(JSON.stringify(body), { status: (body as { _status?: number })._status ?? 200 });
 }) as typeof fetch;
-const g = () => new Google(db, { clientId: "cid", clientSecret: "secret", publicUrl: "https://lifeos.example.app/", tokenKey: KEY, timeZone: "Asia/Kolkata" }, fakeFetch);
+const g = () => new Google(db, { clientId: "cid", clientSecret: "secret", publicUrl: "https://lifeos.example.app/", tokenKey: KEY, timeZone: "Asia/Kolkata" }, fakeFetch, db.root);
 
 beforeEach(async () => { db = await createTestDb(); calls = []; replies = {}; });
 afterEach(async () => { await db.close(); });
@@ -76,7 +76,7 @@ describe("google", () => {
 describe("youtube and gmail", () => {
   async function connected(scope: string) {
     const url = new URL(await g().authUrl(["calendar", "youtube", "gmail"]));
-    replies["oauth2.googleapis.com/token"] = { access_token: "at", refresh_token: "rt", expires_in: 3600, scope };
+    replies["oauth2.googleapis.com/token"] = { access_token: "at", refresh_token: "rt", expires_in: 3600, scope, id_token: idToken("me@example.com") };
     await g().callback("c", url.searchParams.get("state")!);
   }
 

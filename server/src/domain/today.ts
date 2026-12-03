@@ -18,7 +18,7 @@ export async function setHealthScore(db: Db, day: string, score: number, source:
   const mode = dayModeFor(score);
   const [row] = await db.query(
     `insert into day_log (day, health_score, score_source, day_mode) values ($1,$2,$3,$4)
-     on conflict (day) do update set health_score = excluded.health_score, score_source = excluded.score_source,
+     on conflict (user_id, day) do update set health_score = excluded.health_score, score_source = excluded.score_source,
        day_mode = excluded.day_mode, updated_at = now()
      returning *`,
     [day, score, source, mode],
@@ -47,7 +47,7 @@ export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata
   }
   await db.query(
     `insert into app_meta (key, value) values ('last_open', $1::jsonb)
-     on conflict (key) do update set value = excluded.value, updated_at = now()`,
+     on conflict (user_id, key) do update set value = excluded.value, updated_at = now()`,
     [JSON.stringify({ day: today })],
   );
 

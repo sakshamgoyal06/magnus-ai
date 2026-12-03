@@ -6,6 +6,7 @@ import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDele
 import { activeMode, endMode, MODE_RULES, startMode } from "./modes.js";
 import { resumeForPerson } from "./resume.js";
 import { todayMood } from "./journal.js";
+import { chatContext } from "./chatContext.js";
 import { describeNow, localDate } from "./time.js";
 import { LIST_PILLAR, type Item, type ListName } from "./types.js";
 
@@ -120,6 +121,8 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput): Pr
       openItems,
       poemSeeds: seeds.map((s) => s.title),
       mood: await todayMood(db, today),
+      via: input.kind,
+      context: await chatContext(db, { today, timeZone: deps.timeZone, excludeCaptureId: capture.id }),
     });
     actions = out.actions;
     reply = out.reply;
@@ -190,7 +193,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput): Pr
       }
     }
 
-    // Nothing filed and nothing answered: never lose the capture.
+    // Nothing filed and nothing answered (Magnus now always says something, so this is rare): never lose the capture.
     if (!cards.length && !reply && (words || input.images?.length || input.sharedUrl)) {
       const item = await createItem(tx, {
         type: "moment", title: (words ?? input.sharedUrl ?? "Photo").slice(0, 120), originalText: words,

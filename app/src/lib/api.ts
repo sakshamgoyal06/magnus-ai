@@ -80,7 +80,7 @@ export const api = {
   undo: (captureId: string) => request<{ ok: boolean }>(`/v1/captures/${captureId}/undo`, { method: "POST" }),
   history: (before?: string) => request<{ captures: HistoryRow[] }>(`/v1/captures${before ? `?before=${encodeURIComponent(before)}` : ""}`),
 
-  items: (q: { list?: ListName; since?: string; status?: string } = {}) => {
+  items: (q: { list?: ListName; type?: Item["type"]; since?: string; status?: string } = {}) => {
     const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v != null) as [string, string][]);
     return request<{ items: Item[]; serverTime: string }>(`/v1/items?${p}`);
   },

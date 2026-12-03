@@ -3,12 +3,14 @@ import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, View } from "react-native";
 import { EntryCard, JournalComposer, MoodStrip, type ComposerHandle } from "../../components/Journal";
-import { Empty, H1, H2, Muted, Row, Screen } from "../../components/ui";
+import { Body, Card, Empty, H1, H2, Muted, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { useTopic } from "../../lib/bus";
+import { api } from "../../lib/api";
 import { useCached } from "../../lib/hooks";
 import { journalApi, localEntries, refreshJournal, type Patterns } from "../../lib/journal";
 import { useTheme } from "../../lib/theme";
+import type { Item } from "../../lib/types";
 
 /** Journal: talk or type at the top, the last two weeks of mood, then entries newest first. */
 export default function JournalTab() {
@@ -42,6 +44,7 @@ export default function JournalTab() {
       <Row style={{ justifyContent: "space-between", paddingTop: 8 }}>
         <H1>Journal</H1>
         <Row gap={18}>
+          <Pressable onPress={() => router.push("/moments")} hitSlop={10} accessibilityLabel="Moments"><Feather name="star" size={22} color={t.ink} /></Pressable>
           <Pressable onPress={() => router.push("/threads")} hitSlop={10} accessibilityLabel="Threads"><Feather name="git-commit" size={22} color={t.ink} /></Pressable>
           <Pressable onPress={() => router.push("/patterns")} hitSlop={10} accessibilityLabel="Patterns"><Feather name="bar-chart-2" size={22} color={t.ink} /></Pressable>
           <ProfileButton />
@@ -54,6 +57,8 @@ export default function JournalTab() {
         <Pressable onPress={() => router.push("/patterns")}><MoodStrip days={patterns.data.days} /></Pressable>
       ) : null}
 
+      <MomentsCard />
+
       {todays.length ? <H2>Today</H2> : null}
       {todays.map((e) => <EntryCard key={e.clientId} e={e} />)}
 
@@ -65,5 +70,22 @@ export default function JournalTab() {
       ) : null}
       {entries.length ? <View style={{ paddingVertical: 8 }}><Muted style={{ textAlign: "center" }}>The last 60 days are kept on this phone. Older entries stay on your server.</Muted></View> : null}
     </Screen>
+  );
+}
+
+/** Moments Magnus kept from Chat: the latest few, and the way into all of them. */
+function MomentsCard() {
+  const t = useTheme();
+  const { data } = useCached<{ items: Item[] }>("moments", () => api.items({ type: "moment" }), ["items"]);
+  const moments = (data?.items ?? []).filter((i) => !i.deleted_at).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  return (
+    <Card onPress={() => router.push("/moments")}>
+      <Row style={{ justifyContent: "space-between" }}>
+        <Row gap={6}><Feather name="star" size={16} color={t.ink} /><H2>Moments</H2></Row>
+        <Muted>{moments.length ? `${moments.length} · See all` : "See all"}</Muted>
+      </Row>
+      {moments.slice(0, 3).map((m) => <Body key={m.id} numberOfLines={1}>· {m.title}</Body>)}
+      {!moments.length ? <Muted>Things you ask Magnus to note in Chat (“note this: …”) show up here.</Muted> : null}
+    </Card>
   );
 }

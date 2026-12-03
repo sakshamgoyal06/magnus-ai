@@ -3,7 +3,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import { api, ApiError, isLimited, isOffline, reportStatus, type CaptureUpload } from "./api";
 import { emit } from "./bus";
 import {
-  cacheItems, dueOutbox, enqueue, getKv, outboxDone, outboxFailed, putChat, setKv, updateChat,
+  cacheItems, dueOutbox, enqueue, getKv, outboxDone, outboxFailed, outboxRetryNow, putChat, setKv, updateChat,
 } from "./db";
 import { backoffMs } from "./logic";
 import { cancelReminder, reconcileReminders, scheduleReminder } from "./notify";
@@ -35,6 +35,12 @@ function drop(uri?: string | null) {
 export interface NewCapture {
   kind: "text" | "voice" | "photo" | "share";
   text?: string | null; audioUri?: string | null; imageUris?: string[]; sharedUrl?: string | null; sharedApp?: string | null;
+}
+
+/** Send whatever is waiting now instead of at the next back-off step (the "Try now" button). */
+export function sendQueuedNow() {
+  outboxRetryNow();
+  return flush();
 }
 
 /** Every capture goes through the outbox first, so nothing is lost offline. */
@@ -111,7 +117,8 @@ async function runOne(id: string, op: string, payload: any, attempts = 0): Promi
     if (isOffline(e)) {
       const n = attempts + 1;
       outboxFailed(id, n, Date.now() + backoffMs(n), msg);
-      if (op === "capture") { updateChat(id, { state: "queued" }); emit("chat"); }
+      // Keep the real reason on the bubble, so a photo that never leaves the phone says why.
+      if (op === "capture") { updateChat(id, { state: "queued", reply: msg }); emit("chat"); }
       if (op === "journal") { (await import("./journal")).setLocalState(id, "queued"); emit("journal"); }
       return OFFLINE;
     }
@@ -151,7 +158,7 @@ async function rawCall(op: { method: string; path: string; json?: unknown }) {
 }
 
 function onCaptured(u: CaptureUpload, captureId: string, transcript: string | null, reply: string | null, cards: Card[]) {
-  updateChat(u.clientId, { state: "sent", transcript, captureId });
+  updateChat(u.clientId, { state: "sent", transcript, captureId, reply: null });
   putChat({
     id: `${u.clientId}:r`, role: "magnus", kind: "reply", cards, reply, captureId, state: "sent",
     createdAt: new Date(new Date(u.capturedAt).getTime() + 1).toISOString(),

@@ -42,7 +42,7 @@ describe("google", () => {
 
     replies["oauth2.googleapis.com/token"] = {
       access_token: "at-1", refresh_token: "rt-1", expires_in: 3600, id_token: idToken("me@example.com"),
-      scope: "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.events",
+      scope: "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.app.created",
     };
     expect(await g().callback("code-1", state)).toEqual({ email: "me@example.com" });
     await expect(g().callback("code-1", state)).rejects.toThrow(/expired/);

@@ -1,7 +1,7 @@
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { useRef, useState } from "react";
 import { Alert } from "react-native";
-import { getKv, setKv } from "./db";
+import { cachedItems, getKv, setKv } from "./db";
 
 /**
  * Voice notes use the phone's own Google speech recognition: free, no API key, nothing to set
@@ -21,12 +21,38 @@ export type VoiceLang = (typeof VOICE_LANGS)[number]["code"];
 export const voiceLang = (): VoiceLang => getKv<VoiceLang>("voice.lang") ?? "en-IN";
 export const setVoiceLang = (l: VoiceLang) => setKv("voice.lang", l);
 
+/**
+ * Words the recognizer should expect (Android 13+ biasing). Hinglish words it otherwise turns
+ * into English look-alikes ("parso", "baje"), the app's own names, and the
+ * people and places already in his items. Free: it only nudges Google's recognizer.
+ */
+const HINGLISH = [
+  "Magnus", "LifeOS", "aaj", "parso", "subah", "shaam", "raat", "baje", "karna", "karna hai", "nahi",
+  "yaad rakhna", "yaad dilana", "Mummy", "Papa", "bhaiya", "didi", "ghar", "dukaan", "sabzi", "doodh", "atta",
+  "imli", "amrud", "kela", "chai", "khana", "theek hai", "accha", "bahut", "thoda", "jaldi", "kaam", "paise",
+];
+export function biasWords(items = safeItems()): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (w: string | null | undefined) => {
+    const v = w?.trim();
+    if (!v || v.length > 40 || seen.has(v.toLowerCase())) return;
+    seen.add(v.toLowerCase());
+    out.push(v);
+  };
+  HINGLISH.forEach(add);
+  for (const i of items) { add(i.person); add(i.place); }
+  return out.slice(0, 100);
+}
+function safeItems() { try { return cachedItems(); } catch { return []; } }
+
 export function useDictation() {
   const [listening, setListening] = useState(false);
   const [finals, setFinals] = useState("");
   const [interim, setInterim] = useState("");
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const finalsRef = useRef("");
+  const interimRef = useRef("");
   const wanted = useRef(false);
   const done = useRef<((text: string) => void) | null>(null);
 
@@ -35,7 +61,10 @@ export function useDictation() {
     interimResults: true,
     continuous: true,
     addsPunctuation: true,
+    contextualStrings: biasWords(),
     androidIntentOptions: {
+      // Google otherwise stars out words it thinks are rude, which catches some Hindi words.
+      EXTRA_MASK_OFFENSIVE_WORDS: false,
       EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS: 4000,
       EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS: 4000,
     },
@@ -44,17 +73,23 @@ export function useDictation() {
   useSpeechRecognitionEvent("result", (e) => {
     const t = e.results[0]?.transcript?.trim() ?? "";
     if (e.isFinal) {
-      if (t) finalsRef.current = [finalsRef.current, t].filter(Boolean).join(" ");
+      // Google sometimes sends an empty final for a segment it already showed as partial: keep the partial.
+      const seg = t || interimRef.current.trim();
+      if (seg) finalsRef.current = [finalsRef.current, seg].filter(Boolean).join(" ");
+      interimRef.current = "";
       setFinals(finalsRef.current);
       setInterim("");
     } else {
+      interimRef.current = t;
       setInterim(t);
     }
   });
 
   useSpeechRecognitionEvent("end", () => {
     if (wanted.current) {
-      // Stopped on its own after a pause: keep listening.
+      // Stopped on its own after a pause (Android 12 and older can't listen continuously). Words
+      // still showing as partial would be lost on restart, so keep them first.
+      commitInterim();
       try { begin(); } catch { finish(); }
       return;
     }
@@ -74,6 +109,14 @@ export function useDictation() {
     }
   });
 
+  function commitInterim() {
+    const p = interimRef.current.trim();
+    if (p) finalsRef.current = [finalsRef.current, p].filter(Boolean).join(" ");
+    interimRef.current = "";
+    setFinals(finalsRef.current);
+    setInterim("");
+  }
+
   function finish() {
     setListening(false);
     const text = [finalsRef.current, interimRef.current].filter(Boolean).join(" ").trim();
@@ -81,8 +124,6 @@ export function useDictation() {
     done.current = null;
     cb?.(text);
   }
-  const interimRef = useRef("");
-  interimRef.current = interim;
 
   async function start(): Promise<boolean> {
     const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
@@ -94,7 +135,7 @@ export function useDictation() {
       Alert.alert("Speech recognition isn't available", "Install or update the Google app to talk to LifeOS. You can still type.");
       return false;
     }
-    finalsRef.current = ""; setFinals(""); setInterim("");
+    finalsRef.current = ""; interimRef.current = ""; setFinals(""); setInterim("");
     wanted.current = true;
     setListening(true);
     setStartedAt(Date.now());
@@ -118,7 +159,7 @@ export function useDictation() {
     done.current = null;
     try { ExpoSpeechRecognitionModule.abort(); } catch { /* not running */ }
     setListening(false);
-    finalsRef.current = ""; setFinals(""); setInterim("");
+    finalsRef.current = ""; interimRef.current = ""; setFinals(""); setInterim("");
   }
 
   const live = [finals, interim].filter(Boolean).join(" ");

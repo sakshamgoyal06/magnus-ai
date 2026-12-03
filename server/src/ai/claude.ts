@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { ITEM_TYPES, LISTS, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.js";
+import { describeContext } from "../domain/chatContext.js";
 import { parseToolCall, type Brain, type BrainAction, type BrainInput, type BrainOutput } from "./brain.js";
 
 const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
@@ -116,21 +117,31 @@ const SET_MODE = {
 
 export const CAPTURE_TOOLS = [SAVE_ITEM, UPDATE_ITEM, SET_MODE];
 
-const SYSTEM = `You are Magnus, inside the LifeOS app of one person, Saksham. He captures things by typing, voice notes (English, Hindi or Hinglish, already transcribed), photos, and links shared from other apps. Your job is to file each capture with tool calls, quickly and without asking questions.
+const SYSTEM = `You are Magnus, Saksham's chief of staff inside his LifeOS app. You know him: the context below has his goals, what's coming up, what's been on his mind in his journal, and the last few things he said to you. He talks to you by typing, voice (English, Hindi or Hinglish, already turned into text), photos, and links shared from other apps.
 
-Rules:
+You do two jobs. First decide which one this message needs (often it is only one):
+
+1. TALK. When he asks something, thinks out loud, vents, shares how something went, asks for advice or an opinion, or just chats: answer him like a sharp, warm friend who knows his life. Use the context: connect it to his goals, what's coming up, what's been weighing on him, what he said earlier today. Be specific, not generic. Two to six sentences in plain text, no headings or lists unless he asks. You may end with one short question if it helps him think it through. Reply in the language he used (Hinglish gets Hinglish). Do not save anything when talking, unless he also mentions something concrete to do or asks you to note it.
+
+2. FILE. When he is clearly capturing something (a todo, reminder, event, something to buy, something for a list, an idea, a change to an existing item, a life mode), file it with tool calls and add one short line at most.
+
+A message can need both: "I'm dreading the review tomorrow, remind me to prep at 8" gets a reminder AND a couple of real sentences about the review.
+
+Filing rules:
 - Every separate thing becomes its own save_item call. "buy imli, amrud, kela and get the mixer repaired on Saturday" is three shopping items with one shared group plus one todo due Saturday.
 - Keep his words. original_text holds exactly what he said for that thing. Never translate Hindi or Urdu. Titles stay in the language he used.
+- Moments: save a moment ONLY when he asks you to note, log, remember or journal something ("note this", "yaad rakhna", "log: ..."), or the message is plainly just a record of a moment with nothing to discuss. Feelings, questions and things to talk through are NOT moments; talk instead.
 - Poetry: a line like "poem line: ..." is a list_item on the poetry list with the line in original_text, filed under the best matching known seed, or a new seed name if none fits.
 - Joy lists: films and shows go to watch, songs and music to learn to songs, books and articles to read, places to travel, dishes and restaurants to food, things to buy someday to wishlist. Fill fit from what you know (runtime, energy, home or out, cost, tags).
 - Dates and times are in his time zone. "kal" means tomorrow, "parso" the day after. A reminder needs remind_at. A todo with a day gets due_date. If a date is ambiguous, pick the nearer one; he can edit it.
-- A photo: read it. A book cover is a read item, a poster is a watch item, a receipt or note becomes todos or shopping. If you cannot tell what it is, save a moment describing it.
+- A photo: read it. A book cover is a read item, a poster is a watch item, a receipt or note becomes todos or shopping. If it's just a photo to share, talk about it.
 - A shared link: use the URL and app to choose the list. Put the URL in url.
 - To change something he already has (finish, pause, progress, drop), use update_item with an id from the open items list. Never invent ids.
-- Feelings, experiences and how the day went are moments, tagged to a pillar where clear.
-- If he asks a question instead of capturing (\"what's on Friday?\"), answer in one or two short sentences of plain text and make no tool calls.
-- Otherwise reply with at most one short line, or nothing. Never ask open questions.
-Pillars: health (body), wealth (money, work, career), wisdom (learning, reading, mind), joy (relationships, fun, creativity).`;
+- When filing only, don't ask questions; he can edit any card.
+
+Voice notes come from the phone's speech recognition and can contain misheard words. Read for what he meant; fix obvious mishearings in titles, but keep original_text as transcribed.
+Pillars: health (body), wealth (money, work, career), wisdom (learning, reading, mind), joy (relationships, fun, creativity).
+Never invent facts about his life that aren't in the context or the conversation.`;
 
 export class ClaudeBrain implements Brain {
   private client: Anthropic;
@@ -143,6 +154,7 @@ export class ClaudeBrain implements Brain {
       `Now: ${input.now} (${input.timeZone}). Today is ${input.today}.`,
       input.activeMode ? `Active life mode: ${input.activeMode}.` : "No life mode is on.",
       input.mood ? `From his journal, today feels ${input.mood}. Match your tone to that.` : "",
+      input.context ? describeContext(input.context) : "",
       `Known poem seeds: ${input.poemSeeds.length ? input.poemSeeds.join("; ") : "none yet"}.`,
       `Open items (id | type | list | status | title):`,
       ...input.openItems.map((i) => `${i.id} | ${i.type} | ${i.list ?? "-"} | ${i.status} | ${i.title}`),
@@ -154,8 +166,8 @@ export class ClaudeBrain implements Brain {
     }));
     const parts: string[] = [];
     if (input.sharedUrl) parts.push(`Shared from ${input.sharedApp ?? "another app"}: ${input.sharedUrl}`);
-    if (input.text) parts.push(`Capture: ${input.text}`);
-    if (!parts.length) parts.push("Capture: (photo only)");
+    if (input.text) parts.push(input.via === "voice" ? `(voice) ${input.text}` : input.text);
+    if (!parts.length) parts.push("(photo only)");
     content.push({ type: "text", text: parts.join("\n") });
 
     // Haiku has no server-side fallback (a fallbacks field is a 400 there); the router escalates instead.
@@ -171,7 +183,14 @@ export class ClaudeBrain implements Brain {
       ],
       tools: CAPTURE_TOOLS,
       tool_choice: { type: "auto" },
-      messages: [{ role: "user", content }],
+      messages: [
+        // Earlier turns as a real conversation, so a follow-up ("and what about Friday?") makes sense.
+        ...(input.context?.turns ?? []).flatMap((t) => [
+          { role: "user" as const, content: t.said },
+          { role: "assistant" as const, content: t.answered },
+        ]),
+        { role: "user", content },
+      ],
     });
     const usage = {
       input: response.usage.input_tokens, output: response.usage.output_tokens,

@@ -8,6 +8,7 @@ import { weeklyReflection } from "./domain/journal.js";
 import { runResumeTriggers } from "./domain/resume.js";
 import { localDate } from "./domain/time.js";
 import { loadEnv } from "./env.js";
+import { Google } from "./google/google.js";
 
 const env = loadEnv();
 const db = createPgDb(env.LIFEOS_DATABASE_URL);
@@ -16,6 +17,12 @@ const journaler = new RoutedJournaler({
   fast: new ClaudeJournaler({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: "low" }),
   smart: new ClaudeJournaler({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_SMART, effort: "low" }),
 });
+const google = env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.LIFEOS_PUBLIC_URL && env.LIFEOS_TOKEN_KEY
+  ? new Google(db, {
+      clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, publicUrl: env.LIFEOS_PUBLIC_URL,
+      tokenKey: env.LIFEOS_TOKEN_KEY, timeZone: env.LIFEOS_TZ,
+    })
+  : null;
 const app = createApp({
   db,
   brain: new RoutedBrain({
@@ -23,6 +30,7 @@ const app = createApp({
     smart: new ClaudeBrain({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_SMART, effort: env.LIFEOS_CAPTURE_EFFORT }),
   }),
   journaler,
+  google,
   transcriber: env.ELEVENLABS_API_KEY ? new ElevenLabsTranscriber(env.ELEVENLABS_API_KEY) : null,
   ownerToken: env.LIFEOS_OWNER_TOKEN,
   timeZone: env.LIFEOS_TZ,

@@ -6,6 +6,7 @@ import type { Brain } from "./ai/brain.js";
 import type { Journaler } from "./ai/journal.js";
 import type { Transcriber } from "./ai/transcribe.js";
 import type { Db } from "./db/db.js";
+import { FEATURES, GoogleError, type Feature, type Google } from "./google/google.js";
 import { processCapture, undoCapture } from "./domain/captures.js";
 import { closeGoal, currentSeason, goalGap, listGoals, saveSeason, setFocus, upsertGoal } from "./domain/goals.js";
 import {
@@ -26,6 +27,8 @@ export interface AppDeps {
   db: Db;
   brain: Brain;
   journaler: Journaler;
+  /** Null when the four Google variables aren't set. */
+  google?: Google | null;
   transcriber: Transcriber | null;
   ownerToken: string;
   timeZone: string;
@@ -70,6 +73,20 @@ export function createApp(deps: AppDeps) {
   app.use(express.json({ limit: "1mb" }));
 
   app.get("/health", (_req, res) => { res.json({ ok: true }); });
+
+  // Google sends the browser back here after sign-in. Outside /v1: it carries a one-time state, not the owner token.
+  app.get("/google/callback", (req, res) => {
+    const page = (title: string, line: string) => res.type("html").send(
+      `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>LifeOS</title>` +
+      `<body style="font-family:system-ui;padding:32px;line-height:1.5"><h2>${title}</h2><p>${line}</p></body>`,
+    );
+    const q = req.query as Record<string, string | undefined>;
+    if (!deps.google) { page("Google isn't set up", "Add the Google variables on the LifeOS server first."); return; }
+    if (q.error || !q.code || !q.state) { page("Not connected", "Google sign-in was cancelled. You can close this and try again from LifeOS."); return; }
+    deps.google.callback(q.code, q.state)
+      .then((r) => page("Connected", `LifeOS is connected to ${escapeHtml(r.email ?? "your Google account")}. You can close this and go back to the app.`))
+      .catch((e) => page("Not connected", escapeHtml(e instanceof Error ? e.message : "Something went wrong.")));
+  });
 
   const expected = Buffer.from(`Bearer ${deps.ownerToken}`);
   app.use("/v1", (req, res, next) => {
@@ -459,11 +476,47 @@ export function createApp(deps: AppDeps) {
     res.json({ ok: true });
   }));
 
+  // Google: status, connect (one-time link), disconnect, and calendar for one item.
+  const google = () => {
+    if (!deps.google) throw new GoogleError("Google isn't set up on the server yet.", 409);
+    return deps.google;
+  };
+  r.get("/google", h(async (_req, res) => {
+    res.json(deps.google ? await deps.google.status() : { configured: false, connected: false, email: null, features: Object.fromEntries(FEATURES.map((f) => [f, false])) });
+  }));
+  r.post("/google/connect", h(async (req, res) => {
+    const b = z.object({ features: z.array(z.enum(FEATURES)).default([...FEATURES]) }).parse(req.body ?? {});
+    res.json({ url: await google().authUrl(b.features as Feature[]) });
+  }));
+  r.post("/google/disconnect", h(async (_req, res) => { await google().disconnect(); res.json({ ok: true }); }));
+
+  r.post("/items/:id/calendar", h(async (req, res) => {
+    const item = await getItem(db, String(req.params.id));
+    if (!item) { res.status(404).json({ error: "Not found" }); return; }
+    if (item.google_event_id) { res.json(item); return; }
+    const ev = await google().addToCalendar(item);
+    const [row] = await db.query(
+      `update items set google_event_id = $2, google_event_link = $3, updated_at = now() where id = $1 returning *`,
+      [item.id, ev.id, ev.link],
+    );
+    res.json(row);
+  }));
+  r.delete("/items/:id/calendar", h(async (req, res) => {
+    const item = await getItem(db, String(req.params.id));
+    if (!item) { res.status(404).json({ error: "Not found" }); return; }
+    if (item.google_event_id) await google().removeFromCalendar(item.google_event_id);
+    const [row] = await db.query(
+      `update items set google_event_id = null, google_event_link = null, updated_at = now() where id = $1 returning *`, [item.id],
+    );
+    res.json(row);
+  }));
+
   app.use("/v1", r);
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ZodError) { res.status(400).json({ error: "Invalid request", issues: err.issues }); return; }
     if (err instanceof StatusError || err instanceof ModeError) { res.status(409).json({ error: err.message }); return; }
+    if (err instanceof GoogleError) { res.status(err.status).json({ error: err.message }); return; }
     if (err instanceof ThreadError) { res.status(404).json({ error: err.message }); return; }
     if (err instanceof Error && err.message === "Item not found") { res.status(404).json({ error: err.message }); return; }
     console.error(err);
@@ -475,4 +528,8 @@ export function createApp(deps: AppDeps) {
 
 async function listChildren(db: Db, id: string) {
   return db.query(`select * from items where parent_id = $1 and deleted_at is null order by created_at`, [id]);
+}
+
+function escapeHtml(s: string) {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }

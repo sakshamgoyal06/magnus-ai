@@ -1,10 +1,11 @@
 import Feather from "@expo/vector-icons/Feather";
-import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from "expo-audio";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import React, { forwardRef, useImperativeHandle, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, Text, TextInput, View } from "react-native";
 import { emit } from "../lib/bus";
+import { useDictation } from "../lib/dictation";
+import { useNow } from "../lib/hooks";
 import {
   journal, journalApi, moodColor, moodLabel, undoJournal, type LocalEntry, type Patterns, type Reflection,
 } from "../lib/journal";
@@ -21,30 +22,23 @@ export interface ComposerHandle { startVoice(): void; focusText(): void }
 export const JournalComposer = forwardRef<ComposerHandle, { onSent?: () => void }>(function JournalComposer({ onSent }, ref) {
   const t = useTheme();
   const [text, setText] = useState("");
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const rec = useAudioRecorderState(recorder, 250);
-  const [recording, setRecording] = useState(false);
+  const dict = useDictation();
+  const now = useNow(500);
+  const recording = dict.listening;
+  const seconds = dict.startedAt ? Math.max(0, (now.getTime() - dict.startedAt) / 1000) : 0;
   const input = React.useRef<React.ComponentRef<typeof TextInput>>(null);
 
   async function start() {
-    const perm = await requestRecordingPermissionsAsync();
-    if (!perm.granted) { Alert.alert("Microphone is off", "Allow the microphone in Settings to journal by voice."); return; }
-    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-    await recorder.prepareToRecordAsync();
-    recorder.record();
-    setRecording(true);
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (await dict.start()) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
   }
 
+  // The phone's Google speech recognition types it out live; the words are saved as the entry.
   async function stop(send: boolean) {
-    setRecording(false);
-    const seconds = rec.durationMillis / 1000;
-    await recorder.stop();
-    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
-    if (!send || !recorder.uri) return;
-    if (seconds < 1) { void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); return; }
+    if (!send) { dict.cancel(); return; }
+    const words = await dict.stop();
+    if (!words) { void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); return; }
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    await journal({ kind: "voice", audioUri: recorder.uri, text: text.trim() || null });
+    await journal({ kind: "voice", text: [text.trim(), words].filter(Boolean).join("\n") });
     setText("");
     onSent?.();
   }
@@ -68,8 +62,8 @@ export const JournalComposer = forwardRef<ComposerHandle, { onSent?: () => void 
   if (recording) {
     return (
       <Card style={{ alignItems: "center", gap: 14, paddingVertical: 24 }}>
-        <Row><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: t.critical }} /><Text style={{ fontFamily: font.mono, fontSize: 18, color: t.ink }}>{mmss(rec.durationMillis / 1000)}</Text></Row>
-        <Muted>Take your time. Any language is fine.</Muted>
+        <Row><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: t.critical }} /><Text style={{ fontFamily: font.mono, fontSize: 18, color: t.ink }}>{mmss(seconds)}</Text></Row>
+        {dict.live ? <Body style={{ textAlign: "center" }}>{dict.live}</Body> : <Muted>Take your time. Pauses are fine.</Muted>}
         <Pressable onPress={() => void stop(true)} accessibilityLabel="Stop and save"
           style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: t.critical, alignItems: "center", justifyContent: "center" }}>
           <Feather name="square" size={28} color="#FFFFFF" />

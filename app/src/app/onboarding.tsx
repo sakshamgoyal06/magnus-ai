@@ -139,7 +139,6 @@ function Done({ status }: { status: Status_ | null }) {
         <Card>
           <Label>On your server</Label>
           <Body>{status.items} items{status.imported ? `, ${status.imported} from Notion` : ""}. {status.goals} goals.</Body>
-          {!status.speechToText ? <Muted>Voice notes need ELEVENLABS_API_KEY on the server. Until then they wait in the queue.</Muted> : null}
         </Card>
       ) : null}
       <Card>

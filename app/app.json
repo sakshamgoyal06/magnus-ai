@@ -3,13 +3,13 @@
     "name": "LifeOS",
     "slug": "lifeos",
     "scheme": "lifeos",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "app.lifeos.magnus",
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": {
         "backgroundColor": "#F4F5F1",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -27,69 +27,131 @@
         "android.permission.ACCESS_BACKGROUND_LOCATION",
         "android.permission.VIBRATE"
       ],
-      "blockedPermissions": ["android.permission.WRITE_CALENDAR"],
+      "blockedPermissions": [
+        "android.permission.WRITE_CALENDAR"
+      ],
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "resize"
     },
     "plugins": [
       "expo-router",
       "expo-sqlite",
-      ["expo-audio", { "microphonePermission": "LifeOS records voice notes when you hold the mic button." }],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "LifeOS records voice notes when you hold the mic button."
+        }
+      ],
       "expo-secure-store",
-      ["expo-font", {
-        "fonts": [
-          "./node_modules/@expo-google-fonts/bricolage-grotesque/600SemiBold/BricolageGrotesque_600SemiBold.ttf",
-          "./node_modules/@expo-google-fonts/bricolage-grotesque/700Bold/BricolageGrotesque_700Bold.ttf",
-          "./node_modules/@expo-google-fonts/figtree/400Regular/Figtree_400Regular.ttf",
-          "./node_modules/@expo-google-fonts/figtree/500Medium/Figtree_500Medium.ttf",
-          "./node_modules/@expo-google-fonts/figtree/600SemiBold/Figtree_600SemiBold.ttf",
-          "./node_modules/@expo-google-fonts/jetbrains-mono/500Medium/JetBrainsMono_500Medium.ttf"
-        ]
-      }],
-      ["expo-splash-screen", { "backgroundColor": "#F4F5F1", "image": "./assets/splash-icon.png", "imageWidth": 160, "dark": { "backgroundColor": "#0F1620" } }],
-      "expo-image",
-      ["expo-notifications", { "color": "#1F9D6B" }],
-      ["expo-calendar", { "calendarPermission": "LifeOS reads today's events to plan around them." }],
-      ["expo-image-picker", { "cameraPermission": "LifeOS takes photos you want to capture.", "photosPermission": "LifeOS reads photos you choose to capture." }],
-      ["expo-location", {
-        "locationAlwaysAndWhenInUsePermission": "LifeOS reminds you of things when you arrive at a place you named.",
-        "isAndroidBackgroundLocationEnabled": true,
-        "isAndroidForegroundServiceEnabled": false
-      }],
-      ["expo-share-intent", {
-        "androidIntentFilters": ["text/*", "image/*"],
-        "disableIOS": true
-      }],
-      ["react-native-android-widget", {
-        "fonts": ["./node_modules/@expo-google-fonts/figtree/500Medium/Figtree_500Medium.ttf"],
-        "widgets": [
-          {
-            "name": "Capture",
-            "label": "LifeOS capture",
-            "description": "Type, talk or snap a photo into LifeOS",
-            "minWidth": "250dp",
-            "minHeight": "50dp",
-            "targetCellWidth": 4,
-            "targetCellHeight": 1,
-            "resizeMode": "horizontal",
-            "previewImage": "./assets/widget-preview.png",
-            "updatePeriodMillis": 0
-          },
-          {
-            "name": "Today",
-            "label": "LifeOS today",
-            "description": "Next thing, focus and reminders for today",
-            "minWidth": "250dp",
-            "minHeight": "110dp",
-            "targetCellWidth": 4,
-            "targetCellHeight": 2,
-            "resizeMode": "horizontal|vertical",
-            "previewImage": "./assets/widget-preview.png",
-            "updatePeriodMillis": 1800000
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./node_modules/@expo-google-fonts/bricolage-grotesque/600SemiBold/BricolageGrotesque_600SemiBold.ttf",
+            "./node_modules/@expo-google-fonts/bricolage-grotesque/700Bold/BricolageGrotesque_700Bold.ttf",
+            "./node_modules/@expo-google-fonts/figtree/400Regular/Figtree_400Regular.ttf",
+            "./node_modules/@expo-google-fonts/figtree/500Medium/Figtree_500Medium.ttf",
+            "./node_modules/@expo-google-fonts/figtree/600SemiBold/Figtree_600SemiBold.ttf",
+            "./node_modules/@expo-google-fonts/jetbrains-mono/500Medium/JetBrainsMono_500Medium.ttf"
+          ]
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#F4F5F1",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "dark": {
+            "backgroundColor": "#0F1620"
           }
-        ]
-      }]
+        }
+      ],
+      "expo-image",
+      [
+        "expo-notifications",
+        {
+          "color": "#1F9D6B"
+        }
+      ],
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "LifeOS reads today's events to plan around them."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "LifeOS takes photos you want to capture.",
+          "photosPermission": "LifeOS reads photos you choose to capture."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "LifeOS reminds you of things when you arrive at a place you named.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": false
+        }
+      ],
+      [
+        "expo-share-intent",
+        {
+          "androidIntentFilters": [
+            "text/*",
+            "image/*"
+          ],
+          "disableIOS": true
+        }
+      ],
+      [
+        "react-native-android-widget",
+        {
+          "fonts": [
+            "./node_modules/@expo-google-fonts/figtree/500Medium/Figtree_500Medium.ttf"
+          ],
+          "widgets": [
+            {
+              "name": "Capture",
+              "label": "LifeOS capture",
+              "description": "Type, talk or snap a photo into LifeOS",
+              "minWidth": "250dp",
+              "minHeight": "50dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 1,
+              "resizeMode": "horizontal",
+              "previewImage": "./assets/widget-preview.png",
+              "updatePeriodMillis": 0
+            },
+            {
+              "name": "Today",
+              "label": "LifeOS today",
+              "description": "Next thing, focus and reminders for today",
+              "minWidth": "250dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "previewImage": "./assets/widget-preview.png",
+              "updatePeriodMillis": 1800000
+            }
+          ]
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "LifeOS listens when you hold the mic, to type out what you say.",
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox",
+            "com.google.android.as"
+          ]
+        }
+      ]
     ],
-    "experiments": { "typedRoutes": false }
+    "experiments": {
+      "typedRoutes": false
+    }
   }
 }

@@ -3,6 +3,7 @@ import { router, useLocalSearchParams, usePathname } from "expo-router";
 import { BottomTabBar, Tabs } from "expo-router/js-tabs";
 import React, { useEffect, useRef } from "react";
 import { KeyboardAvoidingView, Platform, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CaptureBar, type CaptureBarHandle } from "../../components/CaptureBar";
 import { OfflineBanner } from "../../components/OfflineBanner";
 import { font, useTheme } from "../../lib/theme";
@@ -11,6 +12,8 @@ import { font, useTheme } from "../../lib/theme";
 export default function TabsLayout() {
   const t = useTheme();
   const bar = useRef<CaptureBarHandle>(null);
+  // Android draws edge to edge: keep the tab bar above the system back/home/recents buttons.
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ capture?: string }>();
   const path = usePathname();
 
@@ -35,7 +38,7 @@ export default function TabsLayout() {
         headerShown: false,
         tabBarActiveTintColor: t.ink,
         tabBarInactiveTintColor: t.muted,
-        tabBarStyle: { backgroundColor: t.bg, borderTopColor: t.line, height: 64, paddingTop: 6 },
+        tabBarStyle: { backgroundColor: t.bg, borderTopColor: t.line, height: 64 + insets.bottom, paddingTop: 6, paddingBottom: insets.bottom + 6 },
         tabBarLabelStyle: { fontFamily: font.bodyMedium, fontSize: 12 },
         sceneStyle: { backgroundColor: t.bg },
       }}

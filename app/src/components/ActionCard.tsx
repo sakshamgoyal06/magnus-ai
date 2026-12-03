@@ -2,7 +2,7 @@ import { router } from "expo-router";
 import React, { useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
 import { api } from "../lib/api";
-import { addToCalendar, cachedGoogle, removeFromCalendar } from "../lib/google";
+import { addToCalendar, askGoogle, cachedGoogle, removeFromCalendar } from "../lib/google";
 import { emit } from "../lib/bus";
 import { removeCachedItem } from "../lib/db";
 import { cancelReminder } from "../lib/notify";
@@ -39,12 +39,13 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
   const when = item ? whenLabel(item, new Date()) : null;
   const [calItem, setCalItem] = useState(item);
   const google = cachedGoogle();
-  const canCalendar = !!item && !undone && !!google?.features.calendar && !!(item.event_start || item.remind_at || item.due_date)
+  const canCalendar = !!item && !undone && !!google?.configured && !!(item.event_start || item.remind_at || item.due_date)
     && (item.type === "event" || item.type === "reminder");
   const onCalendar = !!calItem?.google_event_id;
 
   async function toggleCalendar() {
     if (!item) return;
+    if (!onCalendar && !(await askGoogle("calendar"))) return;
     setBusy(true);
     try { setCalItem(onCalendar ? await removeFromCalendar(item.id) : await addToCalendar(item.id)); }
     catch (e) { Alert.alert("Google Calendar", e instanceof Error ? e.message : String(e)); }

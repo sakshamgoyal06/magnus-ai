@@ -1,6 +1,6 @@
 import * as Crypto from "expo-crypto";
 import { Directory, File, Paths } from "expo-file-system";
-import { api, ApiError, isOffline, type CaptureUpload } from "./api";
+import { api, ApiError, isLimited, isOffline, reportStatus, type CaptureUpload } from "./api";
 import { emit } from "./bus";
 import {
   cacheItems, dueOutbox, enqueue, getKv, outboxDone, outboxFailed, putChat, setKv, updateChat,
@@ -115,6 +115,14 @@ async function runOne(id: string, op: string, payload: any, attempts = 0): Promi
       if (op === "journal") { (await import("./journal")).setLocalState(id, "queued"); emit("journal"); }
       return OFFLINE;
     }
+    if (isLimited(e)) {
+      // Today's limit is reached: keep it queued, show why, try again in an hour.
+      outboxFailed(id, attempts + 1, Date.now() + 60 * 60_000, msg);
+      if (op === "capture") { updateChat(id, { state: "queued", reply: msg }); emit("chat"); }
+      if (op === "journal") { (await import("./journal")).setLocalState(id, "queued"); emit("journal"); }
+      return OFFLINE;
+    }
+    if (e instanceof ApiError && e.status === 401) return OFFLINE; // signed out; the phone is wiped next.
     // The server refused it (bad request, gone). Don't retry forever; show it as failed.
     outboxDone(id);
     if (op === "capture") { updateChat(id, { state: "failed", reply: msg }); emit("chat"); }
@@ -133,8 +141,12 @@ async function rawCall(op: { method: string; path: string; json?: unknown }) {
     body: op.json === undefined ? undefined : JSON.stringify(op.json),
   }).catch(() => { throw new ApiError(0, "No connection"); });
   const text = await res.text();
-  const body = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new ApiError(res.status, body?.error ?? `Server error ${res.status}`);
+  let body: any = null;
+  try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+  if (!res.ok) {
+    reportStatus(res.status, c);
+    throw new ApiError(res.status, body?.error ?? `Server error ${res.status}`);
+  }
   return body;
 }
 

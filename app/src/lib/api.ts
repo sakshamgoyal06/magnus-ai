@@ -10,16 +10,28 @@ export class ApiError extends Error {
 export function isOffline(err: unknown) {
   return !(err instanceof ApiError) || err.status === 0 || err.status >= 502;
 }
+/** The account hit today's limit (429). Keep the work queued and try again later. */
+export function isLimited(err: unknown) {
+  return err instanceof ApiError && err.status === 429;
+}
 
 let conn: Connection | null = null;
 export function setConnection(c: Connection | null) { conn = c; }
 export function getConnection() { return conn; }
 
+/** Called when the server says this session is no longer valid (401). The root layout sends the user to sign-in. */
+let unauthorized: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: (() => void) | null) { unauthorized = fn; }
+export function reportStatus(status: number, c: Connection | null) {
+  if (status === 401 && c && c === conn) unauthorized?.();
+}
+
 export async function request<T>(path: string, init: RequestInit & { json?: unknown; timeoutMs?: number } = {}, c = conn): Promise<T> {
   if (!c) throw new ApiError(0, "Not connected");
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), init.timeoutMs ?? 20_000);
-  const headers: Record<string, string> = { authorization: `Bearer ${c.token}`, accept: "application/json" };
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (c.token) headers.authorization = `Bearer ${c.token}`;
   if (init.json !== undefined) headers["content-type"] = "application/json";
   let res: Response;
   try {
@@ -35,7 +47,10 @@ export async function request<T>(path: string, init: RequestInit & { json?: unkn
   const text = await res.text();
   let body: any = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
-  if (!res.ok) throw new ApiError(res.status, body?.error ?? `Server error ${res.status}`);
+  if (!res.ok) {
+    reportStatus(res.status, c);
+    throw new ApiError(res.status, body?.error ?? `Server error ${res.status}`);
+  }
   return body as T;
 }
 

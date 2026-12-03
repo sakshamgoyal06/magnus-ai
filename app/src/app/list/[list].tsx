@@ -10,7 +10,7 @@ import { markDone, startItem } from "../../lib/actions";
 import { api, isOffline } from "../../lib/api";
 import { useTopic } from "../../lib/bus";
 import { cacheItems, cachedItems, getKv, setKv } from "../../lib/db";
-import { cachedGoogle } from "../../lib/google";
+import { askGoogle, cachedGoogle } from "../../lib/google";
 import { call } from "../../lib/sync";
 import { font, useTheme } from "../../lib/theme";
 import { LIST_META, type Item, type JoyList, type ListName, type YouTubeStatus } from "../../lib/types";
@@ -141,7 +141,12 @@ function YouTubeBar({ list, onChanged }: { list: JoyList; onChanged: () => void 
   }, []);
 
   const connected = yt ? yt.connected : !!cachedGoogle()?.features.youtube;
-  if (!connected) return <Muted>Connect Google in Settings to keep this on YouTube</Muted>;
+  if (!connected) return (
+    <Row gap={8}>
+      <Muted style={{ flex: 1 }}>Keep this list on a private YouTube playlist</Muted>
+      <Button small kind="secondary" title="Allow YouTube" onPress={() => void askGoogle("youtube").then((ok) => { if (ok) void api.youtube().then((s) => { setYt(s); setKv("youtube.status", s); }).catch(() => {}); })} />
+    </Row>
+  );
   const playlist = yt?.playlists[list] ?? null;
   const music = list === "songs";
 

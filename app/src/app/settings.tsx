@@ -3,16 +3,16 @@ import Constants from "expo-constants";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, AppState, Linking, Pressable, Share, Switch, View } from "react-native";
-import { Body, Button, Card, Chip, Field, H1, H2, Label, Muted, Row, Screen } from "../components/ui";
-import { api, getConnection, setConnection } from "../lib/api";
+import { Body, Button, Card, Chip, Field, H1, H2, Label, Muted, Row, Screen, Sheet } from "../components/ui";
+import { api, getConnection } from "../lib/api";
 import { calendarAllowed, chosenCalendars, listCalendars, setChosenCalendars, askCalendar, type CalInfo } from "../lib/calendar";
-import { getKv, outboxCount, outboxRetryNow, wipeLocal } from "../lib/db";
+import { getKv, outboxCount, outboxRetryNow } from "../lib/db";
 import { scheduleRhythm } from "../lib/notify";
 import { addPlaceHere, askLocation, removePlace, savedPlaces, syncGeofences } from "../lib/places";
-import { clearConnection } from "../lib/settings";
+import { account, cachedUser, DELETE_PHRASE, type Me } from "../lib/auth";
 import { emit } from "../lib/bus";
 import { clearLocalJournal, journalApi } from "../lib/journal";
-import { cachedGoogle, connectGoogle, disconnectGoogle, FEATURE_LABEL, googleStatus, type GoogleFeature, type GoogleStatus } from "../lib/google";
+import { askGoogle, cachedGoogle, disconnectGoogle, FEATURE_LABEL, FEATURE_WHY, googleStatus, type GoogleFeature, type GoogleStatus } from "../lib/google";
 import { setVoiceLang, VOICE_LANGS, voiceLang, type VoiceLang } from "../lib/dictation";
 import { flush, refreshItems } from "../lib/sync";
 import { useTheme } from "../lib/theme";
@@ -29,14 +29,18 @@ export default function Settings() {
   const [busy, setBusy] = useState<string | null>(null);
   const [lang, setLang] = useState<VoiceLang>(voiceLang());
   const [google, setGoogle] = useState<GoogleStatus | null>(cachedGoogle());
+  const [me, setMe] = useState<Me | null>(() => { const u = cachedUser(); const usage = getKv<Me["usage"]>("auth.usage"); return u && usage ? { user: u, usage } : null; });
+  const [deleting, setDeleting] = useState(false);
+  const [typed, setTyped] = useState("");
 
   useEffect(() => {
+    void account.me().then(setMe).catch(() => {});
     api.status().then(setStatus).catch(() => {});
     void googleStatus().then(setGoogle).catch(() => {});
     // Back from the Google sign-in page in the browser: show the new status.
     const sub = AppState.addEventListener("change", (st) => { if (st === "active") void googleStatus().then(setGoogle).catch(() => {}); });
-    return () => sub.remove();
     void calendarAllowed().then((ok) => { if (ok) void listCalendars().then(setCals); });
+    return () => sub.remove();
   }, []);
 
   function toggleCal(id: string) {
@@ -58,27 +62,79 @@ export default function Settings() {
     finally { setBusy(null); }
   }
 
-  async function signOut() {
-    Alert.alert("Disconnect this phone?", "Your data stays on the server. Anything not yet sent from this phone is lost.", [
+  function signOut(everywhere: boolean) {
+    const waiting = outboxCount();
+    Alert.alert(everywhere ? "Sign out on every device?" : "Sign out of this phone?",
+      `${everywhere ? "Every phone signed in to this account is signed out. " : ""}Your data stays in your account.${waiting ? ` ${waiting} thing${waiting === 1 ? "" : "s"} not yet sent from this phone will be lost.` : ""}`, [
       { text: "Cancel" },
-      { text: "Disconnect", style: "destructive", onPress: () => void (async () => {
-        await clearConnection(); setConnection(null); wipeLocal(); router.replace("/onboarding");
-      })() },
+      { text: "Sign out", style: "destructive", onPress: () => void (everywhere ? account.signOutEverywhere() : account.signOut())
+        .catch((e) => Alert.alert("Couldn't sign out", e instanceof Error ? e.message : String(e))) },
     ]);
   }
+
+  async function deleteAccount() {
+    setBusy("delete");
+    try { await account.deleteAccount(typed.trim().toLowerCase()); setDeleting(false); }
+    catch (e) { Alert.alert("Couldn't delete", e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(null); }
+  }
+
+  async function allow(f: GoogleFeature) {
+    setBusy(`g:${f}`);
+    try { await askGoogle(f); setGoogle(cachedGoogle()); }
+    finally { setBusy(null); }
+  }
+
+  const usage = me?.usage;
+  const USAGE: [keyof Me["usage"]["today"], string][] = [["captures", "Captures"], ["journal", "Journal"], ["aiReads", "AI reads"], ["drafts", "Drafts"]];
 
   return (
     <Screen header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12}><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}>
       <H1>Settings</H1>
 
-      <H2>Server</H2>
+      <H2>Account</H2>
+      <Card>
+        {me ? (
+          <>
+            <Body>{me.user.name || "You"}</Body>
+            <Muted>{me.user.email}{me.user.timeZone ? ` · ${me.user.timeZone}` : ""}</Muted>
+          </>
+        ) : <Muted>{conn ? "Owner connection (no Google account on this phone)" : "Not signed in"}</Muted>}
+        {usage ? (
+          <View style={{ gap: 2 }}>
+            <Label>Today's usage</Label>
+            {USAGE.map(([k, label]) => (
+              <Row key={k}><Body style={{ flex: 1 }}>{label}</Body><Muted>{usage.today[k] ?? 0} of {usage.limits[k] ?? "∞"}</Muted></Row>
+            ))}
+            <Muted>Limits reset at midnight in your time zone. Captures over the limit wait on the phone and send tomorrow.</Muted>
+          </View>
+        ) : null}
+        <Row gap={8} style={{ flexWrap: "wrap" }}>
+          <Button small kind="secondary" title="Export my data" busy={busy === "exportAll"} onPress={() => {
+            setBusy("exportAll");
+            void account.exportAll().catch((e) => Alert.alert("Couldn't export", e instanceof Error ? e.message : String(e))).finally(() => setBusy(null));
+          }} />
+          <Button small kind="ghost" title="Sign out" onPress={() => signOut(false)} />
+          {me ? <Button small kind="ghost" title="Sign out everywhere" onPress={() => signOut(true)} /> : null}
+        </Row>
+        {me ? <Button small kind="danger" title="Delete account" onPress={() => { setTyped(""); setDeleting(true); }} /> : null}
+      </Card>
+      {me?.user.role === "admin" ? <Card onPress={() => router.push("/admin")}><Body>Admin: users and invites</Body></Card> : null}
+
+      <Sheet visible={deleting} onClose={() => setDeleting(false)} title="Delete your account">
+        <Body>Everything is deleted from the server: items, lists, goals, journal, spends and your Google connection. This can't be undone. Export first if you want a copy.</Body>
+        <Field label={`Type “${DELETE_PHRASE}” to confirm`} value={typed} onChangeText={setTyped} autoCapitalize="none" autoCorrect={false} placeholder={DELETE_PHRASE} />
+        <Button kind="danger" title="Delete forever" busy={busy === "delete"} disabled={typed.trim().toLowerCase() !== DELETE_PHRASE} onPress={() => void deleteAccount()} />
+        <Button kind="ghost" title="Cancel" onPress={() => setDeleting(false)} />
+      </Sheet>
+
+      <H2>Sync</H2>
       <Card>
         <Body numberOfLines={1}>{conn?.serverUrl ?? "Not connected"}</Body>
         {status ? <Muted>{status.items} items · {status.goals} goals · {status.timeZone}</Muted> : <Muted>Checking…</Muted>}
         <Muted>{outboxCount()} waiting to send</Muted>
         <Row gap={8}>
           <Button small kind="secondary" title="Sync now" busy={busy === "sync"} onPress={() => { setBusy("sync"); outboxRetryNow(); void Promise.all([flush(), refreshItems(true)]).finally(() => setBusy(null)); }} />
-          <Button small kind="ghost" title="Disconnect" onPress={() => void signOut()} />
         </Row>
       </Card>
 
@@ -119,26 +175,21 @@ export default function Settings() {
       <H2>Google</H2>
       <Card>
         {!google ? <Muted>Checking…</Muted> : !google.configured ? (
-          <Muted>Google isn't set up on your server yet. Follow the steps in the Google sign-in doc, then come back here.</Muted>
-        ) : google.connected ? (
-          <>
-            <Body>Connected as {google.email ?? "your Google account"}</Body>
-            <Muted>{(Object.keys(FEATURE_LABEL) as GoogleFeature[]).filter((f) => google.features[f]).map((f) => FEATURE_LABEL[f]).join(" · ") || "No permissions yet"}</Muted>
-            {google.features.gmail ? <Button small kind="secondary" title="Spends from bank emails" onPress={() => router.push("/spends")} /> : null}
-            <Row gap={8} style={{ flexWrap: "wrap" }}>
-              {(Object.keys(FEATURE_LABEL) as GoogleFeature[]).some((f) => !google.features[f])
-                ? <Button small kind="secondary" title="Allow the rest" busy={busy === "google"} onPress={() => { setBusy("google"); void connectGoogle().catch((e) => Alert.alert("Google", String(e))).finally(() => setBusy(null)); }} />
-                : null}
-              <Button small kind="ghost" title="Disconnect" onPress={() => Alert.alert("Disconnect Google?", "LifeOS stops reading and writing your Google data. Events already added stay on your calendar.", [
-                { text: "Cancel" },
-                { text: "Disconnect", style: "destructive", onPress: () => void disconnectGoogle().then(() => googleStatus().then(setGoogle)).catch((e) => Alert.alert("Google", String(e))) },
-              ])} />
-            </Row>
-          </>
+          <Muted>Google isn't set up on the server yet.</Muted>
         ) : (
           <>
-            <Muted>One sign-in for Calendar, Gmail (read and drafts, never send), YouTube, Contacts, Tasks, Drive and the Photos picker. Google will say the app isn't verified: tap Advanced → Go to LifeOS.</Muted>
-            <Button small title="Connect Google" busy={busy === "google"} onPress={() => { setBusy("google"); void connectGoogle().catch((e) => Alert.alert("Google", e instanceof Error ? e.message : String(e))).finally(() => setBusy(null)); }} />
+            <Muted>{google.connected ? `Using ${google.email ?? "your Google account"}. ` : ""}Each permission is asked for on its own, only when you want that feature. Google may say the app isn't verified: tap Advanced → Go to LifeOS.</Muted>
+            {(Object.keys(FEATURE_LABEL) as GoogleFeature[]).map((f) => (
+              <Row key={f}>
+                <View style={{ flex: 1, gap: 2 }}><Body>{FEATURE_LABEL[f]}</Body><Muted>{FEATURE_WHY[f]}</Muted></View>
+                {google.features[f] ? <Label>Allowed</Label> : <Button small kind="secondary" title="Allow" busy={busy === `g:${f}`} disabled={!!busy} onPress={() => void allow(f)} />}
+              </Row>
+            ))}
+            {google.features.gmail ? <Button small kind="secondary" title="Spends from bank emails" onPress={() => router.push("/spends")} /> : null}
+            {google.connected ? <Button small kind="ghost" title="Disconnect Google" onPress={() => Alert.alert("Disconnect Google?", "LifeOS stops reading and writing your Google data. Events already added stay on your calendar.", [
+              { text: "Cancel" },
+              { text: "Disconnect", style: "destructive", onPress: () => void disconnectGoogle().then(() => googleStatus().then(setGoogle)).catch((e) => Alert.alert("Google", String(e))) },
+            ])} /> : null}
           </>
         )}
       </Card>

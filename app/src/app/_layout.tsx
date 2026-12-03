@@ -4,13 +4,14 @@ import { router, Stack } from "expo-router";
 import { ShareIntentProvider, useShareIntentContext } from "expo-share-intent";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { setConnection } from "../lib/api";
+import { getConnection, setConnection, setUnauthorizedHandler } from "../lib/api";
+import { account, cachedUser, onUnauthorized } from "../lib/auth";
 import { handleReminderAction } from "../lib/background";
-import { emit } from "../lib/bus";
+import { emit, on } from "../lib/bus";
 import { extractUrl, sharedAppFromUrl } from "../lib/logic";
 import { setupNotifications } from "../lib/notify";
 import { loadConnection } from "../lib/settings";
@@ -51,13 +52,28 @@ function App() {
       await setupNotifications().catch(() => {});
       setReady(true);
       await SplashScreen.hideAsync();
-      if (c) { void flush(); void refreshItems().catch(() => {}); }
+      if (c) { void flush(); void refreshItems().catch(() => {}); void account.me().catch(() => {}); }
     })();
   }, []);
 
-  // First screen: onboarding until the server is connected.
+  // Signed out (here, on another phone, deleted or turned off): back to the sign-in screen.
   useEffect(() => {
-    if (ready && !connected) router.replace("/onboarding");
+    setUnauthorizedHandler(onUnauthorized);
+    const offOut = on("signedOut", () => setConnected(false));
+    const offAcc = on("account", () => setConnected(!!getConnection()));
+    return () => { setUnauthorizedHandler(null); offOut(); offAcc(); };
+  }, []);
+
+  // First screen: sign-in until there is an account on this phone, then the new-user setup until it's done.
+  // An owner-token connection (the hidden override) has no cached user and counts as set up.
+  const startChecked = useRef(false);
+  useEffect(() => {
+    if (!ready) return;
+    const first = !startChecked.current;
+    startChecked.current = true;
+    const u = cachedUser();
+    if (!connected && !first && router.canDismiss()) router.dismissAll(); // signed out from a pushed screen like Settings
+    if (!connected || (first && u && !u.onboarded)) router.replace("/onboarding");
   }, [ready, connected]);
 
   // Back online or back in the app: send what's queued, pull what changed.
@@ -120,6 +136,9 @@ function App() {
         <Stack.Screen name="threads" />
         <Stack.Screen name="patterns" />
         <Stack.Screen name="spends" />
+        <Stack.Screen name="admin" />
+        <Stack.Screen name="auth" options={{ animation: "none" }} />
+        <Stack.Screen name="google" options={{ presentation: "transparentModal", animation: "none" }} />
       </Stack>
     </>
   );

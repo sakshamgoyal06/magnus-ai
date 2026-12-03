@@ -3,7 +3,7 @@ import { router } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
 import { Big, Body, Button, Card, Chip, Field, H1, H3, Label, Muted, Pill, Row, Screen, Sheet } from "../components/ui";
-import { cachedGoogle } from "../lib/google";
+import { askGoogle, cachedGoogle } from "../lib/google";
 import { useCached } from "../lib/hooks";
 import { monthLabel, rupees, shiftMonth } from "../lib/money";
 import {
@@ -23,7 +23,7 @@ export default function Spends() {
   const [editing, setEditing] = useState<Spend | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [note, setNote] = useState<{ text: string; undo?: () => Promise<unknown> } | null>(null);
-  const gmailOn = cachedGoogle()?.features.gmail ?? true;
+  const [gmailOn, setGmailOn] = useState(cachedGoogle()?.features.gmail ?? true);
 
   async function sync() {
     setSyncing(true);
@@ -56,7 +56,7 @@ export default function Spends() {
       {!gmailOn ? (
         <Card edge={gold}>
           <Body>Connect Gmail to see spends. LifeOS reads only bank and card alert emails, keeps the amount, place and date, and never sends mail.</Body>
-          <Button small title="Open Settings" onPress={() => router.push("/settings")} />
+          <Button small title="Allow Gmail" onPress={() => void askGoogle("gmail").then((ok) => { setGmailOn(ok); if (ok) void sync(); })} />
         </Card>
       ) : null}
 

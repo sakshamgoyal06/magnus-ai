@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -41,8 +41,10 @@ export function Big({ color, style, ...p }: TP) {
   return <Text {...p} style={[{ fontFamily: font.headingBold, fontSize: 44, lineHeight: 48, color: color ?? t.ink }, style]} />;
 }
 
-export function Screen({ children, scroll = true, pad = true, header, footer, refreshControl }: {
+export function Screen({ children, scroll = true, pad = true, header, footer, refreshControl, inTabs = false }: {
   children: React.ReactNode; scroll?: boolean; pad?: boolean; header?: React.ReactNode; footer?: React.ReactNode;
+  /** Tab screens: the tab bar already moves up with the keyboard, so don't pad twice. */
+  inTabs?: boolean;
   refreshControl?: React.ComponentProps<typeof ScrollView>["refreshControl"];
 }) {
   const t = useTheme();
@@ -50,13 +52,14 @@ export function Screen({ children, scroll = true, pad = true, header, footer, re
   // Screens outside the tabs have no tab bar under them, so leave room for the system navigation bar.
   const inner = pad ? { paddingHorizontal: 16, paddingBottom: 24 + insets.bottom } : null;
   return (
-    <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top }}>
+    // Android draws edge to edge, so the window no longer shrinks for the keyboard: pad for it ourselves.
+    <KeyboardAvoidingView behavior="padding" enabled={!inTabs} style={{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top }}>
       {header}
       {scroll
         ? <ScrollView contentContainerStyle={[inner, { gap: 12, paddingTop: 8 }]} keyboardShouldPersistTaps="handled" refreshControl={refreshControl}>{children}</ScrollView>
         : <View style={[{ flex: 1 }, inner]}>{children}</View>}
       {footer}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -145,11 +148,13 @@ export function Sheet({ visible, onClose, children, title }: { visible: boolean;
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.35)" }} onPress={onClose} accessibilityLabel="Close" />
-      <View style={{ backgroundColor: t.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: 16 + insets.bottom, gap: 12, maxHeight: "88%" }}>
+      <KeyboardAvoidingView behavior="padding" style={{ maxHeight: "88%" }}>
+      <View style={{ backgroundColor: t.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: 16 + insets.bottom, gap: 12 }}>
         <View style={{ alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: t.line }} />
         {title ? <H2>{title}</H2> : null}
         <ScrollView contentContainerStyle={{ gap: 12 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
       </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

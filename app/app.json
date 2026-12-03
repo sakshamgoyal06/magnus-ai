@@ -148,10 +148,14 @@
             "com.google.android.as"
           ]
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": false
+    },
+    "extra": {
+      "serverUrl": "https://magnus-ai-production.up.railway.app"
     }
   }
 }

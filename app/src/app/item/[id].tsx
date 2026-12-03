@@ -9,7 +9,7 @@ import { dropItem, editItem, logProgress, markDone, moveToSomeday, pauseItem, re
 import { api } from "../../lib/api";
 import { emit, useTopic } from "../../lib/bus";
 import { cachedItem, patchCachedItem, removeCachedItem } from "../../lib/db";
-import { cachedGoogle, googleStatus } from "../../lib/google";
+import { askGoogle, cachedGoogle, googleStatus } from "../../lib/google";
 import { addDaysYmd, atTime, playUrl, snoozeTime, whenLabel, ymd } from "../../lib/logic";
 import { cancelReminder, scheduleReminder } from "../../lib/notify";
 import { PILLAR_LABEL, PILLARS, useTheme } from "../../lib/theme";
@@ -206,7 +206,7 @@ function YouTubeCard({ item, onChange }: { item: Item; onChange: (i: Item) => vo
         {ytOn ? <Button small kind="secondary" busy={busy} title={onPlaylist ? "Remove from playlist" : "Add to YouTube playlist"} onPress={() => void toggle()} /> : null}
       </Row>
       {ytOn ? (onPlaylist ? <Muted>On your LifeOS {music ? "Songs" : "Watch"} playlist.</Muted> : null)
-        : <Muted>Turn on YouTube in Settings → Google to keep this on a playlist.</Muted>}
+        : <Button small kind="ghost" title="Allow YouTube to keep this on a playlist" onPress={() => void askGoogle("youtube").then(setYtOn)} />}
     </Card>
   );
 }

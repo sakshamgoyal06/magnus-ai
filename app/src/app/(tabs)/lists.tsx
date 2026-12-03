@@ -3,6 +3,7 @@ import React, { useMemo, useState } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
 import { ItemRow } from "../../components/ItemRow";
 import { Body, Button, Chip, H1, H3, Muted, Row, Screen, Sheet } from "../../components/ui";
+import { ProfileButton } from "../../components/ProfileButton";
 import { api } from "../../lib/api";
 import { useTopic } from "../../lib/bus";
 import { cachedItems } from "../../lib/db";
@@ -28,11 +29,12 @@ export default function Lists() {
   const doingNow = local.filter((i) => i.list && i.status === "doing" && !i.parent_id).slice(0, 5);
 
   return (
-    <Screen refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
+    <Screen inTabs refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
       <Row style={{ justifyContent: "space-between", marginTop: 8 }}>
         <H1>Lists</H1>
-        <Row gap={8}><Button small kind="secondary" title="For the tank" onPress={() => router.push("/joy")} /><Button small title="Free time?" onPress={() => setFreeOpen(true)} /></Row>
+        <ProfileButton />
       </Row>
+      <Row gap={8}><Button small kind="secondary" title="For the tank" onPress={() => router.push("/joy")} /><Button small title="Free time?" onPress={() => setFreeOpen(true)} /></Row>
       <Muted>Everything you want to watch, read, hear, try and make. Say “add … to watch” or share it from any app.</Muted>
 
       {doingNow.length ? (

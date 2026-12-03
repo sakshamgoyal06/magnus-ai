@@ -3,17 +3,16 @@ import Constants from "expo-constants";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, AppState, Linking, Pressable, Share, Switch, View } from "react-native";
-import { Body, Button, Card, Chip, Field, H1, H2, Label, Muted, Row, Screen } from "../components/ui";
-import { api, getConnection, setConnection } from "../lib/api";
+import { Body, Button, Card, Chip, Field, H1, H2, Label, Muted, Row, Screen, Sheet } from "../components/ui";
+import { api, getConnection } from "../lib/api";
 import { calendarAllowed, chosenCalendars, listCalendars, setChosenCalendars, askCalendar, type CalInfo } from "../lib/calendar";
-import { getKv, outboxCount, outboxRetryNow, wipeLocal } from "../lib/db";
+import { getKv, outboxCount, outboxRetryNow } from "../lib/db";
 import { scheduleRhythm } from "../lib/notify";
 import { addPlaceHere, askLocation, removePlace, savedPlaces, syncGeofences } from "../lib/places";
-import { clearConnection } from "../lib/settings";
+import { serverOverride } from "../lib/auth";
 import { emit } from "../lib/bus";
 import { clearLocalJournal, journalApi } from "../lib/journal";
-import { cachedGoogle, connectGoogle, disconnectGoogle, FEATURE_LABEL, googleStatus, type GoogleFeature, type GoogleStatus } from "../lib/google";
-import { setVoiceLang, VOICE_LANGS, voiceLang, type VoiceLang } from "../lib/dictation";
+import { askGoogle, cachedGoogle, disconnectGoogle, FEATURE_LABEL, FEATURE_WHY, googleStatus, type GoogleFeature, type GoogleStatus } from "../lib/google";
 import { flush, refreshItems } from "../lib/sync";
 import { useTheme } from "../lib/theme";
 import type { Season, Status_ } from "../lib/types";
@@ -27,16 +26,14 @@ export default function Settings() {
   const [places, setPlaces] = useState(savedPlaces());
   const [placeName, setPlaceName] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [lang, setLang] = useState<VoiceLang>(voiceLang());
   const [google, setGoogle] = useState<GoogleStatus | null>(cachedGoogle());
-
   useEffect(() => {
     api.status().then(setStatus).catch(() => {});
     void googleStatus().then(setGoogle).catch(() => {});
     // Back from the Google sign-in page in the browser: show the new status.
     const sub = AppState.addEventListener("change", (st) => { if (st === "active") void googleStatus().then(setGoogle).catch(() => {}); });
-    return () => sub.remove();
     void calendarAllowed().then((ok) => { if (ok) void listCalendars().then(setCals); });
+    return () => sub.remove();
   }, []);
 
   function toggleCal(id: string) {
@@ -58,27 +55,23 @@ export default function Settings() {
     finally { setBusy(null); }
   }
 
-  async function signOut() {
-    Alert.alert("Disconnect this phone?", "Your data stays on the server. Anything not yet sent from this phone is lost.", [
-      { text: "Cancel" },
-      { text: "Disconnect", style: "destructive", onPress: () => void (async () => {
-        await clearConnection(); setConnection(null); wipeLocal(); router.replace("/onboarding");
-      })() },
-    ]);
+  async function allow(f: GoogleFeature) {
+    setBusy(`g:${f}`);
+    try { await askGoogle(f); setGoogle(cachedGoogle()); }
+    finally { setBusy(null); }
   }
 
   return (
     <Screen header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12}><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}>
       <H1>Settings</H1>
 
-      <H2>Server</H2>
+      <H2>Sync</H2>
       <Card>
-        <Body numberOfLines={1}>{conn?.serverUrl ?? "Not connected"}</Body>
+        {serverOverride() ? <Muted numberOfLines={1}>Testing server: {conn?.serverUrl}</Muted> : null}
         {status ? <Muted>{status.items} items · {status.goals} goals · {status.timeZone}</Muted> : <Muted>Checking…</Muted>}
         <Muted>{outboxCount()} waiting to send</Muted>
         <Row gap={8}>
           <Button small kind="secondary" title="Sync now" busy={busy === "sync"} onPress={() => { setBusy("sync"); outboxRetryNow(); void Promise.all([flush(), refreshItems(true)]).finally(() => setBusy(null)); }} />
-          <Button small kind="ghost" title="Disconnect" onPress={() => void signOut()} />
         </Row>
       </Card>
 
@@ -119,37 +112,23 @@ export default function Settings() {
       <H2>Google</H2>
       <Card>
         {!google ? <Muted>Checking…</Muted> : !google.configured ? (
-          <Muted>Google isn't set up on your server yet. Follow the steps in the Google sign-in doc, then come back here.</Muted>
-        ) : google.connected ? (
-          <>
-            <Body>Connected as {google.email ?? "your Google account"}</Body>
-            <Muted>{(Object.keys(FEATURE_LABEL) as GoogleFeature[]).filter((f) => google.features[f]).map((f) => FEATURE_LABEL[f]).join(" · ") || "No permissions yet"}</Muted>
-            {google.features.gmail ? <Button small kind="secondary" title="Spends from bank emails" onPress={() => router.push("/spends")} /> : null}
-            <Row gap={8} style={{ flexWrap: "wrap" }}>
-              {(Object.keys(FEATURE_LABEL) as GoogleFeature[]).some((f) => !google.features[f])
-                ? <Button small kind="secondary" title="Allow the rest" busy={busy === "google"} onPress={() => { setBusy("google"); void connectGoogle().catch((e) => Alert.alert("Google", String(e))).finally(() => setBusy(null)); }} />
-                : null}
-              <Button small kind="ghost" title="Disconnect" onPress={() => Alert.alert("Disconnect Google?", "LifeOS stops reading and writing your Google data. Events already added stay on your calendar.", [
-                { text: "Cancel" },
-                { text: "Disconnect", style: "destructive", onPress: () => void disconnectGoogle().then(() => googleStatus().then(setGoogle)).catch((e) => Alert.alert("Google", String(e))) },
-              ])} />
-            </Row>
-          </>
+          <Muted>Google isn't set up on the server yet.</Muted>
         ) : (
           <>
-            <Muted>One sign-in for Calendar, Gmail (read and drafts, never send), YouTube, Contacts, Tasks, Drive and the Photos picker. Google will say the app isn't verified: tap Advanced → Go to LifeOS.</Muted>
-            <Button small title="Connect Google" busy={busy === "google"} onPress={() => { setBusy("google"); void connectGoogle().catch((e) => Alert.alert("Google", e instanceof Error ? e.message : String(e))).finally(() => setBusy(null)); }} />
+            <Muted>{google.connected ? `Using ${google.email ?? "your Google account"}. ` : ""}Each permission is asked for on its own, only when you want that feature. Google may say the app isn't verified: tap Advanced → Go to LifeOS.</Muted>
+            {(Object.keys(FEATURE_LABEL) as GoogleFeature[]).map((f) => (
+              <Row key={f}>
+                <View style={{ flex: 1, gap: 2 }}><Body>{FEATURE_LABEL[f]}</Body><Muted>{FEATURE_WHY[f]}</Muted></View>
+                {google.features[f] ? <Label>Allowed</Label> : <Button small kind="secondary" title="Allow" busy={busy === `g:${f}`} disabled={!!busy} onPress={() => void allow(f)} />}
+              </Row>
+            ))}
+            {google.features.gmail ? <Button small kind="secondary" title="Spends from bank emails" onPress={() => router.push("/spends")} /> : null}
+            {google.connected ? <Button small kind="ghost" title="Disconnect Google" onPress={() => Alert.alert("Disconnect Google?", "LifeOS stops reading and writing your Google data. Events already added stay on your calendar.", [
+              { text: "Cancel" },
+              { text: "Disconnect", style: "destructive", onPress: () => void disconnectGoogle().then(() => googleStatus().then(setGoogle)).catch((e) => Alert.alert("Google", String(e))) },
+            ])} /> : null}
           </>
         )}
-      </Card>
-
-      <H2>Voice</H2>
-      <Card>
-        <Muted>Voice is typed out on your phone by Google's free speech recognition, then sent as text. For voice without internet, download the offline pack in Android Settings → Google → Voice.</Muted>
-        <Row gap={8} style={{ flexWrap: "wrap" }}>
-          {VOICE_LANGS.map((l) => <Chip key={l.code} label={l.label} selected={lang === l.code} onPress={() => { setVoiceLang(l.code); setLang(l.code); }} />)}
-        </Row>
-        <Muted>English and Hinglish writes Hindi words in Roman letters. हिन्दी writes them in Devanagari.</Muted>
       </Card>
 
       <H2>Journal</H2>

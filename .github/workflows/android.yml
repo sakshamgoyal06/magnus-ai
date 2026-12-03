@@ -77,6 +77,10 @@ jobs:
       - name: Build release APK
         working-directory: app/android
         run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+        env:
+          # Shown on Profile → About; matches the APK's file name.
+          EXPO_PUBLIC_BUILD_NUMBER: ${{ github.run_number }}
+          EXPO_PUBLIC_COMMIT: ${{ github.sha }}
 
       - name: Name the APK
         id: apk

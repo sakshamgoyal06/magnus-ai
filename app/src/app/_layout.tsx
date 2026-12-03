@@ -10,6 +10,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { getConnection, setConnection, setUnauthorizedHandler } from "../lib/api";
 import { account, cachedUser, onUnauthorized } from "../lib/auth";
+import { onboardingDone } from "../lib/onboarding";
 import { handleReminderAction } from "../lib/background";
 import { emit, on } from "../lib/bus";
 import { extractUrl, sharedAppFromUrl } from "../lib/logic";
@@ -73,7 +74,7 @@ function App() {
     startChecked.current = true;
     const u = cachedUser();
     if (!connected && !first && router.canDismiss()) router.dismissAll(); // signed out from a pushed screen like Settings
-    if (!connected || (first && u && !u.onboarded)) router.replace("/onboarding");
+    if (!connected || (first && (!onboardingDone() || (u && !u.onboarded)))) router.replace("/onboarding");
   }, [ready, connected]);
 
   // Back online or back in the app: send what's queued, pull what changed.

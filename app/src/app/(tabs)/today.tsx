@@ -54,7 +54,7 @@ export default function Today() {
 
   if (!data) {
     return (
-      <Screen>
+      <Screen inTabs>
         <Row style={{ justifyContent: "space-between", marginTop: 8 }}><H1 style={{ flex: 1 }}>{greeting(now)}</H1><ProfileButton /></Row>
         <Muted>{offline ? "Offline. Today will load when you're back online." : "Loading your day…"}</Muted>
       </Screen>
@@ -66,7 +66,7 @@ export default function Today() {
   const due = mvd ? data.due.slice(0, 3) : data.due;
 
   return (
-    <Screen refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
+    <Screen inTabs refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
       <Row style={{ justifyContent: "space-between", marginTop: 8 }}>
         <View style={{ flex: 1 }}>
           <Muted>{now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}{offline ? " · offline" : ""}</Muted>

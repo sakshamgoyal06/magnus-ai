@@ -32,7 +32,7 @@ export default function Week() {
   const maxMin = Math.max(60, ...PILLARS.map(minutes));
 
   return (
-    <Screen refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
+    <Screen inTabs refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
       <Row style={{ justifyContent: "space-between", marginTop: 8 }}>
         <H1>Week</H1>
         <Row gap={12}><Button small kind="secondary" title="Goals" onPress={() => router.push("/goals")} /><ProfileButton /></Row>

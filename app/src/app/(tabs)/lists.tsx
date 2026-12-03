@@ -29,7 +29,7 @@ export default function Lists() {
   const doingNow = local.filter((i) => i.list && i.status === "doing" && !i.parent_id).slice(0, 5);
 
   return (
-    <Screen refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
+    <Screen inTabs refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
       <Row style={{ justifyContent: "space-between", marginTop: 8 }}>
         <H1>Lists</H1>
         <ProfileButton />

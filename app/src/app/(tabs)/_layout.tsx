@@ -2,7 +2,7 @@ import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams, usePathname } from "expo-router";
 import { BottomTabBar, Tabs } from "expo-router/js-tabs";
 import React, { useEffect, useRef } from "react";
-import { KeyboardAvoidingView, Platform, View } from "react-native";
+import { KeyboardAvoidingView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CaptureBar, type CaptureBarHandle } from "../../components/CaptureBar";
 import { OfflineBanner } from "../../components/OfflineBanner";
@@ -43,7 +43,8 @@ export default function TabsLayout() {
         sceneStyle: { backgroundColor: t.bg },
       }}
       tabBar={(props) => (
-        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        // Android draws edge to edge, so the window doesn't shrink for the keyboard: lift the capture bar ourselves.
+        <KeyboardAvoidingView behavior="padding">
           <View>
             <OfflineBanner />
             {/* The Journal tab has its own composer; the capture bar files things, the journal keeps feelings. */}

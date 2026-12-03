@@ -38,7 +38,7 @@ export default function JournalTab() {
   const earlier = entries.filter((e) => new Date(e.createdAt).toDateString() !== today);
 
   return (
-    <Screen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void pull()} />}>
+    <Screen inTabs refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void pull()} />}>
       <Row style={{ justifyContent: "space-between", paddingTop: 8 }}>
         <H1>Journal</H1>
         <Row gap={18}>

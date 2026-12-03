@@ -8,6 +8,7 @@ import { account, builtInServer, cachedUser, deviceTimeZone, serverOverride, ser
 import { api, setConnection } from "../lib/api";
 import { askCalendar } from "../lib/calendar";
 import { setKv } from "../lib/db";
+import { setVoiceLang, VOICE_LANGS, voiceLang, type VoiceLang } from "../lib/dictation";
 import { askNotificationPermission, scheduleRhythm } from "../lib/notify";
 import { askLocation } from "../lib/places";
 import { normaliseUrl, saveConnection } from "../lib/settings";
@@ -20,16 +21,17 @@ import type { Status_ } from "../lib/types";
  * what Magnus calls you and your time zone, phone permissions, pillars and lists, done.
  * Long-press the logo for the hidden server override, which also keeps the old owner-token connection.
  */
-type Step = "signin" | "connect" | "profile" | "permissions" | "setup" | "done";
+type Step = "welcome" | "signin" | "connect" | "profile" | "permissions" | "setup" | "done";
 
 export default function Onboarding() {
   const resuming = cachedUser();
-  const [step, setStep] = useState<Step>(resuming && !resuming.onboarded ? "profile" : "signin");
+  const [step, setStep] = useState<Step>(resuming && !resuming.onboarded ? "profile" : "welcome");
   const [status, setStatus] = useState<Status_ | null>(null);
   const [user, setUser] = useState<User | null>(resuming);
 
   return (
     <Screen>
+      {step === "welcome" ? <Welcome next={() => setStep("signin")} /> : null}
       {step === "signin" ? <SignIn onSignedIn={(u) => { setUser(u); setStep(u.onboarded ? "permissions" : "profile"); }} onOwnerToken={() => setStep("connect")} /> : null}
       {step === "connect" ? <Connect back={() => setStep("signin")} next={(s) => { setStatus(s); setStep("permissions"); }} /> : null}
       {step === "profile" ? <Profile user={user} next={(u) => { setUser(u); setStep("permissions"); }} /> : null}
@@ -37,6 +39,24 @@ export default function Onboarding() {
       {step === "setup" ? <SetupWizard onDone={() => setStep("done")} onSkip={() => setStep("done")} /> : null}
       {step === "done" ? <Done status={status} user={user} /> : null}
     </Screen>
+  );
+}
+
+function Welcome({ next }: { next: () => void }) {
+  const t = useTheme();
+  return (
+    <View style={{ gap: 20, paddingTop: 40 }}>
+      <Row gap={6}>{(["health", "wealth", "wisdom", "joy"] as const).map((p) => <View key={p} style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: t.pillar[p] }} />)}</Row>
+      <H1 style={{ fontSize: 40, lineHeight: 44 }}>LifeOS</H1>
+      <Body style={{ fontSize: 18, lineHeight: 26 }}>Say it, type it, snap it or share it. Magnus files it, reminds you, and tells you what to do next.</Body>
+      <Card>
+        <Point title="Capture anything" line="Hindi, English or both. Voice, photos, links from any app. Works offline." />
+        <Point title="Every change is a card" line="Edit or Undo anything Magnus does." />
+        <Point title="One focus per pillar" line="Health, Wealth, Wisdom, Joy. What now? picks the next thing." />
+        <Point title="Your lists, kept" line="Watch, songs, read, ideas, poetry, travel, food and more." />
+      </Card>
+      <Button title="Get started" onPress={next} />
+    </View>
   );
 }
 
@@ -67,19 +87,18 @@ function SignIn({ onSignedIn, onOwnerToken }: { onSignedIn: (u: User) => void; o
         <Row gap={6}>{(["health", "wealth", "wisdom", "joy"] as const).map((p) => <View key={p} style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: t.pillar[p] }} />)}</Row>
         <H1 style={{ fontSize: 40, lineHeight: 44, marginTop: 12 }}>LifeOS</H1>
       </Pressable>
-      <Body style={{ fontSize: 18, lineHeight: 26 }}>Say it, type it, snap it or share it. Magnus files it, reminds you, and tells you what to do next.</Body>
+      <Body style={{ fontSize: 18, lineHeight: 26 }}>Create your account or sign back in.</Body>
       <Card>
-        <Point title="Capture anything" line="Hindi, English or both. Voice, photos, links from any app. Works offline." />
-        <Point title="Every change is a card" line="Edit or Undo anything Magnus does." />
-        <Point title="One focus per pillar" line="Health, Wealth, Wisdom, Joy. What now? picks the next thing." />
-        <Point title="Your lists, kept" line="Watch, songs, read, ideas, poetry, travel, food and more." />
+        <Label>What LifeOS asks for, and when</Label>
+        <Point title="Now: your Google name and email" line="That's your account. Your captures, lists and journal belong to it and nobody else sees them." />
+        <Point title="Next: phone permissions" line="Notifications, microphone, calendar and (optional) location, each with a reason. Skip any." />
+        <Point title="Later: Google features" line="Calendar, Gmail or YouTube only when you first use them. Turn them off any time." />
       </Card>
       {showInvite
         ? <Field label="Invite code" value={invite} onChangeText={setInvite} placeholder="e.g. 7K2M-QX9P" autoCapitalize="characters" autoCorrect={false} />
         : <Pressable onPress={() => setShowInvite(true)} hitSlop={8}><Muted style={{ textDecorationLine: "underline" }}>Have an invite code?</Muted></Pressable>}
       {err ? <Card><Body>{err}</Body></Card> : null}
       <Button title="Continue with Google" icon="G" busy={busy} onPress={() => void go()} />
-      <Muted>Signing in only shares your name, email and photo. LifeOS asks for Calendar, Gmail or YouTube separately, when you first use them. Your data is private to your account.</Muted>
       {serverOverride() ? <Muted>Testing server: {serverUrl()}</Muted> : null}
 
       <Sheet visible={override} onClose={() => setOverride(false)} title="Server (testing)">
@@ -100,6 +119,7 @@ const ZONES = ["Asia/Kolkata", "Asia/Dubai", "Europe/London", "America/New_York"
 function Profile({ user, next }: { user: User | null; next: (u: User) => void }) {
   const [name, setName] = useState(user?.name?.split(" ")[0] ?? "");
   const [tz, setTz] = useState(user?.timeZone || deviceTimeZone());
+  const [lang, setLang] = useState<VoiceLang>(voiceLang());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const zones = Array.from(new Set([deviceTimeZone(), ...ZONES]));
@@ -121,6 +141,11 @@ function Profile({ user, next }: { user: User | null; next: (u: User) => void })
         <Muted>Reminders, the morning brief and “today” follow this.</Muted>
         <Row style={{ flexWrap: "wrap" }}>{zones.map((z) => <Chip key={z} label={z.replace("_", " ")} selected={tz === z} onPress={() => setTz(z)} />)}</Row>
         <Field value={tz} onChangeText={setTz} placeholder="Region/City" autoCapitalize="none" autoCorrect={false} />
+      </View>
+      <View style={{ gap: 8 }}>
+        <Label>How you'll talk to Magnus</Label>
+        <Row style={{ flexWrap: "wrap" }}>{VOICE_LANGS.map((l) => <Chip key={l.code} label={l.label} selected={lang === l.code} onPress={() => { setVoiceLang(l.code); setLang(l.code); }} />)}</Row>
+        <Muted>You can change all of this later from your profile.</Muted>
       </View>
       {err ? <Card><Body>{err}</Body></Card> : null}
       <Button title="Continue" busy={busy} disabled={!name.trim() || !tz.trim()} onPress={() => void save()} />

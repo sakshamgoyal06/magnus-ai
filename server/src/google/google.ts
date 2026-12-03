@@ -152,7 +152,8 @@ export class Google {
     return body as { access_token: string; refresh_token?: string; expires_in?: number; scope?: string; id_token?: string };
   }
 
-  private async api<T>(need: Feature, url: string, init: RequestInit = {}): Promise<T> {
+  /** Signed request to a Google API; used by google/youtube.ts too. */
+  async api<T>(need: Feature, url: string, init: RequestInit = {}): Promise<T> {
     const token = await this.accessToken(need);
     const res = await this.http(url, {
       ...init,

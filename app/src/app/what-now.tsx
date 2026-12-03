@@ -66,6 +66,9 @@ export default function WhatNow() {
             </Row>
           </>
         ) : null}
+        <Pressable onPress={() => router.replace({ pathname: "/joy", params: { free: String(minutes ?? 240) } })} accessibilityRole="link" hitSlop={8}>
+          <Muted style={{ textAlign: "center", textDecorationLine: "underline" }}>Something for the tank</Muted>
+        </Pressable>
       </View>
     </View>
   );

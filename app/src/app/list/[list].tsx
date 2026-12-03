@@ -2,17 +2,18 @@ import Feather from "@expo/vector-icons/Feather";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
-import { FlatList, Pressable, RefreshControl, Text, View } from "react-native";
+import { FlatList, Linking, Pressable, RefreshControl, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { itemSubtitle } from "../../components/ItemRow";
 import { Body, Button, Card, Chip, Field, H1, H3, Muted, PillarDot, Row } from "../../components/ui";
 import { markDone, startItem } from "../../lib/actions";
-import { api } from "../../lib/api";
+import { api, isOffline } from "../../lib/api";
 import { useTopic } from "../../lib/bus";
-import { cacheItems, cachedItems } from "../../lib/db";
+import { cacheItems, cachedItems, getKv, setKv } from "../../lib/db";
+import { cachedGoogle } from "../../lib/google";
 import { call } from "../../lib/sync";
 import { font, useTheme } from "../../lib/theme";
-import { LIST_META, type Item, type ListName } from "../../lib/types";
+import { LIST_META, type Item, type JoyList, type ListName, type YouTubeStatus } from "../../lib/types";
 
 type Tab = "want" | "doing" | "done";
 
@@ -66,7 +67,10 @@ export default function ListScreen() {
         </Row>
         <Row style={{ justifyContent: "space-between" }}>
           <Row><PillarDot pillar={meta.pillar} size={10} /><H1>{meta.label}</H1></Row>
-          <Button small title="Surprise me" onPress={() => void surpriseMe()} />
+          <Row gap={8}>
+            {list === "watch" || list === "songs" ? <Button small kind="secondary" title="For the tank" onPress={() => router.push({ pathname: "/joy", params: { list } })} /> : null}
+            <Button small title="Surprise me" onPress={() => void surpriseMe()} />
+          </Row>
         </Row>
         {surprise ? (
           <Card edge={color} onPress={() => router.push(`/item/${surprise.id}`)}>
@@ -78,6 +82,7 @@ export default function ListScreen() {
             </Row>
           </Card>
         ) : null}
+        {list === "watch" || list === "songs" ? <YouTubeBar list={list} onChanged={() => void load()} /> : null}
         <Row gap={8}>
           <View style={{ flex: 1 }}><Field value={adding} onChangeText={setAdding} placeholder={`Add to ${meta.label}`} onSubmitEditing={() => void add()} returnKeyType="done" /></View>
           <Button title="Add" onPress={() => void add()} disabled={!adding.trim()} />
@@ -122,5 +127,54 @@ function Tile({ item, color, onDone }: { item: Item; color: string; onDone: () =
         ) : null}
       </View>
     </Pressable>
+  );
+}
+
+/** Watch and Songs live on as private "LifeOS Watch" / "LifeOS Songs" playlists on YouTube. */
+function YouTubeBar({ list, onChanged }: { list: JoyList; onChanged: () => void }) {
+  const [yt, setYt] = useState<YouTubeStatus | null>(() => getKv<YouTubeStatus>("youtube.status"));
+  const [busy, setBusy] = useState<null | "sync" | "pull">(null);
+  const [line, setLine] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.youtube().then((s) => { setYt(s); setKv("youtube.status", s); }).catch(() => {});
+  }, []);
+
+  const connected = yt ? yt.connected : !!cachedGoogle()?.features.youtube;
+  if (!connected) return <Muted>Connect Google in Settings to keep this on YouTube</Muted>;
+  const playlist = yt?.playlists[list] ?? null;
+  const music = list === "songs";
+
+  async function run(kind: "sync" | "pull") {
+    setBusy(kind); setLine(null);
+    try {
+      if (kind === "sync") {
+        const r = await api.youtubeSync(list);
+        cacheItems(r.added);
+        setLine(r.added.length || r.missed.length
+          ? [r.added.length ? `Added ${r.added.length}` : "Added nothing new", r.missed.length ? `couldn't find ${r.missed.length}` : null].filter(Boolean).join(" · ")
+          : "Already up to date");
+      } else {
+        const r = await api.youtubePull(list);
+        cacheItems(r.imported);
+        setLine(r.imported.length ? `Brought in ${r.imported.length}` : "Nothing new on YouTube");
+      }
+      onChanged();
+      if (!playlist) void api.youtube().then((s) => { setYt(s); setKv("youtube.status", s); }).catch(() => {});
+    } catch (e) {
+      setLine(isOffline(e) ? "You're offline. Try again later." : e instanceof Error ? e.message : String(e));
+    } finally { setBusy(null); }
+  }
+
+  return (
+    <View style={{ gap: 6 }}>
+      <Row gap={8} style={{ flexWrap: "wrap" }}>
+        {playlist ? <Button small kind="secondary" title={music ? "Open LifeOS Songs in YT Music" : "Open LifeOS Watch in YouTube"}
+          onPress={() => void Linking.openURL(music ? playlist.musicUrl : playlist.url)} /> : null}
+        <Button small kind="ghost" title="Sync to YouTube" busy={busy === "sync"} disabled={!!busy} onPress={() => void run("sync")} />
+        <Button small kind="ghost" title="Bring in from YouTube" busy={busy === "pull"} disabled={!!busy} onPress={() => void run("pull")} />
+      </Row>
+      {line ? <Muted>{line}</Muted> : null}
+    </View>
   );
 }

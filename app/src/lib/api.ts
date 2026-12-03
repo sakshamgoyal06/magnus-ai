@@ -1,6 +1,6 @@
 import type { Connection } from "./settings";
 import type {
-  CaptureResult, Goal, Item, ListName, Mode, ModeKind, PauseReason, Rating, ResumeTrigger, Season, Status_, Today, Week, WhatNowPick,
+  CaptureResult, Goal, Item, JoyList, JoyMood, JoyPicks, ListName, Mode, ModeKind, PauseReason, Rating, ResumeTrigger, Season, Status_, Today, Week, WhatNowPick, YouTubeMix, YouTubeStatus,
 } from "./types";
 
 export class ApiError extends Error {
@@ -110,6 +110,17 @@ export const api = {
     if (skip.length) p.set("skip", skip.join(","));
     return request<{ pick: Item | null }>(`/v1/lists/${list}/surprise?${p}`);
   },
+
+  // YouTube / YouTube Music: private "LifeOS Watch" and "LifeOS Songs" playlists, picks and mood mixes.
+  youtube: () => request<YouTubeStatus>("/v1/youtube"),
+  addToYouTube: (id: string) => request<Item>(`/v1/items/${id}/youtube`, { method: "POST", json: {}, timeoutMs: 45_000 }),
+  removeFromYouTube: (id: string) => request<Item>(`/v1/items/${id}/youtube`, { method: "DELETE" }),
+  youtubeSync: (list: JoyList) => request<{ added: Item[]; missed: string[] }>("/v1/google/youtube/sync", { method: "POST", json: { list }, timeoutMs: 90_000 }),
+  youtubePull: (list: JoyList) => request<{ imported: Item[] }>("/v1/youtube/pull", { method: "POST", json: { list }, timeoutMs: 60_000 }),
+  joyPicks: (b: { minutesFree: number | null; mood?: JoyMood; company?: "alone" | "with_people"; lists?: JoyList[]; skip?: string[] }) =>
+    request<JoyPicks>("/v1/joy/picks", { method: "POST", json: b, timeoutMs: 30_000 }),
+  youtubeMix: (b: { mood: JoyMood; minutes?: number; title?: string }) =>
+    request<YouTubeMix>("/v1/youtube/mix", { method: "POST", json: b, timeoutMs: 90_000 }),
 };
 
 export interface HistoryRow {

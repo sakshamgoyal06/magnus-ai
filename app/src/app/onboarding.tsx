@@ -5,9 +5,11 @@ import { Linking, Pressable, View } from "react-native";
 import { SetupWizard } from "../components/SetupWizard";
 import { Body, Button, Card, Chip, Field, H1, H3, Label, Muted, Row, Screen, Sheet } from "../components/ui";
 import { account, builtInServer, cachedUser, deviceTimeZone, serverOverride, serverUrl, setServerOverride, signInWithGoogle, type User } from "../lib/auth";
-import { api, setConnection } from "../lib/api";
+import { api, getConnection, setConnection } from "../lib/api";
 import { askCalendar } from "../lib/calendar";
 import { setKv } from "../lib/db";
+import { markOnboardingDone } from "../lib/onboarding";
+import Feather from "@expo/vector-icons/Feather";
 import { setVoiceLang, VOICE_LANGS, voiceLang, type VoiceLang } from "../lib/dictation";
 import { askNotificationPermission, scheduleRhythm } from "../lib/notify";
 import { askLocation } from "../lib/places";
@@ -21,28 +23,35 @@ import type { Status_ } from "../lib/types";
  * what Magnus calls you and your time zone, phone permissions, pillars and lists, done.
  * Long-press the logo for the hidden server override, which also keeps the old owner-token connection.
  */
-type Step = "welcome" | "signin" | "connect" | "profile" | "permissions" | "setup" | "done";
+type Step = "welcome" | "signin" | "connect" | "profile" | "permissions" | "setup" | "tour" | "done";
 
+/**
+ * The journey: Welcome → sign in → you and preferences → permissions → pillars and lists → a short tour → done.
+ * Already signed in (first launch after an update, a new phone, or Replay onboarding): the same journey, minus sign-in.
+ */
 export default function Onboarding() {
   const resuming = cachedUser();
-  const [step, setStep] = useState<Step>(resuming && !resuming.onboarded ? "profile" : "welcome");
+  const signedIn = !!getConnection();
+  const [step, setStep] = useState<Step>("welcome");
   const [status, setStatus] = useState<Status_ | null>(null);
   const [user, setUser] = useState<User | null>(resuming);
+  const afterSignIn = (u: User | null) => setStep(u ? "profile" : "permissions");
 
   return (
     <Screen>
-      {step === "welcome" ? <Welcome next={() => setStep("signin")} /> : null}
-      {step === "signin" ? <SignIn onSignedIn={(u) => { setUser(u); setStep(u.onboarded ? "permissions" : "profile"); }} onOwnerToken={() => setStep("connect")} /> : null}
+      {step === "welcome" ? <Welcome signedIn={signedIn} next={() => { if (!signedIn) return setStep("signin"); const u = cachedUser() ?? user; setUser(u); afterSignIn(u); }} /> : null}
+      {step === "signin" ? <SignIn onSignedIn={(u) => { setUser(u); afterSignIn(u); }} onOwnerToken={() => setStep("connect")} /> : null}
       {step === "connect" ? <Connect back={() => setStep("signin")} next={(s) => { setStatus(s); setStep("permissions"); }} /> : null}
       {step === "profile" ? <Profile user={user} next={(u) => { setUser(u); setStep("permissions"); }} /> : null}
-      {step === "permissions" ? <Permissions next={() => setStep((user ? !user.onboarded : !status?.setupDone) ? "setup" : "done")} /> : null}
-      {step === "setup" ? <SetupWizard onDone={() => setStep("done")} onSkip={() => setStep("done")} /> : null}
+      {step === "permissions" ? <Permissions next={() => setStep("setup")} /> : null}
+      {step === "setup" ? <SetupWizard onDone={() => setStep("tour")} onSkip={() => setStep("tour")} /> : null}
+      {step === "tour" ? <Tour next={() => setStep("done")} /> : null}
       {step === "done" ? <Done status={status} user={user} /> : null}
     </Screen>
   );
 }
 
-function Welcome({ next }: { next: () => void }) {
+function Welcome({ next, signedIn }: { next: () => void; signedIn: boolean }) {
   const t = useTheme();
   return (
     <View style={{ gap: 20, paddingTop: 40 }}>
@@ -55,7 +64,8 @@ function Welcome({ next }: { next: () => void }) {
         <Point title="One focus per pillar" line="Health, Wealth, Wisdom, Joy. What now? picks the next thing." />
         <Point title="Your lists, kept" line="Watch, songs, read, ideas, poetry, travel, food and more." />
       </Card>
-      <Button title="Get started" onPress={next} />
+      <Button title={signedIn ? "Let's set you up" : "Get started"} onPress={next} />
+      {signedIn ? <Muted>About two minutes: you, a few permissions, your pillars and lists, and a quick tour.</Muted> : null}
     </View>
   );
 }
@@ -229,14 +239,50 @@ function Permissions({ next }: { next: () => void }) {
   );
 }
 
+const TOUR: { icon: React.ComponentProps<typeof Feather>["name"]; title: string; line: string }[] = [
+  { icon: "mic", title: "Tell Magnus anything", line: "The bar above the tabs takes typing, a held mic or a photo. Share links and songs to LifeOS from any app. Offline, it waits and sends later." },
+  { icon: "check-square", title: "Every change is a card", line: "Magnus answers in Chat with a card for each thing it filed. Tap Edit to fix it or Undo to take it back." },
+  { icon: "sun", title: "Today", line: "Your next thing, reminders and one focus per pillar. Stuck? What now? picks something that fits the time you have." },
+  { icon: "bookmark", title: "Lists", line: "Watch, songs, read, ideas, travel, food and more. Free time? suggests something from them." },
+  { icon: "feather", title: "Journal", line: "For feelings, not tasks. Write or talk; Magnus spots threads and patterns over time. It stays private to you." },
+  { icon: "calendar", title: "Week and goals", line: "How the week went per pillar, and your season's focus goals." },
+  { icon: "user", title: "Your profile", line: "The round button at the top right of every tab: your account, preferences, usage, version, and Replay onboarding." },
+];
+
+function Tour({ next }: { next: () => void }) {
+  const t = useTheme();
+  const [i, setI] = useState(0);
+  const s = TOUR[i]!;
+  const last = i === TOUR.length - 1;
+  return (
+    <View style={{ gap: 16, paddingTop: 24 }}>
+      <Row gap={4}>{TOUR.map((_, k) => <View key={k} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: k <= i ? t.ink : t.line }} />)}</Row>
+      <Label>Quick tour · {i + 1} of {TOUR.length}</Label>
+      <Card>
+        <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: t.sunk, alignItems: "center", justifyContent: "center" }}>
+          <Feather name={s.icon} size={24} color={t.ink} />
+        </View>
+        <H1>{s.title}</H1>
+        <Body style={{ fontSize: 17, lineHeight: 25 }}>{s.line}</Body>
+      </Card>
+      <Row gap={8}>
+        {i > 0 ? <Button title="Back" kind="secondary" style={{ flex: 1 }} onPress={() => setI(i - 1)} /> : <Button title="Skip" kind="secondary" style={{ flex: 1 }} onPress={next} />}
+        <Button title={last ? "Finish" : "Next"} style={{ flex: 2 }} onPress={() => (last ? next() : setI(i + 1))} />
+      </Row>
+    </View>
+  );
+}
+
 function Done({ status, user }: { status: Status_ | null; user: User | null }) {
   async function finish() {
     if (user && !user.onboarded) await account.update({ onboarded: true }).catch(() => {});
+    markOnboardingDone();
     try {
       const { season } = await api.season();
       if (season) setKv("season", season);
       await scheduleRhythm(season).catch(() => {});
     } catch { /* offline: defaults */ }
+    if (router.canDismiss()) router.dismissAll(); // replayed from Profile
     router.replace("/(tabs)/today");
   }
   return (

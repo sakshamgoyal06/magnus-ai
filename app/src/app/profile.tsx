@@ -1,4 +1,5 @@
 import Feather from "@expo/vector-icons/Feather";
+import Constants from "expo-constants";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
@@ -9,6 +10,13 @@ import { useTopic } from "../lib/bus";
 import { getKv, outboxCount } from "../lib/db";
 import { setVoiceLang, VOICE_LANGS, voiceLang, type VoiceLang } from "../lib/dictation";
 import { font, useTheme } from "../lib/theme";
+
+/** Version from app.json; build is the GitHub Actions run number that made this APK (same as the APK's file name). */
+const APP_VERSION = Constants.expoConfig?.version ?? "?";
+const APP_BUILD = process.env.EXPO_PUBLIC_BUILD_NUMBER
+  ? `${process.env.EXPO_PUBLIC_BUILD_NUMBER} (code ${Constants.expoConfig?.android?.versionCode ?? "?"})`
+  : `dev (code ${Constants.expoConfig?.android?.versionCode ?? "?"})`;
+const APP_COMMIT = (process.env.EXPO_PUBLIC_COMMIT ?? "").slice(0, 7);
 
 const USAGE: [keyof Me["usage"]["today"], string][] = [["captures", "Captures"], ["journal", "Journal entries"], ["aiReads", "AI reads"], ["drafts", "Drafts"]];
 
@@ -115,6 +123,14 @@ export default function Profile() {
           {u ? <Button small kind="ghost" title="Sign out everywhere" onPress={() => signOut(true)} /> : null}
         </Row>
         {u ? <Button small kind="danger" title="Delete account" onPress={() => { setTyped(""); setDeleting(true); }} /> : null}
+      </Card>
+
+      <H2>About</H2>
+      <Card>
+        <Row><Body style={{ flex: 1 }}>Version</Body><Mono selectable>{APP_VERSION}</Mono></Row>
+        <Row><Body style={{ flex: 1 }}>Build</Body><Mono selectable>{APP_BUILD}</Mono></Row>
+        {APP_COMMIT ? <Row><Body style={{ flex: 1 }}>Code</Body><Mono selectable>{APP_COMMIT}</Mono></Row> : null}
+        <Button small kind="secondary" title="Replay onboarding" onPress={() => router.push("/onboarding")} />
       </Card>
 
       <Sheet visible={deleting} onClose={() => setDeleting(false)} title="Delete your account">

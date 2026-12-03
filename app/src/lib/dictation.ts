@@ -46,8 +46,21 @@ export function biasWords(items = safeItems()): string[] {
 }
 function safeItems() { try { return cachedItems(); } catch { return []; } }
 
-export function useDictation() {
+export type DictationError = { kind: "permission" | "unavailable" | "language" | "network" | "other"; message: string };
+
+/**
+ * `quiet` puts problems in `error` (for an inline note) instead of an Alert; `onVolume` gets the
+ * mic level (about -2 to 10, below 0 is silence) ten times a second for a live level ring.
+ */
+export function useDictation(opts: { quiet?: boolean; onVolume?: (v: number) => void } = {}) {
   const [listening, setListening] = useState(false);
+  const [error, setError] = useState<DictationError | null>(null);
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+  const fail = (e: DictationError, title: string) => {
+    setError(e);
+    if (!optsRef.current.quiet) Alert.alert(title, e.message);
+  };
   const [finals, setFinals] = useState("");
   const [interim, setInterim] = useState("");
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -61,6 +74,7 @@ export function useDictation() {
     interimResults: true,
     continuous: true,
     addsPunctuation: true,
+    volumeChangeEventOptions: { enabled: !!optsRef.current.onVolume, intervalMillis: 100 },
     contextualStrings: biasWords(),
     androidIntentOptions: {
       // Google otherwise stars out words it thinks are rude, which catches some Hindi words.
@@ -85,6 +99,10 @@ export function useDictation() {
     }
   });
 
+  useSpeechRecognitionEvent("volumechange", (e) => {
+    if (wanted.current) optsRef.current.onVolume?.(e.value);
+  });
+
   useSpeechRecognitionEvent("end", () => {
     if (wanted.current) {
       // Stopped on its own after a pause (Android 12 and older can't listen continuously). Words
@@ -101,11 +119,13 @@ export function useDictation() {
     if (e.error === "no-speech" || e.error === "aborted") return;
     wanted.current = false;
     if (e.error === "language-not-supported") {
-      Alert.alert("Language not available", "Download it in Android Settings → Google → Voice, or switch the voice language in LifeOS Settings.");
+      fail({ kind: "language", message: "This voice language isn't on your phone. Download it in Android Settings → Google → Voice, or switch it in LifeOS Settings." }, "Language not available");
     } else if (e.error === "service-not-allowed" || e.error === "not-allowed") {
-      Alert.alert("Speech recognition is off", "LifeOS uses Google's speech recognition on your phone. Check the Google app is installed and the microphone is allowed.");
+      fail({ kind: "permission", message: "LifeOS uses Google's speech recognition on your phone. Check the Google app is installed and the microphone is allowed." }, "Speech recognition is off");
     } else if (e.error === "network") {
-      Alert.alert("No connection for voice", "Download the offline speech pack in Android Settings → Google → Voice to talk without internet.");
+      fail({ kind: "network", message: "Voice needs a connection. Download the offline speech pack in Android Settings → Google → Voice to talk without internet." }, "No connection for voice");
+    } else {
+      setError({ kind: "other", message: "Voice stopped unexpectedly. Your words so far are kept." });
     }
   });
 
@@ -127,12 +147,13 @@ export function useDictation() {
 
   async function start(): Promise<boolean> {
     const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+    setError(null);
     if (!perm.granted) {
-      Alert.alert("Microphone is off", "Allow the microphone in Settings to use voice.");
+      fail({ kind: "permission", message: "Allow the microphone for LifeOS to use voice." }, "Microphone is off");
       return false;
     }
     if (!ExpoSpeechRecognitionModule.isRecognitionAvailable()) {
-      Alert.alert("Speech recognition isn't available", "Install or update the Google app to talk to LifeOS. You can still type.");
+      fail({ kind: "unavailable", message: "Install or update the Google app to talk to LifeOS. You can still type." }, "Speech recognition isn't available");
       return false;
     }
     finalsRef.current = ""; interimRef.current = ""; setFinals(""); setInterim("");
@@ -163,5 +184,5 @@ export function useDictation() {
   }
 
   const live = [finals, interim].filter(Boolean).join(" ");
-  return { listening, live, startedAt, start, stop, cancel };
+  return { listening, finals, interim, live, startedAt, error, clearError: () => setError(null), start, stop, cancel };
 }

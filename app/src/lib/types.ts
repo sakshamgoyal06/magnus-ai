@@ -23,6 +23,7 @@ export interface Item {
   parent_id: string | null; goal_id: string | null; moved_count: number; completed_at: string | null;
   deleted_at: string | null; created_at: string; updated_at: string;
   google_event_id?: string | null; google_event_link?: string | null;
+  youtube_video_id?: string | null; youtube_playlist_item_id?: string | null;
 }
 
 export type Card =
@@ -89,3 +90,15 @@ export const PAUSE_LABEL: Record<PauseReason, string> = {
   no_time: "No time right now", waiting_on_someone: "Waiting on someone", not_the_season: "Not the season",
   lost_interest: "Lost interest", blocked: "Blocked", mode: "Paused by a mode", other: "Other",
 };
+
+// ---------- YouTube / YouTube Music ----------
+export type JoyList = "watch" | "songs";
+export type JoyMood = "low" | "calm" | "happy" | "focused" | "energetic" | "tired";
+export interface JoyPick { item: Item; minutes: number; why: string; playUrl: string; app: "youtube" | "ytmusic" }
+export interface JoyPicks {
+  picks: JoyPick[];
+  context: { mode: string | null; energy: "low" | "medium" | "high"; mood: string | null; partOfDay: "morning" | "afternoon" | "evening" | "night" };
+}
+export interface YouTubePlaylistLink { id: string; url: string; musicUrl: string }
+export interface YouTubeStatus { connected: boolean; playlists: { watch: YouTubePlaylistLink | null; songs: YouTubePlaylistLink | null } }
+export interface YouTubeMix { playlistId: string; title: string; url: string; musicUrl: string; items: Item[]; missed: string[] }

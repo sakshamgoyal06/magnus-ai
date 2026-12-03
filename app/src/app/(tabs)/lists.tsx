@@ -31,7 +31,7 @@ export default function Lists() {
     <Screen refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
       <Row style={{ justifyContent: "space-between", marginTop: 8 }}>
         <H1>Lists</H1>
-        <Button small title="Free time?" onPress={() => setFreeOpen(true)} />
+        <Row gap={8}><Button small kind="secondary" title="For the tank" onPress={() => router.push("/joy")} /><Button small title="Free time?" onPress={() => setFreeOpen(true)} /></Row>
       </Row>
       <Muted>Everything you want to watch, read, hear, try and make. Say “add … to watch” or share it from any app.</Muted>
 

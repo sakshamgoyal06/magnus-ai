@@ -25,6 +25,8 @@ import {
   Fit, ItemType, ListName, ModeKind, PauseReason, Pillar, Progress, Rating, ResumeTrigger, Status,
 } from "./domain/types.js";
 import { whatNow } from "./domain/whatNow.js";
+import { youtubeRoutes } from "./routes/youtube.js";
+import { tidyAfterStatus } from "./google/youtube.js";
 
 export interface AppDeps {
   db: Db;
@@ -169,7 +171,8 @@ export function createApp(deps: AppDeps) {
   }));
 
   r.post("/items/:id/status", h(async (req, res) => {
-    res.json(await changeStatus(db, String(req.params.id), StatusBody.parse(req.body)));
+    const item = await changeStatus(db, String(req.params.id), StatusBody.parse(req.body));
+    res.json(await tidyAfterStatus(db, deps.google ?? null, item));
   }));
 
   r.post("/items/:id/progress", h(async (req, res) => {
@@ -560,6 +563,8 @@ export function createApp(deps: AppDeps) {
     }
     res.json({ added, missed });
   }));
+
+  youtubeRoutes(r, h, { db, google, googleOrNull: deps.google ?? null, today, now: () => deps.now?.() ?? new Date(), timeZone: deps.timeZone });
 
   // Gmail drafts: LifeOS writes, Saksham sends from Gmail. There is no send permission.
   r.post("/items/:id/draft", h(async (req, res) => {

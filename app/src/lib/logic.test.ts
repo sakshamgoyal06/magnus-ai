@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backoffMs, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix } from "./logic.ts";
+import { backoffMs, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId } from "./logic.ts";
 
 test("pomodoro: short breaks, long break after 4 focus rounds", () => {
   assert.deepEqual(nextRound("focus", 1), { kind: "short_break", minutes: 5 });
@@ -58,4 +58,16 @@ test("journalPrefix routes diary text and leaves captures alone", () => {
   assert.equal(journalPrefix("Dear diary, good day"), "good day");
   assert.equal(journalPrefix("add journal to shopping"), null);
   assert.equal(journalPrefix("journaling app idea"), null);
+});
+
+test("playUrl: YouTube for Watch, YouTube Music for Songs", () => {
+  const base = { title: "Kun Faya Kun", url: null, youtube_video_id: null };
+  assert.equal(playUrl({ ...base, list: "watch", youtube_video_id: "dQw4w9WgXcQ" }), "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  assert.equal(playUrl({ ...base, list: "songs", youtube_video_id: "dQw4w9WgXcQ" }), "https://music.youtube.com/watch?v=dQw4w9WgXcQ");
+  assert.equal(playUrl({ ...base, list: "songs", url: "https://youtu.be/dQw4w9WgXcQ?si=x" }), "https://music.youtube.com/watch?v=dQw4w9WgXcQ");
+  assert.equal(playUrl({ ...base, list: "watch", url: "https://www.netflix.com/title/1" }), "https://www.netflix.com/title/1");
+  assert.equal(playUrl({ ...base, list: "watch" }), "https://www.youtube.com/results?search_query=Kun%20Faya%20Kun");
+  assert.equal(playUrl({ ...base, list: "songs", title: "तुम ही हो " }), `https://music.youtube.com/search?q=${encodeURIComponent("तुम ही हो")}`);
+  assert.equal(youtubeId("https://www.youtube.com/shorts/dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+  assert.equal(youtubeId("https://example.com/watch?v=dQw4w9WgXcQ"), null);
 });

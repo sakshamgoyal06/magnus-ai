@@ -9,7 +9,8 @@ import { dropItem, editItem, logProgress, markDone, moveToSomeday, pauseItem, re
 import { api } from "../../lib/api";
 import { emit, useTopic } from "../../lib/bus";
 import { cachedItem, patchCachedItem, removeCachedItem } from "../../lib/db";
-import { addDaysYmd, atTime, snoozeTime, whenLabel, ymd } from "../../lib/logic";
+import { cachedGoogle, googleStatus } from "../../lib/google";
+import { addDaysYmd, atTime, playUrl, snoozeTime, whenLabel, ymd } from "../../lib/logic";
 import { cancelReminder, scheduleReminder } from "../../lib/notify";
 import { PILLAR_LABEL, PILLARS, useTheme } from "../../lib/theme";
 import { LIST_META, PAUSE_LABEL, type Item, type PauseReason, type Rating, type ResumeTrigger } from "../../lib/types";
@@ -112,6 +113,8 @@ export default function ItemScreen() {
         {item.rating ? <Muted>Rated: {item.rating === "loved" ? "Loved it" : item.rating === "fine" ? "It was fine" : "Not for me"}</Muted> : null}
       </Card>
 
+      {item.list === "watch" || item.list === "songs" ? <YouTubeCard item={item} onChange={(i) => { patchCachedItem(i); setItem(i); emit("items"); }} /> : null}
+
       <Field label="Notes" value={notes} onChangeText={setNotes} onBlur={() => void saveText()} placeholder="Anything to remember" multiline />
 
       <View style={{ gap: 8 }}>
@@ -177,6 +180,34 @@ export default function ItemScreen() {
         <Button kind="danger" title="Delete" onPress={() => void remove()} />
       </Sheet>
     </Screen>
+  );
+}
+
+/** Play on YouTube / YT Music, and keep it on the private LifeOS playlist. */
+function YouTubeCard({ item, onChange }: { item: Item; onChange: (i: Item) => void }) {
+  const music = item.list === "songs";
+  const [ytOn, setYtOn] = useState(() => !!cachedGoogle()?.features.youtube);
+  const [busy, setBusy] = useState(false);
+  const onPlaylist = !!item.youtube_playlist_item_id;
+  useEffect(() => { void googleStatus().then((s) => setYtOn(s.connected && !!s.features.youtube)).catch(() => {}); }, []);
+
+  async function toggle() {
+    setBusy(true);
+    try { onChange(onPlaylist ? await api.removeFromYouTube(item.id) : await api.addToYouTube(item.id)); }
+    catch (e) { Alert.alert(music ? "YouTube Music" : "YouTube", e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <Card>
+      <Label>{music ? "YouTube Music" : "YouTube"}</Label>
+      <Row gap={8} style={{ flexWrap: "wrap" }}>
+        <Button small title={music ? "Play in YT Music" : "Play on YouTube"} onPress={() => void Linking.openURL(playUrl(item))} />
+        {ytOn ? <Button small kind="secondary" busy={busy} title={onPlaylist ? "Remove from playlist" : "Add to YouTube playlist"} onPress={() => void toggle()} /> : null}
+      </Row>
+      {ytOn ? (onPlaylist ? <Muted>On your LifeOS {music ? "Songs" : "Watch"} playlist.</Muted> : null)
+        : <Muted>Turn on YouTube in Settings → Google to keep this on a playlist.</Muted>}
+    </Card>
   );
 }
 

@@ -155,7 +155,7 @@
       "typedRoutes": false
     },
     "extra": {
-      "serverUrl": ""
+      "serverUrl": "https://magnus-ai-production.up.railway.app"
     }
   }
 }

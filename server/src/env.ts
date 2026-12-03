@@ -5,7 +5,14 @@ export const HEALTH_APP_PROJECT_REF = "uktsxijrewbqjcjnrfdv";
 
 const schema = z.object({
   LIFEOS_DATABASE_URL: z.string().min(1),
-  LIFEOS_OWNER_TOKEN: z.string().min(24, "LIFEOS_OWNER_TOKEN must be at least 24 characters"),
+  // The pre-accounts token: signs in as the owner until the app switches to Google sign-in. Optional now.
+  LIFEOS_OWNER_TOKEN: z.string().min(24, "LIFEOS_OWNER_TOKEN must be at least 24 characters").optional(),
+  // Google sign-in with this email claims the owner account (all data from before accounts existed).
+  LIFEOS_OWNER_EMAIL: z.string().email().optional(),
+  // Who may make a new account: anyone, invite code holders, or nobody.
+  LIFEOS_SIGNUP: z.enum(["open", "invite", "closed"]).default("invite"),
+  // Stop all AI calls once the estimated spend in the last 24 hours crosses this (USD).
+  LIFEOS_DAILY_AI_BUDGET_USD: z.coerce.number().positive().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
   ELEVENLABS_API_KEY: z.string().optional(),
   // Captures go code → Haiku → Sonnet (see ai/router.ts). Opus is not used for captures.
@@ -32,7 +39,9 @@ export function assertNotHealthDatabase(url: string): void {
 }
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const env = schema.parse(source);
+  // A variable left blank in Railway counts as not set.
+  const cleaned = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== undefined && v.trim() !== ""));
+  const env = schema.parse(cleaned);
   assertNotHealthDatabase(env.LIFEOS_DATABASE_URL);
   return env;
 }

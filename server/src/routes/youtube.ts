@@ -13,15 +13,17 @@ export interface YoutubeRouteDeps {
   db: Db;
   /** Throws a 409 when Google isn't set up. */
   google: () => Google;
-  googleOrNull: Google | null;
+  /** Null when Google isn't set up. */
+  googleFor: () => Google | null;
   today: () => string;
   now: () => Date;
-  timeZone: string;
+  /** The signed-in user's time zone. */
+  tz: () => string;
 }
 
 /** YouTube / YT Music and the "Something for the tank" picks. Item add/remove and sync live in app.ts. */
 export function youtubeRoutes(r: Router, h: Handler, d: YoutubeRouteDeps) {
-  r.get("/youtube", h(async (_req, res) => { res.json(await youtubeStatus(d.googleOrNull)); }));
+  r.get("/youtube", h(async (_req, res) => { res.json(await youtubeStatus(d.googleFor())); }));
 
   r.post("/youtube/pull", h(async (req, res) => {
     const b = z.object({ list: z.enum(["watch", "songs"]) }).parse(req.body);
@@ -48,7 +50,7 @@ export function youtubeRoutes(r: Router, h: Handler, d: YoutubeRouteDeps) {
     const mode = (await activeMode(d.db, day))?.kind ?? null;
     const energy = log?.day_mode === "recover" ? "low" : log?.day_mode === "push" ? "high" : "medium";
     const now = d.now();
-    const context = { mode, energy, mood: b.mood ?? null, partOfDay: partOfDay(now, d.timeZone) } as const;
+    const context = { mode, energy, mood: b.mood ?? null, partOfDay: partOfDay(now, d.tz()) } as const;
     const items = (await Promise.all(b.lists.map((list) => listItems(d.db, { list, limit: 2000 })))).flat();
     const picks = joyPicks(items, {
       ...context, minutesFree: b.minutesFree, company: b.company ?? null, lists: b.lists, skip: b.skip,

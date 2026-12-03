@@ -1,11 +1,16 @@
-import { timingSafeEqual } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import express, { type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
 import { z, ZodError } from "zod";
 import type { Brain } from "./ai/brain.js";
 import type { Journaler } from "./ai/journal.js";
 import type { Transcriber } from "./ai/transcribe.js";
-import type { Db } from "./db/db.js";
+import { asUser, type Db } from "./db/db.js";
+import {
+  AuthError, deleteAccount, exchangeCode, newAuthCode, newInvite, safeAppRedirect, signOut, signOutAll, userForGoogle,
+  userFromBearer, type AuthUser, type SignupMode,
+} from "./auth/auth.js";
+import { checkLimit, globalSpend, LIMITS, LimitError, recordUsage, usageToday, type LimitKind } from "./domain/usage.js";
 import type { DraftWriter } from "./ai/gmail.js";
 import type { Item } from "./domain/types.js";
 import { FEATURES, GoogleError, type Feature, type Google } from "./google/google.js";
@@ -37,7 +42,14 @@ export interface AppDeps {
   /** Haiku: reads alert emails the code can't, and writes Gmail drafts. */
   mail?: (SpendReader & DraftWriter) | null;
   transcriber: Transcriber | null;
-  ownerToken: string;
+  /** The pre-accounts token; it signs in as the owner until Saksham switches to Google sign-in. */
+  ownerToken?: string | null;
+  /** Google sign-in with this email claims the owner account (all the data from before accounts). */
+  ownerEmail?: string | null;
+  signup?: SignupMode;
+  /** Stop all AI calls once a day's estimated spend crosses this (USD). */
+  aiBudgetUsd?: number | null;
+  /** Fallback time zone; each user has their own. */
   timeZone: string;
   now?: () => Date;
 }
@@ -73,41 +85,129 @@ const StatusBody = z.discriminatedUnion("action", [
 ]);
 
 export function createApp(deps: AppDeps) {
-  const { db } = deps;
-  const today = () => localDate(deps.now?.() ?? new Date(), deps.timeZone);
+  // `root` is the server's own connection: accounts and sessions only. Everything a signed-in
+  // request does goes through `db`, which answers as that user (row-level security), one
+  // transaction per request.
+  const root = deps.db;
+  const scope = new AsyncLocalStorage<{ db: Db; user: AuthUser }>();
+  const current = () => {
+    const s = scope.getStore();
+    if (!s) throw new Error("No signed-in user for this query");
+    return s;
+  };
+  const db: Db = {
+    query: (text, params) => current().db.query(text, params),
+    transaction: (fn) => current().db.transaction(fn),
+    close: async () => {},
+  };
+  const me = () => current().user;
+  /** 429 before an AI call when this user (or LifeOS as a whole) is at today's limit. */
+  const limit = (kind: LimitKind) =>
+    checkLimit(db, kind, deps.aiBudgetUsd ?? null, () => sys((d) => globalSpend(d)));
+  /** For a signed-in request that must touch accounts or sessions: step out of the user's role for fn, inside the same transaction. */
+  const sys = async <T,>(fn: (d: Db) => Promise<T>): Promise<T> => {
+    const tx = current().db;
+    await tx.query(`select set_config('role', session_user, true)`);
+    try { return await fn(tx); } finally { await tx.query(`select set_config('role', 'lifeos_app', true)`); }
+  };
+  const tz = () => scope.getStore()?.user.timeZone ?? deps.timeZone;
+  const now = () => deps.now?.() ?? new Date();
+  const today = () => localDate(now(), tz());
+  const googleFor = (d: Db) => deps.google?.withDb(d) ?? null;
   const app = express();
   app.disable("x-powered-by");
+  app.set("trust proxy", 1);
   app.use(express.json({ limit: "1mb" }));
 
   app.get("/health", (_req, res) => { res.json({ ok: true }); });
 
-  // Google sends the browser back here after sign-in. Outside /v1: it carries a one-time state, not the owner token.
-  app.get("/google/callback", (req, res) => {
-    const page = (title: string, line: string) => res.type("html").send(
-      `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>LifeOS</title>` +
-      `<body style="font-family:system-ui;padding:32px;line-height:1.5"><h2>${title}</h2><p>${line}</p></body>`,
-    );
-    const q = req.query as Record<string, string | undefined>;
-    if (!deps.google) { page("Google isn't set up", "Add the Google variables on the LifeOS server first."); return; }
-    if (q.error || !q.code || !q.state) { page("Not connected", "Google sign-in was cancelled. You can close this and try again from LifeOS."); return; }
-    deps.google.callback(q.code, q.state)
-      .then((r) => page("Connected", `LifeOS is connected to ${escapeHtml(r.email ?? "your Google account")}. You can close this and go back to the app.`))
-      .catch((e) => page("Not connected", escapeHtml(e instanceof Error ? e.message : "Something went wrong.")));
+  const page = (res: Response, title: string, line: string, status = 200) => res.status(status).type("html").send(
+    `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>LifeOS</title>` +
+    `<body style="font-family:system-ui;padding:32px;line-height:1.5"><h2>${escapeHtml(title)}</h2><p>${escapeHtml(line)}</p></body>`,
+  );
+  const backToApp = (res: Response, to: string, params: Record<string, string>) => {
+    const url = `${to}${to.includes("?") ? "&" : "?"}${new URLSearchParams(params)}`;
+    res.redirect(302, url);
+  };
+
+  // Sign in with Google: the app opens this in a secure in-app browser.
+  const signinLimiter = rateLimit(30, 10 * 60_000);
+  app.get("/auth/google/start", signinLimiter, (req, res, next) => {
+    if (!deps.google) { page(res, "Sign-in isn't set up", "The LifeOS server is missing its Google settings.", 503); return; }
+    const appRedirect = safeAppRedirect(req.query.app);
+    const invite = typeof req.query.invite === "string" && req.query.invite.trim() ? req.query.invite.trim().slice(0, 40) : null;
+    deps.google.signInUrl({ appRedirect, invite }).then((url) => res.redirect(302, url)).catch(next);
   });
 
-  const expected = Buffer.from(`Bearer ${deps.ownerToken}`);
-  app.use("/v1", (req, res, next) => {
-    const got = Buffer.from(req.get("authorization") ?? "");
-    if (got.length !== expected.length || !timingSafeEqual(got, expected)) {
-      res.status(401).json({ error: "Not signed in" });
-      return;
-    }
-    next();
+  // The app swaps the one-time code from the redirect for a session.
+  app.post("/auth/exchange", signinLimiter, (req, res, next) => {
+    const b = z.object({ code: z.string().min(10).max(200), device: z.string().max(120).nullish() }).safeParse(req.body);
+    if (!b.success) { res.status(400).json({ error: "Invalid request" }); return; }
+    exchangeCode(root, b.data.code, b.data.device ?? null).then((r) => res.json(r)).catch(next);
+  });
+
+  // Google sends the browser back here, for sign-in and for allowing more features.
+  app.get("/google/callback", signinLimiter, (req, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    const g = deps.google;
+    if (!g) { page(res, "Google isn't set up", "Add the Google variables on the LifeOS server first."); return; }
+    if (!q.state) { page(res, "Not connected", "This link is incomplete. Start again from LifeOS."); return; }
+    (async () => {
+      const st = await g.takeState(q.state!);
+      const to = st.appRedirect ?? (st.purpose === "signin" ? "lifeos://auth" : null);
+      const fail = (code: string, message: string) => {
+        if (to) backToApp(res, to, { error: code, message });
+        else page(res, "Not connected", message);
+      };
+      if (q.error || !q.code) { fail("cancelled", "Google sign-in was cancelled."); return; }
+      try {
+        const { tokens, claims } = await g.exchange(q.code);
+        if (st.purpose === "signin") {
+          const user = await userForGoogle(root, claims, {
+            ownerEmail: deps.ownerEmail ?? null, signup: deps.signup ?? "invite", invite: st.invite,
+          });
+          await asUser(root, user.id, (tx) => g.withDb(tx).storeTokens(tokens, claims.email));
+          backToApp(res, to!, { code: await newAuthCode(root, user.id) });
+          return;
+        }
+        if (!st.userId) { fail("bad_state", "Start again from LifeOS Settings."); return; }
+        await asUser(root, st.userId, (tx) => g.withDb(tx).storeTokens(tokens, claims.email));
+        if (to) backToApp(res, to, { connected: "1" });
+        else page(res, "Connected", `LifeOS is connected to ${claims.email ?? "your Google account"}. You can close this and go back to the app.`);
+      } catch (e) {
+        if (e instanceof AuthError) { fail(e.code, e.message); return; }
+        fail("failed", e instanceof Error ? e.message : "Something went wrong.");
+      }
+    })().catch((e) => page(res, "Not connected", e instanceof Error ? e.message : "Something went wrong."));
+  });
+
+  // Every /v1 call needs a session (or, during the switch, the old owner token).
+  const apiLimiter = rateLimit(600, 60_000, (req) => req.get("authorization") ?? req.ip ?? "");
+  app.use("/v1", apiLimiter, (req, res, next) => {
+    userFromBearer(root, req.get("authorization"), deps.ownerToken ?? null)
+      .then((user) => {
+        if (!user) { res.status(401).json({ error: "Not signed in" }); return; }
+        res.locals.user = user;
+        next();
+      })
+      .catch(next);
   });
 
   const r = express.Router();
+  // Each request runs as its user in one transaction. The response is held until the
+  // transaction commits, so the app never hears "saved" for something that rolled back.
   const h = (fn: (req: Request, res: Response) => Promise<unknown>) =>
-    (req: Request, res: Response, next: NextFunction) => { fn(req, res).catch(next); };
+    (req: Request, res: Response, next: NextFunction) => {
+      const user = res.locals.user as AuthUser;
+      const json = res.json.bind(res), send = res.send.bind(res);
+      let flush: (() => void) | null = null;
+      res.json = ((b: unknown) => { flush = () => json(b); return res; }) as typeof res.json;
+      res.send = ((b: unknown) => { flush = () => send(b); return res; }) as typeof res.send;
+      const restore = () => { res.json = json; res.send = send; };
+      asUser(root, user.id, (tx) => scope.run({ db: tx, user }, () => fn(req, res)))
+        .then(() => { restore(); if (flush) (flush as () => void)(); else if (!res.headersSent) res.end(); })
+        .catch((e) => { restore(); next(e); });
+    };
 
   // Capture: text, voice (audio file), photo(s), or a share. Multipart so audio and photos can ride along.
   r.post("/captures", upload.fields([{ name: "audio", maxCount: 1 }, { name: "images", maxCount: 4 }]), h(async (req, res) => {
@@ -119,11 +219,13 @@ export function createApp(deps: AppDeps) {
       sharedApp: z.string().max(100).optional(),
       capturedAt: z.string().optional(),
     }).parse(req.body);
+    const [seen] = await db.query(`select 1 from captures where client_id = $1`, [body.clientId]);
+    if (!seen) await limit("captures");
     const files = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
     const audio = files.audio?.[0];
     const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
     const result = await processCapture(
-      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: deps.timeZone, now: deps.now },
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now },
       {
         ...body,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
@@ -134,7 +236,7 @@ export function createApp(deps: AppDeps) {
   }));
 
   r.post("/captures/:id/undo", h(async (req, res) => {
-    const ok = await undoCapture(db, String(req.params.id), deps.timeZone, deps.now?.());
+    const ok = await undoCapture(db, String(req.params.id), tz(), deps.now?.());
     res.status(ok ? 200 : 409).json({ ok });
   }));
 
@@ -172,7 +274,7 @@ export function createApp(deps: AppDeps) {
 
   r.post("/items/:id/status", h(async (req, res) => {
     const item = await changeStatus(db, String(req.params.id), StatusBody.parse(req.body));
-    res.json(await tidyAfterStatus(db, deps.google ?? null, item));
+    res.json(await tidyAfterStatus(db, googleFor(db), item));
   }));
 
   r.post("/items/:id/progress", h(async (req, res) => {
@@ -183,7 +285,7 @@ export function createApp(deps: AppDeps) {
   r.delete("/items/:id", h(async (req, res) => { await softDelete(db, String(req.params.id)); res.json({ ok: true }); }));
   r.post("/items/:id/restore", h(async (req, res) => { await restore(db, String(req.params.id)); res.json({ ok: true }); }));
 
-  r.get("/today", h(async (_req, res) => { res.json(await buildToday(db, today(), deps.timeZone)); }));
+  r.get("/today", h(async (_req, res) => { res.json(await buildToday(db, today(), tz())); }));
 
   r.post("/day/score", h(async (req, res) => {
     const b = z.union([
@@ -233,7 +335,7 @@ export function createApp(deps: AppDeps) {
     const [row] = await db.query(
       `insert into focus_sessions (client_id, item_id, pillar, kind, started_at, planned_minutes, actual_minutes, completed)
        values ($1,$2,$3,$4,$5,$6,$7,$8)
-       on conflict (client_id) do update set actual_minutes = excluded.actual_minutes, completed = excluded.completed
+       on conflict (user_id, client_id) do update set actual_minutes = excluded.actual_minutes, completed = excluded.completed
        returning *`,
       [b.clientId, b.itemId ?? null, b.pillar ?? null, b.kind, b.startedAt, b.plannedMinutes, b.actualMinutes, b.completed],
     );
@@ -333,7 +435,7 @@ export function createApp(deps: AppDeps) {
               (select count(*) from goals)::int as goals`,
     );
     res.json({
-      ok: true, today: today(), timeZone: deps.timeZone, ...counts,
+      ok: true, today: today(), timeZone: tz(), ...counts,
       setupDone: !!(await currentSeason(db)), speechToText: !!deps.transcriber,
     });
   }));
@@ -349,12 +451,12 @@ export function createApp(deps: AppDeps) {
          (due_date between $1 and $2) or ((remind_at at time zone $3)::date between $1::date and $2::date)
          or ((event_start at time zone $3)::date between $1::date and $2::date))
        order by coalesce(event_start, remind_at, due_date::timestamptz)`,
-      [start, end, deps.timeZone],
+      [start, end, tz()],
     );
     const done = await db.query(
       `select * from items where deleted_at is null and status = 'done'
          and (completed_at at time zone $3)::date between $1::date and $2::date order by completed_at desc`,
-      [lastWeek, addDays(start, -1), deps.timeZone],
+      [lastWeek, addDays(start, -1), tz()],
     );
     const waiting = await db.query(
       `select * from items where deleted_at is null and status in ('active','doing','paused')
@@ -367,7 +469,7 @@ export function createApp(deps: AppDeps) {
       `select pillar, coalesce(sum(actual_minutes), 0)::float as minutes, count(*) filter (where completed)::int as rounds
        from focus_sessions where kind = 'focus' and (started_at at time zone $3)::date between $1::date and $2::date
        group by pillar`,
-      [lastWeek, addDays(start, -1), deps.timeZone],
+      [lastWeek, addDays(start, -1), tz()],
     );
     const moved = await db.query(
       `select * from items where deleted_at is null and status = 'active' and moved_count >= 3 order by moved_count desc limit 10`,
@@ -379,7 +481,7 @@ export function createApp(deps: AppDeps) {
     const b = z.object({ plan: z.unknown().optional() }).parse(req.body ?? {});
     const [row] = await db.query(
       `insert into day_log (day, plan, approved_at) values ($1, $2::jsonb, now())
-       on conflict (day) do update set plan = coalesce(excluded.plan, day_log.plan), approved_at = now(), updated_at = now()
+       on conflict (user_id, day) do update set plan = coalesce(excluded.plan, day_log.plan), approved_at = now(), updated_at = now()
        returning *`,
       [today(), b.plan == null ? null : JSON.stringify(b.plan)],
     );
@@ -391,7 +493,7 @@ export function createApp(deps: AppDeps) {
     const b = z.object({ note: z.string().max(2000).nullish(), day: date.optional() }).parse(req.body ?? {});
     const [row] = await db.query(
       `insert into day_log (day, shutdown_note) values ($1, $2)
-       on conflict (day) do update set shutdown_note = excluded.shutdown_note, updated_at = now() returning *`,
+       on conflict (user_id, day) do update set shutdown_note = excluded.shutdown_note, updated_at = now() returning *`,
       [b.day ?? today(), b.note ?? null],
     );
     res.json(row);
@@ -406,9 +508,11 @@ export function createApp(deps: AppDeps) {
       mood: z.coerce.number().int().min(-2).max(2).optional(),
       capturedAt: z.string().optional(),
     }).parse(req.body);
+    const [seen] = await db.query(`select 1 from journal_entries where client_id = $1`, [b.clientId]);
+    if (!seen && b.kind !== "mood") await limit("journal");
     const audio = req.file;
     const view = await createEntry(
-      { db, journaler: deps.journaler, transcriber: deps.transcriber, timeZone: deps.timeZone, now: deps.now },
+      { db, journaler: deps.journaler, transcriber: deps.transcriber, timeZone: tz(), now: deps.now },
       { ...b, audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null },
     );
     res.status(view.entry.status === "failed" ? 503 : 200).json(view);
@@ -456,7 +560,7 @@ export function createApp(deps: AppDeps) {
 
   r.post("/journal/threads/:id/solve", h(async (req, res) => {
     const b = z.object({ entryId: z.string().uuid().nullish() }).parse(req.body ?? {});
-    res.json(await solveThread(db, String(req.params.id), today(), deps.timeZone, b.entryId));
+    res.json(await solveThread(db, String(req.params.id), today(), tz(), b.entryId));
   }));
   r.post("/journal/threads/:id/reopen", h(async (req, res) => { res.json(await reopenThread(db, String(req.params.id), today())); }));
   r.post("/journal/threads/:id/rename", h(async (req, res) => {
@@ -486,15 +590,17 @@ export function createApp(deps: AppDeps) {
 
   // Google: status, connect (one-time link), disconnect, and calendar for one item.
   const google = () => {
-    if (!deps.google) throw new GoogleError("Google isn't set up on the server yet.", 409);
-    return deps.google;
+    const g = googleFor(db);
+    if (!g) throw new GoogleError("Google isn't set up on the server yet.", 409);
+    return g;
   };
   r.get("/google", h(async (_req, res) => {
-    res.json(deps.google ? await deps.google.status() : { configured: false, connected: false, email: null, features: Object.fromEntries(FEATURES.map((f) => [f, false])) });
+    const g = googleFor(db);
+    res.json(g ? await g.status() : { configured: false, connected: false, email: null, features: Object.fromEntries(FEATURES.map((f) => [f, false])) });
   }));
   r.post("/google/connect", h(async (req, res) => {
-    const b = z.object({ features: z.array(z.enum(FEATURES)).default([...FEATURES]) }).parse(req.body ?? {});
-    res.json({ url: await google().authUrl(b.features as Feature[]) });
+    const b = z.object({ features: z.array(z.enum(FEATURES)).default([...FEATURES]), app: z.string().optional() }).parse(req.body ?? {});
+    res.json({ url: await google().authUrl(b.features as Feature[], b.app ? safeAppRedirect(b.app) : "lifeos://google") });
   }));
   r.post("/google/disconnect", h(async (_req, res) => { await google().disconnect(); res.json({ ok: true }); }));
 
@@ -564,7 +670,7 @@ export function createApp(deps: AppDeps) {
     res.json({ added, missed });
   }));
 
-  youtubeRoutes(r, h, { db, google, googleOrNull: deps.google ?? null, today, now: () => deps.now?.() ?? new Date(), timeZone: deps.timeZone });
+  youtubeRoutes(r, h, { db, google, googleFor: () => googleFor(db), today, now, tz });
 
   // Gmail drafts: LifeOS writes, Saksham sends from Gmail. There is no send permission.
   r.post("/items/:id/draft", h(async (req, res) => {
@@ -572,9 +678,11 @@ export function createApp(deps: AppDeps) {
     if (!item) { res.status(404).json({ error: "Not found" }); return; }
     if (item.gmail_draft_id) { res.json(item); return; }
     const b = z.object({ to: z.string().email().nullish() }).parse(req.body ?? {});
+    await limit("drafts");
     const text = deps.mail
       ? await deps.mail.writeDraft({ title: item.title, words: item.original_text, notes: item.notes, person: item.person })
       : { subject: item.title, body: item.original_text ?? item.notes ?? "" };
+    if (deps.mail) await recordUsage(db, "draft", "claude-haiku", { input: 0, output: 0 }, today());
     const d = await google().createDraft({ to: b.to ?? null, ...text });
     const [row] = await db.query(
       `update items set gmail_draft_id = $2, gmail_draft_link = $3, updated_at = now() where id = $1 returning *`, [item.id, d.id, d.link],
@@ -596,7 +704,7 @@ export function createApp(deps: AppDeps) {
     const month = z.string().regex(/^\d{4}-\d{2}$/).default(today().slice(0, 7)).parse(req.query.month);
     const [last] = await db.query<{ updated_at: string }>(`select updated_at from google_resources where key = 'gmail.spends.after'`);
     res.json({
-      ...(await monthSpends(db, month, deps.timeZone)), trend: await monthTotals(db, month, deps.timeZone),
+      ...(await monthSpends(db, month, tz())), trend: await monthTotals(db, month, tz()),
       lastSync: last?.updated_at ?? null, categories: SPEND_CATEGORIES,
     });
   }));
@@ -624,14 +732,94 @@ export function createApp(deps: AppDeps) {
     res.json(s);
   }));
 
+  // ---------- account ----------
+  const meJson = async () => {
+    const u = me();
+    const [row] = await db.query<{ name: string | null; time_zone: string; onboarded: boolean }>(
+      `select name, time_zone, onboarded from users where id = lifeos_uid()`,
+    );
+    return { ...u, name: row?.name ?? u.name, timeZone: row?.time_zone ?? u.timeZone, onboarded: row?.onboarded ?? u.onboarded, isOwner: undefined };
+  };
+  r.get("/me", h(async (_req, res) => {
+    const today = await usageToday(db);
+    res.json({
+      user: await meJson(),
+      usage: { today: { captures: today.captures, journal: today.journal, aiReads: today.aiReads, drafts: today.drafts }, limits: LIMITS },
+    });
+  }));
+  r.patch("/me", h(async (req, res) => {
+    const b = z.object({
+      name: z.string().trim().min(1).max(80).optional(),
+      timeZone: z.string().refine((v) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); return true; } catch { return false; } }, "Unknown time zone").optional(),
+      onboarded: z.boolean().optional(),
+    }).parse(req.body);
+    await db.query(
+      `update users set name = coalesce($1, name), time_zone = coalesce($2, time_zone), onboarded = coalesce($3, onboarded) where id = lifeos_uid()`,
+      [b.name ?? null, b.timeZone ?? null, b.onboarded ?? null],
+    );
+    res.json({ user: await meJson() });
+  }));
+  r.post("/auth/signout", h(async (req, res) => { await sys((d) => signOut(d, req.get("authorization"))); res.json({ ok: true }); }));
+  r.post("/auth/signout-all", h(async (_req, res) => { await sys((d) => signOutAll(d, me().id)); res.json({ ok: true }); }));
+  r.get("/me/export", h(async (_req, res) => {
+    const tables = [
+      "captures", "items", "goals", "seasons", "modes", "day_log", "focus_sessions", "interests",
+      "journal_entries", "journal_threads", "journal_mentions", "journal_reflections", "spends", "spend_rules", "ai_usage",
+    ];
+    const out: Record<string, unknown> = { exportedAt: new Date().toISOString(), user: await meJson() };
+    for (const t of tables) out[t] = await db.query(`select * from ${t} order by 1`);
+    res.setHeader("content-disposition", `attachment; filename="lifeos-export-${today()}.json"`);
+    res.json(out);
+  }));
+  r.post("/me/delete", h(async (req, res) => {
+    z.object({ confirm: z.literal("delete my account") }).parse(req.body);
+    const u = me();
+    if (u.isOwner) throw new AuthError("disabled", "The owner account can't be deleted from the app.", 409);
+    await googleFor(db)?.disconnect().catch(() => {});
+    await sys((d) => deleteAccount(d, u.id));
+    res.json({ ok: true });
+  }));
+
+  // ---------- admin ----------
+  const admin = () => { if (me().role !== "admin") throw new AuthError("disabled", "Admins only.", 403); };
+  r.get("/admin/users", h(async (_req, res) => {
+    admin();
+    const users = await sys((d) => d.query(
+      `select u.id, u.email, u.name, u.role, u.status, u.created_at as "createdAt", u.last_seen_at as "lastSeenAt",
+         coalesce((select sum(cost_usd)::float8 from ai_usage a where a.user_id = u.id and a.created_at > now() - interval '24 hours'), 0) as "costToday",
+         (select count(*)::int from captures c where c.user_id = u.id and c.created_at > now() - interval '24 hours') as "capturesToday"
+       from users u order by u.created_at`,
+    ));
+    res.json({ users });
+  }));
+  r.post("/admin/invites", h(async (req, res) => {
+    admin();
+    const b = z.object({ uses: z.number().int().min(1).max(100).default(1), note: z.string().max(200).nullish() }).parse(req.body ?? {});
+    res.json({ code: await sys((d) => newInvite(d, me().id, b.uses, b.note ?? null)) });
+  }));
+  for (const [path, status] of [["disable", "disabled"], ["enable", "active"]] as const) {
+    r.post(`/admin/users/:id/${path}`, h(async (req, res) => {
+      admin();
+      const id = z.string().uuid().parse(req.params.id);
+      if (id === me().id) throw new AuthError("disabled", "You can't turn off your own account.", 409);
+      await sys(async (d) => {
+        await d.query(`update users set status = $2 where id = $1`, [id, status]);
+        if (status === "disabled") await signOutAll(d, id);
+      });
+      res.json({ ok: true });
+    }));
+  }
+
   app.use("/v1", r);
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ZodError) { res.status(400).json({ error: "Invalid request", issues: err.issues }); return; }
     if (err instanceof StatusError || err instanceof ModeError) { res.status(409).json({ error: err.message }); return; }
+    if (err instanceof LimitError) { res.status(429).json({ error: err.message, limit: err.limit }); return; }
+    if (err instanceof AuthError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }
     if (err instanceof GoogleError) { res.status(err.status).json({ error: err.message }); return; }
     if (err instanceof ThreadError) { res.status(404).json({ error: err.message }); return; }
-    if (err instanceof Error && err.message === "Item not found") { res.status(404).json({ error: err.message }); return; }
+    if (err instanceof Error && /^(Item|Goal) not found$/.test(err.message)) { res.status(404).json({ error: err.message }); return; }
     console.error(err);
     res.status(500).json({ error: "Something went wrong" });
   });
@@ -645,4 +833,22 @@ async function listChildren(db: Db, id: string) {
 
 function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
+/** A small in-memory rate limit (one server instance). Keyed by IP unless a key function is given. */
+function rateLimit(max: number, windowMs: number, key: (req: Request) => string = (req) => req.ip ?? "") {
+  const hits = new Map<string, { n: number; reset: number }>();
+  return (req: Request, res: Response, next: NextFunction) => {
+    const k = key(req);
+    const t = Date.now();
+    const h = hits.get(k);
+    if (!h || h.reset < t) {
+      hits.set(k, { n: 1, reset: t + windowMs });
+      if (hits.size > 10_000) for (const [kk, v] of hits) if (v.reset < t) hits.delete(kk);
+      next();
+      return;
+    }
+    if (++h.n > max) { res.status(429).json({ error: "Too many requests. Wait a minute and try again.", limit: "rate" }); return; }
+    next();
+  };
 }

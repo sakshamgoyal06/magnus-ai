@@ -1,3 +1,4 @@
+import { recordUsage } from "./usage.js";
 import type { Brain, BrainAction, SaveItem } from "../ai/brain.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import type { Db } from "../db/db.js";
@@ -123,6 +124,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput): Pr
     actions = out.actions;
     reply = out.reply;
     modelInfo = { model: out.model ?? null, usage: out.usage ?? null };
+    await recordUsage(db, "capture", out.model, out.usage, today);
   } catch (err) {
     // Claude unreachable: keep the capture as a failed attempt so the app retries it later.
     const message = err instanceof Error ? err.message : String(err);

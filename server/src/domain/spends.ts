@@ -1,3 +1,4 @@
+import { recordUsage } from "./usage.js";
 import type { Db } from "../db/db.js";
 import type { Google, MailMessage } from "../google/google.js";
 
@@ -202,6 +203,7 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
     if (!parsed && reader && aiLeft > 0 && LOOKS_LIKE_TXN.test(`${mail.subject} ${text}`)) {
       aiLeft--;
       parsed = await reader.read({ subject: mail.subject, text }).catch(() => null);
+      await recordUsage(db, "spend_read", "claude-haiku", { input: 0, output: 0 }, new Date().toISOString().slice(0, 10));
       by = "ai";
     }
     if (!parsed) { res.skipped++; continue; }
@@ -218,7 +220,7 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
     const category = (key && rules.get(key)) || guessCategory(parsed.merchant, text);
     const [row] = await db.query(
       `insert into spends (gmail_id, source, direction, amount, currency, merchant, merchant_key, category, account, bank, spent_at, original_text, parsed_by)
-       values ($1, 'gmail', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict (gmail_id) do nothing returning id`,
+       values ($1, 'gmail', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict (user_id, gmail_id) do nothing returning id`,
       [id, parsed.direction, parsed.amount, parsed.currency, parsed.merchant, key, category,
        parsed.account, bank, mail.at, excerpt(mail.subject, text), by],
     );
@@ -303,7 +305,7 @@ export async function editSpend(
     if (p.category && s.merchant_key && !p.justThis) {
       await tx.query(
         `insert into spend_rules (merchant_key, category) values ($1, $2)
-         on conflict (merchant_key) do update set category = excluded.category, updated_at = now()`,
+         on conflict (user_id, merchant_key) do update set category = excluded.category, updated_at = now()`,
         [s.merchant_key, p.category],
       );
       alsoMoved = (await tx.query(

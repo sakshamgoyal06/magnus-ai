@@ -2,12 +2,19 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite, types } from "@electric-sql/pglite";
-import type { Db } from "./db.js";
+import { OWNER_ID, scopedDb, type Db, type ScopedDb } from "./db.js";
 
 const migrationsDir = join(fileURLToPath(new URL(".", import.meta.url)), "../../../supabase/migrations");
 
-/** An in-memory Postgres with the LifeOS migrations applied, for tests. */
-export async function createTestDb(): Promise<Db> {
+/**
+ * An in-memory Postgres with the LifeOS migrations applied, for tests. It answers as the owner
+ * user through row-level security, like a signed-in request; `.root` is the unrestricted connection.
+ */
+export async function createTestDb(): Promise<ScopedDb> {
+  return scopedDb(await createRootTestDb(), OWNER_ID);
+}
+
+export async function createRootTestDb(): Promise<Db> {
   const pg = new PGlite({
     parsers: {
       [types.DATE]: (v: string) => v,

@@ -67,6 +67,10 @@ export interface Item {
   capture_id: string | null;
   google_event_id?: string | null;
   google_event_link?: string | null;
+  youtube_video_id?: string | null;
+  youtube_playlist_item_id?: string | null;
+  gmail_draft_id?: string | null;
+  gmail_draft_link?: string | null;
   type: ItemType;
   list: ListName | null;
   title: string;

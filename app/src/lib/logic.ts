@@ -149,3 +149,21 @@ export function journalPrefix(text: string): string | null {
   const m = /^\s*(journal|dear diary|diary)\s*[:,\-–]?\s+([\s\S]+)$/i.exec(text);
   return m ? m[2].trim() : null;
 }
+
+// ---------- YouTube / YouTube Music links ----------
+/** Video id from a youtube.com / youtu.be / music.youtube.com link, or null. */
+export function youtubeId(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const m = url.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/);
+  return m && /(^|\.)youtu(\.be|be\.com)/.test(url.replace(/^https?:\/\//, "").split("/")[0] ?? "") ? m[1]! : null;
+}
+
+/** Where "Play" goes: Watch opens YouTube, Songs open YouTube Music. Video id, then the item's own link, then a search. */
+export function playUrl(item: { list: string | null; title: string; url?: string | null; youtube_video_id?: string | null }): string {
+  const music = item.list === "songs";
+  const id = item.youtube_video_id || youtubeId(item.url);
+  if (id) return music ? `https://music.youtube.com/watch?v=${id}` : `https://www.youtube.com/watch?v=${id}`;
+  if (item.url) return item.url;
+  const q = encodeURIComponent(item.title.trim());
+  return music ? `https://music.youtube.com/search?q=${q}` : `https://www.youtube.com/results?search_query=${q}`;
+}

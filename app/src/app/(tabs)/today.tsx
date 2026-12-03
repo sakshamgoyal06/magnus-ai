@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
 import { ItemRow } from "../../components/ItemRow";
 import { ReflectionCard } from "../../components/Journal";
+import { SpendsCard } from "../../components/SpendsCard";
 import { Big, Body, Button, Card, H1, H2, H3, Label, Mono, Muted, PillarDot, Row, Screen } from "../../components/ui";
 import { markDone } from "../../lib/actions";
 import { api } from "../../lib/api";
@@ -119,6 +120,8 @@ export default function Today() {
           </Row>
         </Card>
       )}
+
+      <SpendsCard />
 
       <Row gap={8}>
         <Button title="What now?" icon="→" onPress={() => router.push({ pathname: "/what-now", params: { free: String(free) } })} style={{ flex: 2 }} />

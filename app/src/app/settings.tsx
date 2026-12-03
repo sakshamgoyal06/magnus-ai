@@ -124,6 +124,7 @@ export default function Settings() {
           <>
             <Body>Connected as {google.email ?? "your Google account"}</Body>
             <Muted>{(Object.keys(FEATURE_LABEL) as GoogleFeature[]).filter((f) => google.features[f]).map((f) => FEATURE_LABEL[f]).join(" · ") || "No permissions yet"}</Muted>
+            {google.features.gmail ? <Button small kind="secondary" title="Spends from bank emails" onPress={() => router.push("/spends")} /> : null}
             <Row gap={8} style={{ flexWrap: "wrap" }}>
               {(Object.keys(FEATURE_LABEL) as GoogleFeature[]).some((f) => !google.features[f])
                 ? <Button small kind="secondary" title="Allow the rest" busy={busy === "google"} onPress={() => { setBusy("google"); void connectGoogle().catch((e) => Alert.alert("Google", String(e))).finally(() => setBusy(null)); }} />

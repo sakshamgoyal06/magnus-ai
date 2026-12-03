@@ -42,7 +42,7 @@ describe("google", () => {
 
     replies["oauth2.googleapis.com/token"] = {
       access_token: "at-1", refresh_token: "rt-1", expires_in: 3600, id_token: idToken("me@example.com"),
-      scope: "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.events",
+      scope: "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.app.created",
     };
     expect(await g().callback("code-1", state)).toEqual({ email: "me@example.com" });
     await expect(g().callback("code-1", state)).rejects.toThrow(/expired/);
@@ -70,5 +70,48 @@ describe("google", () => {
   it("reads the email from the id token", () => {
     expect(emailFromIdToken(idToken("a@b.c"))).toBe("a@b.c");
     expect(emailFromIdToken("garbage")).toBeNull();
+  });
+});
+
+describe("youtube and gmail", () => {
+  async function connected(scope: string) {
+    const url = new URL(await g().authUrl(["calendar", "youtube", "gmail"]));
+    replies["oauth2.googleapis.com/token"] = { access_token: "at", refresh_token: "rt", expires_in: 3600, scope };
+    await g().callback("c", url.searchParams.get("state")!);
+  }
+
+  it("makes the playlist once and finds a video by link or search", async () => {
+    await connected("https://www.googleapis.com/auth/youtube");
+    replies["youtube/v3/playlists"] = { id: "PL1" };
+    replies["youtube/v3/playlistItems"] = { id: "PI1" };
+    replies["youtube/v3/search"] = { items: [{ id: { videoId: "abcdefghijk" }, snippet: { title: "Kun Faya Kun" } }] };
+    expect(await g().findVideo({ title: "x", url: "https://youtu.be/ZYXWVUTSRQP", list: "watch", person: null })).toEqual({ id: "ZYXWVUTSRQP", title: "x" });
+    expect(await g().findVideo({ title: "Kun Faya Kun", url: null, list: "songs", person: null })).toEqual({ id: "abcdefghijk", title: "Kun Faya Kun" });
+    expect(calls.at(-1)!.url).toContain("videoCategoryId=10");
+    expect(await g().addToPlaylist("songs", "abcdefghijk")).toBe("PI1");
+    expect(await g().addToPlaylist("songs", "abcdefghijk")).toBe("PI1");
+    expect(calls.filter((c) => c.url.includes("youtube/v3/playlists")).length).toBe(1);
+    expect(JSON.parse(calls.find((c) => c.url.includes("youtube/v3/playlists"))!.body).status.privacyStatus).toBe("private");
+  });
+
+  it("reads a mail's text and saves drafts without any send scope", async () => {
+    await connected("https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose");
+    const b64 = (s: string) => Buffer.from(s).toString("base64url");
+    replies["messages/m1"] = {
+      id: "m1", internalDate: "1764669600000",
+      payload: { headers: [{ name: "From", value: "alerts@hdfcbank.net" }, { name: "Subject", value: "Alert" }],
+        parts: [{ mimeType: "text/html", body: { data: b64("<p>Rs.450 debited&nbsp;to <b>Swiggy</b></p>") } }] },
+    };
+    const m = await g().readMail("m1");
+    expect(m).toMatchObject({ from: "alerts@hdfcbank.net", subject: "Alert", text: "Rs.450 debited to Swiggy" });
+
+    replies["users/me/drafts"] = { id: "d1", message: { id: "msg1" } };
+    const d = await g().createDraft({ to: "a@b.c", subject: "पापा", body: "Kal milte hain" });
+    expect(d.link).toContain("msg1");
+    const raw = Buffer.from(JSON.parse(calls.at(-1)!.body).message.raw, "base64url").toString("utf8");
+    expect(raw).toContain("To: a@b.c");
+    expect(raw).not.toMatch(/send/i);
+    const authUrl = new URL(await g().authUrl(["gmail"]));
+    expect(authUrl.searchParams.get("scope")).not.toContain("gmail.send");
   });
 });

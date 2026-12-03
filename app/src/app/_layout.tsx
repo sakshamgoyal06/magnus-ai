@@ -109,6 +109,7 @@ function App() {
         <Stack.Screen name="list/[list]" />
         <Stack.Screen name="focus" options={{ presentation: "fullScreenModal" }} />
         <Stack.Screen name="what-now" options={{ presentation: "transparentModal", animation: "fade" }} />
+        <Stack.Screen name="joy" options={{ presentation: "transparentModal", animation: "fade" }} />
         <Stack.Screen name="review" />
         <Stack.Screen name="shutdown" />
         <Stack.Screen name="modes" />
@@ -118,6 +119,7 @@ function App() {
         <Stack.Screen name="thread/[id]" />
         <Stack.Screen name="threads" />
         <Stack.Screen name="patterns" />
+        <Stack.Screen name="spends" />
       </Stack>
     </>
   );

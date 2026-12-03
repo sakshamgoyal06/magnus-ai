@@ -94,7 +94,7 @@ export default function ListScreen() {
         keyExtractor={(i) => i.id}
         numColumns={2}
         columnWrapperStyle={{ gap: 10 }}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32, gap: 10 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 + insets.bottom, gap: 10 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
         ListEmptyComponent={<Muted style={{ paddingVertical: 24 }}>{tab === "want" ? `Nothing here yet. Share from any app or say “add … to ${meta.label.toLowerCase()}”.` : tab === "doing" ? "Nothing in progress." : "Nothing finished yet."}</Muted>}
         renderItem={({ item }) => <Tile item={item} color={color} onDone={() => void markDone(item)} />}

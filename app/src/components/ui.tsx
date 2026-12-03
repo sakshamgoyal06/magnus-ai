@@ -47,7 +47,8 @@ export function Screen({ children, scroll = true, pad = true, header, footer, re
 }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
-  const inner = pad ? { paddingHorizontal: 16, paddingBottom: 24 } : null;
+  // Screens outside the tabs have no tab bar under them, so leave room for the system navigation bar.
+  const inner = pad ? { paddingHorizontal: 16, paddingBottom: 24 + insets.bottom } : null;
   return (
     <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top }}>
       {header}

@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { RefreshControl, View } from "react-native";
 import { ItemRow } from "../../components/ItemRow";
 import { Body, Button, Card, H1, H2, Label, Mono, Muted, PillarDot, ProgressBar, Row, Screen } from "../../components/ui";
+import { ProfileButton } from "../../components/ProfileButton";
 import { markDone } from "../../lib/actions";
 import { api } from "../../lib/api";
 import { eventsBetween, type CalEvent } from "../../lib/calendar";
@@ -34,7 +35,7 @@ export default function Week() {
     <Screen refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
       <Row style={{ justifyContent: "space-between", marginTop: 8 }}>
         <H1>Week</H1>
-        <Button small kind="secondary" title="Goals" onPress={() => router.push("/goals")} />
+        <Row gap={12}><Button small kind="secondary" title="Goals" onPress={() => router.push("/goals")} /><ProfileButton /></Row>
       </Row>
       {offline ? <Muted>Offline · showing saved copy</Muted> : null}
 

@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, View } from "react-native";
 import { EntryCard, JournalComposer, MoodStrip, type ComposerHandle } from "../../components/Journal";
 import { Empty, H1, H2, Muted, Row, Screen } from "../../components/ui";
+import { ProfileButton } from "../../components/ProfileButton";
 import { useTopic } from "../../lib/bus";
 import { useCached } from "../../lib/hooks";
 import { journalApi, localEntries, refreshJournal, type Patterns } from "../../lib/journal";
@@ -43,6 +44,7 @@ export default function JournalTab() {
         <Row gap={18}>
           <Pressable onPress={() => router.push("/threads")} hitSlop={10} accessibilityLabel="Threads"><Feather name="git-commit" size={22} color={t.ink} /></Pressable>
           <Pressable onPress={() => router.push("/patterns")} hitSlop={10} accessibilityLabel="Patterns"><Feather name="bar-chart-2" size={22} color={t.ink} /></Pressable>
+          <ProfileButton />
         </Row>
       </Row>
 

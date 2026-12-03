@@ -9,7 +9,7 @@ import { calendarAllowed, chosenCalendars, listCalendars, setChosenCalendars, as
 import { getKv, outboxCount, outboxRetryNow } from "../lib/db";
 import { scheduleRhythm } from "../lib/notify";
 import { addPlaceHere, askLocation, removePlace, savedPlaces, syncGeofences } from "../lib/places";
-import { account, cachedUser, DELETE_PHRASE, type Me } from "../lib/auth";
+import { account, cachedUser, DELETE_PHRASE, serverOverride, type Me } from "../lib/auth";
 import { emit } from "../lib/bus";
 import { clearLocalJournal, journalApi } from "../lib/journal";
 import { askGoogle, cachedGoogle, disconnectGoogle, FEATURE_LABEL, FEATURE_WHY, googleStatus, type GoogleFeature, type GoogleStatus } from "../lib/google";
@@ -130,7 +130,7 @@ export default function Settings() {
 
       <H2>Sync</H2>
       <Card>
-        <Body numberOfLines={1}>{conn?.serverUrl ?? "Not connected"}</Body>
+        {serverOverride() ? <Muted numberOfLines={1}>Testing server: {conn?.serverUrl}</Muted> : null}
         {status ? <Muted>{status.items} items · {status.goals} goals · {status.timeZone}</Muted> : <Muted>Checking…</Muted>}
         <Muted>{outboxCount()} waiting to send</Muted>
         <Row gap={8}>

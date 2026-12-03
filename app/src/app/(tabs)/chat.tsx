@@ -6,6 +6,7 @@ import { FlatList, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActionCard } from "../../components/ActionCard";
 import { Body, Card, H1, H3, Muted, Row } from "../../components/ui";
+import { ProfileButton } from "../../components/ProfileButton";
 import { api } from "../../lib/api";
 import { useTopic } from "../../lib/bus";
 import { chatRows, enqueue, putChat, type ChatRow } from "../../lib/db";
@@ -40,7 +41,7 @@ export default function Chat() {
   return (
     <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top }}>
       <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
-        <H1>Chat</H1>
+        <Row style={{ justifyContent: "space-between" }}><H1>Chat</H1><ProfileButton /></Row>
         {dump ? <Muted>Brain dump: hold the mic and say everything on your mind. Magnus splits it into separate cards.</Muted> : null}
       </View>
       <FlatList

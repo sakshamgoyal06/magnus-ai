@@ -1,4 +1,3 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
@@ -6,6 +5,7 @@ import { ItemRow } from "../../components/ItemRow";
 import { ReflectionCard } from "../../components/Journal";
 import { SpendsCard } from "../../components/SpendsCard";
 import { Big, Body, Button, Card, H1, H2, H3, Label, Mono, Muted, PillarDot, Row, Screen } from "../../components/ui";
+import { ProfileButton } from "../../components/ProfileButton";
 import { markDone } from "../../lib/actions";
 import { api } from "../../lib/api";
 import { todaysEvents, type CalEvent } from "../../lib/calendar";
@@ -55,7 +55,7 @@ export default function Today() {
   if (!data) {
     return (
       <Screen>
-        <H1>{greeting(now)}</H1>
+        <Row style={{ justifyContent: "space-between", marginTop: 8 }}><H1 style={{ flex: 1 }}>{greeting(now)}</H1><ProfileButton /></Row>
         <Muted>{offline ? "Offline. Today will load when you're back online." : "Loading your day…"}</Muted>
       </Screen>
     );
@@ -72,7 +72,7 @@ export default function Today() {
           <Muted>{now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}{offline ? " · offline" : ""}</Muted>
           <H1>{greeting(now)}</H1>
         </View>
-        <Pressable onPress={() => router.push("/settings")} hitSlop={10} accessibilityLabel="Settings"><Feather name="settings" size={22} color={t.muted} /></Pressable>
+        <ProfileButton />
       </Row>
       {data.northStar ? <Body style={{ color: t.muted, fontStyle: "italic" }}>“{data.northStar}”</Body> : null}
 

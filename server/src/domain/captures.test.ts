@@ -81,10 +81,15 @@ describe("capture pipeline", () => {
     expect(r.cards[0].kind).toBe("duplicate");
   });
 
-  it("never loses a capture Claude couldn't place", async () => {
+  it("never turns unanswered words into a moment, but keeps an unanswered photo", async () => {
     const brain = new FakeBrain(() => ({ reply: null, invalid: 1, actions: [] }));
     const r = await processCapture(deps(brain), { clientId: "c4", kind: "text", text: "backfloated for 15 minutes, deeply peaceful" });
-    expect(r.cards[0].kind).toBe("moment_fallback");
+    expect(r.cards).toEqual([]);
+    expect(r.reply).toContain("note");
+    expect(await listItems(db, { type: "moment" })).toHaveLength(0);
+
+    const p = await processCapture(deps(brain), { clientId: "c4b", kind: "photo", images: [{ data: Buffer.from("x"), mimeType: "image/jpeg" }] });
+    expect(p.cards[0].kind).toBe("moment_fallback");
   });
 
   it("marks the capture failed when Claude is unreachable, so the app retries", async () => {
@@ -137,5 +142,19 @@ describe("capture pipeline", () => {
     expect(brain.calls[1].context!.turns).toEqual([
       { said: "kal ka review ka darr lag raha hai", answered: "Review kal 11 baje hai. Teen points likh lo aaj raat." },
     ]);
+  });
+
+  it("grounds Magnus in what the person said about themselves and each pillar", async () => {
+    const { saveProfile } = await import("./profile.js");
+    await saveProfile(db, [
+      { topic: "about", know: "Product manager in Gurgaon, lives with wife" },
+      { topic: "wealth", now_text: "Switching jobs", matters: "Freedom to build", know: null },
+    ]);
+    const brain = new FakeBrain(() => ({ reply: "Let's think about it.", invalid: 0, actions: [] }));
+    await processCapture(deps(brain), { clientId: "p1", kind: "text", text: "should I take the offer?" });
+    const { describeContext } = await import("./chatContext.js");
+    const text = describeContext(brain.calls[0].context!);
+    expect(text).toContain("Product manager in Gurgaon");
+    expect(text).toContain("Wealth: now: Switching jobs | what matters: Freedom to build");
   });
 });

@@ -1,5 +1,6 @@
 import type { Connection } from "./settings";
 import type {
+  ProfileNote,
   CaptureResult, Goal, Item, JoyList, JoyMood, JoyPicks, ListName, Mode, ModeKind, PauseReason, Rating, ResumeTrigger, Season, Status_, Today, Week, WhatNowPick, YouTubeMix, YouTubeStatus,
 } from "./types";
 
@@ -111,6 +112,8 @@ export const api = {
   endMode: (id: string) => request<unknown>(`/v1/modes/${id}/end`, { method: "POST" }),
 
   goals: () => request<{ goals: Goal[]; season: Season | null }>("/v1/goals"),
+  profile: () => request<{ notes: ProfileNote[] }>("/v1/profile"),
+  saveProfile: (notes: Omit<ProfileNote, "updated_at">[]) => request<{ notes: ProfileNote[] }>("/v1/profile", { method: "PUT", json: { notes } }),
   saveGoal: (b: Partial<Goal> & { pillar: Goal["pillar"]; title: string }) => request<Goal>("/v1/goals", { method: "POST", json: b }),
   focusGoal: (id: string) => request<Goal>(`/v1/goals/${id}/focus`, { method: "POST" }),
   closeGoal: (id: string, status: "done" | "dropped", reason?: string) => request<Goal>(`/v1/goals/${id}/close`, { method: "POST", json: { status, reason } }),

@@ -67,5 +67,7 @@ describe("router", () => {
     expect(out.model).toBe("claude-sonnet-5-5");
     const refused = fake("claude-haiku-5-5", { refused: true });
     expect((await new RoutedBrain({ fast: refused.brain, smart: smart.brain }).process(at("x"))).model).toBe("claude-sonnet-5-5");
+    const silent = fake("claude-haiku-5-5", { reply: null });
+    expect((await new RoutedBrain({ fast: silent.brain, smart: smart.brain }).process(at("kya karun yaar"))).model).toBe("claude-sonnet-5-5");
   });
 });

@@ -86,6 +86,11 @@ export default function Profile() {
         </Card>
       ) : null}
 
+      <Card onPress={() => router.push("/about")}>
+        <Row><Feather name="user" size={18} color={t.ink} /><Body style={{ flex: 1 }}>What Magnus knows about you</Body><Feather name="chevron-right" size={18} color={t.muted} /></Row>
+        <Muted>About you, and your goal, where you are and what matters for each pillar. Magnus reads this before every reply.</Muted>
+      </Card>
+
       <H2>Preferences</H2>
       <Card>
         <Field label="What Magnus calls you" value={name} onChangeText={setName} autoCapitalize="words" />

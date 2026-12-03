@@ -136,6 +136,7 @@ function App() {
         <Stack.Screen name="thread/[id]" />
         <Stack.Screen name="threads" />
         <Stack.Screen name="moments" />
+        <Stack.Screen name="about" />
         <Stack.Screen name="patterns" />
         <Stack.Screen name="spends" />
         <Stack.Screen name="admin" />

@@ -16,6 +16,7 @@ import type { Item } from "./domain/types.js";
 import { FEATURES, GoogleError, type Feature, type Google } from "./google/google.js";
 import { editSpend, monthSpends, monthTotals, setSpendDeleted, SPEND_CATEGORIES, syncGmailSpends, type SpendReader } from "./domain/spends.js";
 import { processCapture, undoCapture } from "./domain/captures.js";
+import { listProfile, PROFILE_TOPICS, saveProfile } from "./domain/profile.js";
 import { closeGoal, currentSeason, goalGap, listGoals, saveSeason, setFocus, upsertGoal } from "./domain/goals.js";
 import {
   createEntry, deleteAllJournal, deleteEntry, editEntry, exportJournal, getEntry, getThread, listEntries, listThreads,
@@ -374,6 +375,16 @@ export function createApp(deps: AppDeps) {
   r.post("/goals/:id/close", h(async (req, res) => {
     const b = z.object({ status: z.enum(["done", "dropped"]), reason: z.string().optional() }).parse(req.body);
     res.json(await closeGoal(db, String(req.params.id), b.status, b.reason));
+  }));
+
+  // What Magnus should know: about me + per pillar (now, what matters, anything else). Onboarding and Profile.
+  r.get("/profile", h(async (_req, res) => { res.json({ notes: await listProfile(db) }); }));
+  r.put("/profile", h(async (req, res) => {
+    const text = z.string().max(4000).nullish();
+    const b = z.object({
+      notes: z.array(z.object({ topic: z.enum(PROFILE_TOPICS), now_text: text, matters: text, know: text })).max(PROFILE_TOPICS.length),
+    }).parse(req.body);
+    res.json({ notes: await saveProfile(db, b.notes) });
   }));
 
   r.get("/season", h(async (_req, res) => { res.json({ season: await currentSeason(db) }); }));
@@ -765,6 +776,7 @@ export function createApp(deps: AppDeps) {
     const tables = [
       "captures", "items", "goals", "seasons", "modes", "day_log", "focus_sessions", "interests",
       "journal_entries", "journal_threads", "journal_mentions", "journal_reflections", "spends", "spend_rules", "ai_usage",
+      "profile_notes",
     ];
     const out: Record<string, unknown> = { exportedAt: new Date().toISOString(), user: await meJson() };
     for (const t of tables) out[t] = await db.query(`select * from ${t} order by 1`);

@@ -42,6 +42,10 @@ export interface Goal {
   current: number | null; unit: string | null; due_date: string | null; status: "focus" | "waiting" | "done" | "dropped"; gap?: number;
 }
 
+/** What Magnus should know: "about" (who you are) and, per pillar, where you are, what matters, anything else. */
+export type ProfileTopic = "about" | Pillar;
+export interface ProfileNote { topic: ProfileTopic; now_text: string | null; matters: string | null; know: string | null; updated_at?: string }
+
 export interface DayTimes { wake: string; workStart: string; workEnd: string; brief: string; shutdown: string }
 export interface Season {
   id: string; north_star: string | null; pillar_order: Pillar[];

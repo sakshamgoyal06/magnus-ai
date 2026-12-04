@@ -4,10 +4,15 @@ import { api } from "../lib/api";
 import { setKv } from "../lib/db";
 import { scheduleRhythm } from "../lib/notify";
 import { font, PILLAR_LABEL, PILLARS, useTheme, type Pillar } from "../lib/theme";
-import { LIST_META, LISTS, type DayTimes, type Goal, type Season } from "../lib/types";
+import { LIST_META, LISTS, type DayTimes, type Goal, type ProfileTopic, type Season } from "../lib/types";
+import { AboutFields, draftsFrom, emptyNote, notesFrom, PillarFields, type NoteDraft } from "./ProfileFields";
 import { Body, Button, Card, Chip, Field, H1, H3, Label, Muted, PillarDot, Row } from "./ui";
 
-const STEPS = ["North star", "Pillar order", "Focus goals", "Non-negotiables", "Joy", "Your day", "Check"] as const;
+type StepKey = "about" | "north" | "order" | Pillar | "nonneg" | "tank" | "day" | "check";
+const STEP_LABEL: Record<StepKey, string> = {
+  about: "About you", north: "North star", order: "Pillar order", health: "Health", wealth: "Wealth", wisdom: "Wisdom", joy: "Joy",
+  nonneg: "Non-negotiables", tank: "Joy lists", day: "Your day", check: "Check",
+};
 const DEFAULT_DAY: DayTimes = { wake: "06:30", workStart: "10:00", workEnd: "19:00", brief: "07:30", shutdown: "21:30" };
 const PILLAR_HINT: Record<Pillar, string> = {
   health: "Body, sleep, movement. Your score comes from the health app.",
@@ -23,10 +28,12 @@ interface Draft {
   nonNeg: { title: string; when: string }[];
   joy: string[];
   day: DayTimes;
+  notes: Record<ProfileTopic, NoteDraft>;
 }
 
 /**
- * The 7-step season setup: north star, pillar order, one focus goal per pillar, non-negotiables,
+ * The season setup: about you, north star, pillar order, then one step per pillar (the goal and what
+ * Magnus should know: where you are, what matters, anything else), non-negotiables,
  * the Joy fingerprint, the day's times, and a check. Pre-filled from goals imported from Notion.
  */
 export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: () => void }) {
@@ -39,6 +46,7 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
     focus: { health: { title: "", why: "", measure: "" }, wealth: { title: "", why: "", measure: "" }, wisdom: { title: "", why: "", measure: "" }, joy: { title: "", why: "", measure: "" } },
     nonNeg: [{ title: "", when: "" }, { title: "", when: "" }, { title: "", when: "" }],
     joy: [], day: DEFAULT_DAY,
+    notes: { about: emptyNote(), health: emptyNote(), wealth: emptyNote(), wisdom: emptyNote(), joy: emptyNote() },
   });
 
   useEffect(() => {
@@ -52,9 +60,10 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
         }
         if (!season) return { ...cur, focus };
         const nn = [...season.non_negotiables.map((n) => ({ title: n.title, when: n.when })), { title: "", when: "" }, { title: "", when: "" }, { title: "", when: "" }].slice(0, 3);
-        return { northStar: season.north_star ?? "", order: season.pillar_order, focus, nonNeg: nn, joy: season.joy_picks, day: season.day };
+        return { ...cur, northStar: season.north_star ?? "", order: season.pillar_order, focus, nonNeg: nn, joy: season.joy_picks, day: season.day };
       });
     }).catch(() => {});
+    api.profile().then(({ notes }) => setD((cur) => ({ ...cur, notes: draftsFrom(notes) }))).catch(() => {});
   }, []);
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((cur) => ({ ...cur, [k]: v }));
@@ -68,6 +77,8 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
   async function save() {
     setSaving(true);
     try {
+      const { notes } = await api.saveProfile(notesFrom(d.notes));
+      setKv("profile.notes", notes);
       for (const p of PILLARS) {
         const f = d.focus[p];
         if (!f.title.trim()) continue;
@@ -91,6 +102,10 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
     }
   }
 
+  // One step per pillar, in the order they chose: the goal, and what Magnus should know about it.
+  const STEPS: StepKey[] = ["about", "north", "order", ...d.order, "nonneg", "tank", "day", "check"];
+  const key = STEPS[step]!;
+  const setNote = (k: ProfileTopic) => (v: NoteDraft) => set("notes", { ...d.notes, [k]: v });
   const last = step === STEPS.length - 1;
   const others = (p: Pillar) => goals.filter((g) => g.pillar === p && g.id !== d.focus[p].id && (g.status === "waiting" || g.status === "focus"));
 
@@ -99,9 +114,17 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
       <Row gap={4}>
         {STEPS.map((_, i) => <View key={i} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= step ? t.ink : t.line }} />)}
       </Row>
-      <Label>Step {step + 1} of {STEPS.length} · {STEPS[step]}</Label>
+      <Label>Step {step + 1} of {STEPS.length} · {STEP_LABEL[key]}</Label>
 
-      {step === 0 ? (
+      {key === "about" ? (
+        <>
+          <H1>Tell Magnus about you</H1>
+          <Muted>The basics a good chief of staff would know. Magnus reads this before every reply, so it can talk things through with you instead of guessing.</Muted>
+          <AboutFields value={d.notes.about} onChange={setNote("about")} />
+        </>
+      ) : null}
+
+      {key === "north" ? (
         <>
           <H1>What's this season about?</H1>
           <Muted>One line for the next three months. It sits at the top of Today and breaks ties in What now?.</Muted>
@@ -109,7 +132,7 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
         </>
       ) : null}
 
-      {step === 1 ? (
+      {key === "order" ? (
         <>
           <H1>Which pillar leads?</H1>
           <Muted>Put the one that matters most this season on top. Ties go to the higher pillar.</Muted>
@@ -129,31 +152,29 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
         </>
       ) : null}
 
-      {step === 2 ? (
+      {PILLARS.includes(key as Pillar) ? ((p: Pillar) => (
         <>
-          <H1>One focus per pillar</H1>
-          <Muted>Just one at a time. Others wait their turn. Leave a pillar blank if nothing's live there.</Muted>
-          {d.order.map((p) => (
-            <Card key={p} edge={t.pillar[p]}>
-              <Row><PillarDot pillar={p} /><H3>{PILLAR_LABEL[p]}</H3></Row>
-              <Field value={d.focus[p].title} placeholder="The one goal" onChangeText={(v) => set("focus", { ...d.focus, [p]: { ...d.focus[p], title: v, id: v === d.focus[p].title ? d.focus[p].id : d.focus[p].id } })} />
-              <Field value={d.focus[p].measure} placeholder="How you'll know (optional)" onChangeText={(v) => set("focus", { ...d.focus, [p]: { ...d.focus[p], measure: v } })} />
-              {others(p).length ? (
-                <View style={{ gap: 6 }}>
-                  <Muted>From your Notion goals:</Muted>
-                  <Row style={{ flexWrap: "wrap" }}>
-                    {others(p).slice(0, 6).map((g) => (
-                      <Chip key={g.id} label={g.title} onPress={() => set("focus", { ...d.focus, [p]: { id: g.id, title: g.title, why: g.why ?? "", measure: g.measure ?? "" } })} />
-                    ))}
-                  </Row>
-                </View>
-              ) : null}
-            </Card>
-          ))}
+          <Row><PillarDot pillar={p} size={10} /><H1>{PILLAR_LABEL[p]}</H1></Row>
+          <Muted>{PILLAR_HINT[p]} Your one goal here for this season, and what Magnus should know. Leave anything blank.</Muted>
+          <Card edge={t.pillar[p]}>
+            <Field label="Your goal" value={d.focus[p].title} placeholder="The one goal" onChangeText={(v) => set("focus", { ...d.focus, [p]: { ...d.focus[p], title: v } })} />
+            <Field label="How you'll know (optional)" value={d.focus[p].measure} placeholder="e.g. 10k under 55 min" onChangeText={(v) => set("focus", { ...d.focus, [p]: { ...d.focus[p], measure: v } })} />
+            {others(p).length ? (
+              <View style={{ gap: 6 }}>
+                <Muted>From your goals:</Muted>
+                <Row style={{ flexWrap: "wrap" }}>
+                  {others(p).slice(0, 6).map((g) => (
+                    <Chip key={g.id} label={g.title} onPress={() => set("focus", { ...d.focus, [p]: { id: g.id, title: g.title, why: g.why ?? "", measure: g.measure ?? "" } })} />
+                  ))}
+                </Row>
+              </View>
+            ) : null}
+          </Card>
+          <PillarFields pillar={p} value={d.notes[p]} onChange={setNote(p)} />
         </>
-      ) : null}
+      ))(key as Pillar) : null}
 
-      {step === 3 ? (
+      {key === "nonneg" ? (
         <>
           <H1>Non-negotiables</H1>
           <Muted>Up to three things that happen even on a bad day. They show on a Minimum viable day too.</Muted>
@@ -166,7 +187,7 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
         </>
       ) : null}
 
-      {step === 4 ? (
+      {key === "tank" ? (
         <>
           <H1>What fills your tank?</H1>
           <Muted>Pick the lists you'll actually use. Free time suggestions lean on these.</Muted>
@@ -179,7 +200,7 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
         </>
       ) : null}
 
-      {step === 5 ? (
+      {key === "day" ? (
         <>
           <H1>Your day</H1>
           <Muted>The brief comes at the brief time; the 2-minute shutdown at shutdown. 24-hour times.</Muted>
@@ -195,7 +216,7 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
         </>
       ) : null}
 
-      {step === 6 ? (
+      {key === "check" ? (
         <>
           <H1>Here's your season</H1>
           {d.northStar ? <Card><Label>North star</Label><Body>{d.northStar}</Body></Card> : null}
@@ -209,6 +230,9 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
             <Card><Label>Non-negotiables</Label>{d.nonNeg.filter((n) => n.title).map((n, i) => <Body key={i}>{n.title} · {n.when || "daily"}</Body>)}</Card>
           ) : null}
           <Card><Label>Day</Label><Body>Brief {d.day.brief} · Shutdown {d.day.shutdown}</Body></Card>
+          {d.notes.about.know.trim() || PILLARS.some((p) => d.notes[p].now_text.trim() || d.notes[p].matters.trim()) ? (
+            <Card><Label>What Magnus knows</Label><Body>Your notes on you and each pillar. Edit them any time in Profile → What Magnus knows about you.</Body></Card>
+          ) : null}
           <Muted>You can change all of this from Settings. It comes back for a check in three months.</Muted>
         </>
       ) : null}

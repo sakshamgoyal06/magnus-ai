@@ -1,4 +1,5 @@
 import type { Db } from "../db/db.js";
+import { describeProfile, listProfile, type ProfileNote } from "./profile.js";
 import { addDays, localDate } from "./time.js";
 
 /**
@@ -18,8 +19,11 @@ export interface ChatContext {
   journal: { day: string; summary: string; mood: number | null }[];
   threads: { title: string; kind: string; status: string; days: number }[];
   upcoming: { when: string; type: string; title: string }[];
-  goals: { pillar: string; title: string; status: string }[];
+  goals: { pillar: string; title: string; status: string; why?: string | null; measure?: string | null }[];
   northStar: string | null;
+  /** Their own answers from onboarding/Profile: about them, and per pillar where they are and what matters. */
+  profile: ProfileNote[];
+  name?: string | null;
 }
 
 const TURN_HOURS = 24;
@@ -68,22 +72,25 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
     .slice(0, 15)
     .map((r) => ({ when: r.at ? fmt.format(new Date(r.at)) : `${r.due_date} (due)`, type: r.type, title: r.title }));
 
-  const goals = await db.query<{ pillar: string; title: string; status: string }>(
-    `select pillar, title, status from goals where status in ('focus','waiting') order by (status = 'focus') desc, updated_at desc limit 8`,
+  const goals = await db.query<{ pillar: string; title: string; status: string; why: string | null; measure: string | null }>(
+    `select pillar, title, status, why, measure from goals where status in ('focus','waiting') order by (status = 'focus') desc, updated_at desc limit 8`,
   );
   const [season] = await db.query<{ north_star: string | null }>(`select north_star from seasons order by created_at desc limit 1`);
 
-  return { turns, journal, threads, upcoming, goals, northStar: season?.north_star ?? null };
+  const [me] = await db.query<{ name: string | null }>(`select name from users where id = lifeos_uid()`);
+  return { name: me?.name ?? null, turns, journal, threads, upcoming, goals, northStar: season?.north_star ?? null, profile: await listProfile(db) };
 }
 
 /** The context as plain lines for the system prompt. Empty sections are left out. */
 export function describeContext(c: ChatContext): string {
   const out: string[] = [];
-  if (c.northStar) out.push(`His north star this season: ${c.northStar}`);
-  if (c.goals.length) out.push("Goals:", ...c.goals.map((g) => `- ${g.pillar}: ${g.title}${g.status === "focus" ? " (focus)" : ""}`));
+  const profile = describeProfile(c.profile ?? []);
+  if (profile) out.push(profile);
+  if (c.northStar) out.push(`Their north star this season: ${c.northStar}`);
+  if (c.goals.length) out.push("Goals:", ...c.goals.map((g) => `- ${g.pillar}: ${g.title}${g.status === "focus" ? " (focus)" : ""}${g.why ? `, because ${g.why}` : ""}${g.measure ? `, measured by ${g.measure}` : ""}`));
   if (c.upcoming.length) out.push("Coming up (next 7 days):", ...c.upcoming.map((u) => `- ${u.when} · ${u.type} · ${u.title}`));
   if (c.threads.length) {
-    out.push("On his mind (from the journal):", ...c.threads.map((t) => `- ${t.title} (${t.kind}, ${t.status}, ${t.days} days)`));
+    out.push("On their mind (from the journal):", ...c.threads.map((t) => `- ${t.title} (${t.kind}, ${t.status}, ${t.days} days)`));
   }
   if (c.journal.length) {
     out.push("Recent journal entries:", ...c.journal.map((j) => `- ${j.day}${j.mood != null ? ` (mood ${j.mood})` : ""}: ${j.summary}`));

@@ -193,8 +193,9 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput): Pr
       }
     }
 
-    // Nothing filed and nothing answered (Magnus now always says something, so this is rare): never lose the capture.
-    if (!cards.length && !reply && (words || input.images?.length || input.sharedUrl)) {
+    // Nothing filed and nothing answered (rare: Magnus talks by default). Typed or spoken words stay in
+    // Chat as they are; a photo or link with no answer is kept as a moment so it isn't lost.
+    if (!cards.length && !reply && !words && (input.images?.length || input.sharedUrl)) {
       const item = await createItem(tx, {
         type: "moment", title: (words ?? input.sharedUrl ?? "Photo").slice(0, 120), originalText: words,
         url: input.sharedUrl ?? null, source, captureId: capture.id,
@@ -202,6 +203,8 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput): Pr
       undo.push({ op: "delete", id: item.id });
       cards.push({ kind: "moment_fallback", item });
     }
+
+    if (!cards.length && !reply) reply = NO_ANSWER;
 
     // "Aman sent the deck" should bring back items paused until Aman replies.
     for (const c of cards) if (c.kind === "updated" && c.item.person) await resumeForPerson(tx, c.item.person);
@@ -214,6 +217,8 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput): Pr
 
   return { captureId: capture.id, status: "processed", transcript, reply, cards };
 }
+
+const NO_ANSWER = "I didn't catch what to do with that. Say it another way, or start with \"note\" if you want me to keep it.";
 
 async function saveFromAction(
   db: Db, a: SaveItem, captureId: string, source: "text" | "voice" | "photo" | "share",

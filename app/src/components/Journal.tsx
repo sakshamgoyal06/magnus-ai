@@ -223,7 +223,7 @@ export function EntryCard({ e, full }: { e: LocalEntry; full?: boolean }) {
 /** Today's one reflection, when there is something worth saying. */
 export function ReflectionCard({ r, onDone }: { r: Reflection; onDone: () => void }) {
   const t = useTheme();
-  const label = r.kind === "solved_win" ? "A win" : r.kind === "weekly" ? "Your week" : "From your journal";
+  const label = r.kind === "solved_win" ? "A win" : r.kind === "weekly" ? "Your week" : r.kind === "goal_check" ? "Goal check" : "From your journal";
   const react = (x: "helpful" | "not_helpful" | null) => { onDone(); void journalApi.react(r.id, x).catch(() => {}); };
   return (
     <Card edge={t.pillar.joy}>
@@ -233,6 +233,7 @@ export function ReflectionCard({ r, onDone }: { r: Reflection; onDone: () => voi
         <Button small kind="secondary" title="Helpful" onPress={() => react("helpful")} />
         <Button small kind="ghost" title="Not now" onPress={() => react(null)} />
         {r.thread_id ? <Button small kind="ghost" title="Open" onPress={() => { router.push(`/thread/${r.thread_id}`); react(null); }} /> : null}
+        {r.kind === "goal_check" ? <Button small kind="ghost" title="Talk it through" onPress={() => { router.push("/chat"); react(null); }} /> : null}
       </Row>
     </Card>
   );

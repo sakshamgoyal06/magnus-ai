@@ -12,6 +12,7 @@ import { getConnection, setConnection, setUnauthorizedHandler } from "../lib/api
 import { account, cachedUser, onUnauthorized } from "../lib/auth";
 import { onboardingDone } from "../lib/onboarding";
 import { handleReminderAction } from "../lib/background";
+import { pullGoalChecks, registerGoalCheckTask } from "../lib/goalChecks";
 import { emit, on } from "../lib/bus";
 import { extractUrl, sharedAppFromUrl } from "../lib/logic";
 import { setupNotifications } from "../lib/notify";
@@ -53,7 +54,11 @@ function App() {
       await setupNotifications().catch(() => {});
       setReady(true);
       await SplashScreen.hideAsync();
-      if (c) { void flush(); void refreshItems().catch(() => {}); void account.me().catch(() => {}); }
+      if (c) {
+        void flush(); void refreshItems().catch(() => {}); void account.me().catch(() => {});
+        void pullGoalChecks({ notify: true }).catch(() => {});
+        void registerGoalCheckTask().catch(() => {});
+      }
     })();
   }, []);
 
@@ -80,7 +85,7 @@ function App() {
   // Back online or back in the app: send what's queued, pull what changed.
   useEffect(() => {
     const a = AppState.addEventListener("change", (s) => {
-      if (s === "active") { void flush(); void refreshItems().catch(() => {}); emit("today"); }
+      if (s === "active") { void flush(); void refreshItems().catch(() => {}); void pullGoalChecks({ notify: true }).catch(() => {}); emit("today"); }
     });
     const n = Network.addNetworkStateListener((s) => { if (s.isInternetReachable) void flush(); });
     return () => { a.remove(); n.remove(); };

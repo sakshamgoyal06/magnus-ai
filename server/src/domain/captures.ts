@@ -139,6 +139,12 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput): Pr
   const cards: Card[] = [];
   const undo: UndoStep[] = [];
   const groupIds = new Map<string, string>();
+  // Only real goals can be linked; a made-up id is dropped, the item is still saved.
+  const goalIds = new Set(
+    actions.some((a) => a.tool === "save_item" && a.input.goal_id)
+      ? (await db.query<{ id: string }>(`select id from goals`)).map((g) => g.id)
+      : [],
+  );
 
   await db.transaction(async (tx) => {
     for (const action of actions) {
@@ -146,13 +152,13 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput): Pr
         const a = action.input;
         const dup = await findDuplicate(tx, { type: a.type, list: a.list, title: a.title });
         if (dup) {
-          const kept = await saveFromAction(tx, a, capture.id, source, input, groupIds);
+          const kept = await saveFromAction(tx, a, capture.id, source, input, groupIds, goalIds);
           // Saved anyway but shown as a duplicate card: Undo removes it, keeping the original.
           undo.push({ op: "delete", id: kept.id });
           cards.push({ kind: "duplicate", item: kept, existing: dup });
           continue;
         }
-        const item = await saveFromAction(tx, a, capture.id, source, input, groupIds);
+        const item = await saveFromAction(tx, a, capture.id, source, input, groupIds, goalIds);
         undo.push({ op: "delete", id: item.id });
         cards.push({ kind: "saved", item });
       } else if (action.tool === "update_item") {
@@ -222,7 +228,7 @@ const NO_ANSWER = "I didn't catch what to do with that. Say it another way, or s
 
 async function saveFromAction(
   db: Db, a: SaveItem, captureId: string, source: "text" | "voice" | "photo" | "share",
-  input: CaptureInput, groupIds: Map<string, string>,
+  input: CaptureInput, groupIds: Map<string, string>, goalIds: Set<string>,
 ): Promise<Item> {
   let groupId: string | null = null;
   if (a.group) {
@@ -265,6 +271,7 @@ async function saveFromAction(
     progress: progress && Object.keys(progress).length ? progress : null,
     groupId,
     parentId,
+    goalId: a.goal_id && goalIds.has(a.goal_id) ? a.goal_id : null,
     source,
     captureId,
   });

@@ -35,7 +35,7 @@ function listItem(title: string, list: ListName, words: string): SaveItem {
   return {
     type: list === "ideas" ? "idea" : "list_item", title, list, original_text: words, pillar: LIST_PILLAR[list],
     due_date: null, remind_at: null, event_start: null, event_end: null, person: null, place: null, notes: null,
-    group: null, poem_seed: null, url: null, fit: null, progress: null,
+    group: null, poem_seed: null, url: null, goal_id: null, fit: null, progress: null,
   };
 }
 
@@ -43,7 +43,7 @@ function shopping(title: string, words: string, group: string | null): SaveItem 
   return {
     type: "shopping", title, list: null, original_text: words, pillar: null, due_date: null, remind_at: null,
     event_start: null, event_end: null, person: null, place: null, notes: null, group, poem_seed: null, url: null,
-    fit: null, progress: null,
+    goal_id: null, fit: null, progress: null,
   };
 }
 

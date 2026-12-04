@@ -1,4 +1,5 @@
 import type { Db } from "../db/db.js";
+import { latestReview } from "./goalReview.js";
 import { describeProfile, listProfile, type ProfileNote } from "./profile.js";
 import { addDays, localDate } from "./time.js";
 
@@ -19,7 +20,13 @@ export interface ChatContext {
   journal: { day: string; summary: string; mood: number | null }[];
   threads: { title: string; kind: string; status: string; days: number }[];
   upcoming: { when: string; type: string; title: string }[];
-  goals: { pillar: string; title: string; status: string; why?: string | null; measure?: string | null }[];
+  goals: {
+    id?: string; pillar: string; title: string; status: string; why?: string | null; measure?: string | null;
+    /** Open items linked to the goal. Empty means it has no next step. */
+    steps?: string[];
+  }[];
+  /** The last goal check, if it was in the last few days, so a reply to it makes sense. */
+  review?: { run_on: string; text: string } | null;
   northStar: string | null;
   /** Their own answers from onboarding/Profile: about them, and per pillar where they are and what matters. */
   profile: ProfileNote[];
@@ -72,13 +79,26 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
     .slice(0, 15)
     .map((r) => ({ when: r.at ? fmt.format(new Date(r.at)) : `${r.due_date} (due)`, type: r.type, title: r.title }));
 
-  const goals = await db.query<{ pillar: string; title: string; status: string; why: string | null; measure: string | null }>(
-    `select pillar, title, status, why, measure from goals where status in ('focus','waiting') order by (status = 'focus') desc, updated_at desc limit 8`,
+  const goalRows = await db.query<{ id: string; pillar: string; title: string; status: string; why: string | null; measure: string | null }>(
+    `select id, pillar, title, status, why, measure from goals where status in ('focus','waiting') order by (status = 'focus') desc, updated_at desc limit 8`,
   );
+  const stepRows = goalRows.length
+    ? await db.query<{ goal_id: string; title: string; due_date: string | null }>(
+        `select goal_id, title, due_date::text from items where deleted_at is null and status in ('active','doing')
+           and goal_id = any($1::uuid[]) order by due_date nulls last, created_at limit 40`,
+        [goalRows.map((g) => g.id)],
+      )
+    : [];
+  const goals = goalRows.map((g) => ({
+    ...g,
+    steps: stepRows.filter((s) => s.goal_id === g.id).slice(0, 4).map((s) => `${s.title}${s.due_date ? ` (due ${s.due_date})` : ""}`),
+  }));
+  const last = await latestReview(db);
+  const review = last && last.run_on >= addDays(opts.today, -4) ? { run_on: last.run_on, text: last.text.slice(0, 2000) } : null;
   const [season] = await db.query<{ north_star: string | null }>(`select north_star from seasons order by created_at desc limit 1`);
 
   const [me] = await db.query<{ name: string | null }>(`select name from users where id = lifeos_uid()`);
-  return { name: me?.name ?? null, turns, journal, threads, upcoming, goals, northStar: season?.north_star ?? null, profile: await listProfile(db) };
+  return { name: me?.name ?? null, turns, journal, threads, upcoming, goals, review, northStar: season?.north_star ?? null, profile: await listProfile(db) };
 }
 
 /** The context as plain lines for the system prompt. Empty sections are left out. */
@@ -87,7 +107,14 @@ export function describeContext(c: ChatContext): string {
   const profile = describeProfile(c.profile ?? []);
   if (profile) out.push(profile);
   if (c.northStar) out.push(`Their north star this season: ${c.northStar}`);
-  if (c.goals.length) out.push("Goals:", ...c.goals.map((g) => `- ${g.pillar}: ${g.title}${g.status === "focus" ? " (focus)" : ""}${g.why ? `, because ${g.why}` : ""}${g.measure ? `, measured by ${g.measure}` : ""}`));
+  if (c.goals.length) {
+    out.push("Goals (id in brackets, for save_item goal_id):");
+    for (const g of c.goals) {
+      out.push(`- ${g.pillar}: ${g.title}${g.status === "focus" ? " (focus)" : ""}${g.why ? `, because ${g.why}` : ""}${g.measure ? `, measured by ${g.measure}` : ""}${g.id ? ` [${g.id}]` : ""}`);
+      if (g.steps) out.push(`  next steps: ${g.steps.length ? g.steps.join("; ") : "NONE YET"}`);
+    }
+  }
+  if (c.review) out.push(`Your last goal check (${c.review.run_on}), which they may be replying to:`, c.review.text);
   if (c.upcoming.length) out.push("Coming up (next 7 days):", ...c.upcoming.map((u) => `- ${u.when} · ${u.type} · ${u.title}`));
   if (c.threads.length) {
     out.push("On their mind (from the journal):", ...c.threads.map((t) => `- ${t.title} (${t.kind}, ${t.status}, ${t.days} days)`));

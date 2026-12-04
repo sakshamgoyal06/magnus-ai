@@ -17,6 +17,7 @@ import { FEATURES, GoogleError, type Feature, type Google } from "./google/googl
 import { editSpend, monthSpends, monthTotals, setSpendDeleted, SPEND_CATEGORIES, syncGmailSpends, type SpendReader } from "./domain/spends.js";
 import { processCapture, rateCapture, undoCapture } from "./domain/captures.js";
 import { listProfile, PROFILE_TOPICS, saveProfile } from "./domain/profile.js";
+import { latestReview, markReviewSeen, runGoalReview, unseenReviews, type Reviewer } from "./domain/goalReview.js";
 import { closeGoal, currentSeason, goalGap, listGoals, saveSeason, setFocus, upsertGoal } from "./domain/goals.js";
 import {
   createEntry, deleteAllJournal, deleteEntry, editEntry, exportJournal, getEntry, getThread, listEntries, listThreads,
@@ -50,6 +51,9 @@ export interface AppDeps {
   signup?: SignupMode;
   /** Stop all AI calls once a day's estimated spend crosses this (USD). */
   aiBudgetUsd?: number | null;
+  /** Goal check (every reviewEveryDays days): null when not set up. */
+  reviewer?: Reviewer | null;
+  reviewEveryDays?: number;
   /** Fallback time zone; each user has their own. */
   timeZone: string;
   now?: () => Date;
@@ -438,6 +442,20 @@ export function createApp(deps: AppDeps) {
   r.post("/goals/:id/close", h(async (req, res) => {
     const b = z.object({ status: z.enum(["done", "dropped"]), reason: z.string().optional() }).parse(req.body);
     res.json(await closeGoal(db, String(req.params.id), b.status, b.reason));
+  }));
+
+  // Goal check: Magnus's review of goals against what actually happened. The app pulls unseen ones
+  // into Chat (and a notification), marks them seen, and can ask for one now.
+  r.get("/goal-reviews", h(async (_req, res) => {
+    res.json({ unseen: await unseenReviews(db), latest: await latestReview(db), everyDays: deps.reviewEveryDays ?? 0 });
+  }));
+  r.post("/goal-reviews/:id/seen", h(async (req, res) => { res.json({ ok: await markReviewSeen(db, String(req.params.id)) }); }));
+  r.post("/goal-reviews/run", h(async (_req, res) => {
+    if (!deps.reviewer) { res.status(503).json({ error: "Goal check isn't set up on the server" }); return; }
+    await limit("captures");
+    const review = await runGoalReview(db, deps.reviewer, { today: today(), timeZone: tz(), windowDays: Math.max(deps.reviewEveryDays ?? 3, 3) });
+    if (!review) { res.status(422).json({ error: "Couldn't write a goal check right now. Add a goal first if you have none, or try again later." }); return; }
+    res.json({ review });
   }));
 
   // What Magnus should know: about me + per pillar (now, what matters, anything else). Onboarding and Profile.

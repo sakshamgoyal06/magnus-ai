@@ -23,6 +23,7 @@ export const SaveItem = z.object({
   group: z.string().nullable(),
   poem_seed: z.string().nullable(),
   url: z.string().nullable(),
+  goal_id: z.string().nullable(),
   fit: z.object({
     minutes: z.number().int().positive().nullable(),
     energy: z.enum(["low", "medium", "high"]).nullable(),

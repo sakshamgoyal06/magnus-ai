@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Journaler } from "./ai/journal.js";
 import { scopedDb, type Db } from "./db/db.js";
+import { REVIEW_FROM_HOUR, REVIEW_UNTIL_HOUR, reviewDue, runGoalReview, type Reviewer } from "./domain/goalReview.js";
 import { weeklyReflection } from "./domain/journal.js";
 import { runResumeTriggers } from "./domain/resume.js";
 import { syncGmailSpends, type SpendReader } from "./domain/spends.js";
@@ -12,7 +13,11 @@ import type { Google } from "./google/google.js";
  * job_runs keeps one row per user, job and day so each runs once. A failing user is logged and
  * skipped so they can't hold up anyone else.
  */
-export interface JobDeps { journaler: Journaler; google: Google | null; mail: SpendReader | null }
+export interface JobDeps {
+  journaler: Journaler; google: Google | null; mail: SpendReader | null;
+  /** Goal check: every reviewEveryDays days (LIFEOS_REVIEW_EVERY_DAYS; 0 turns it off). */
+  reviewer?: Reviewer | null; reviewEveryDays?: number;
+}
 
 export async function runAllJobs(root: Db, deps: JobDeps, now = new Date()) {
   const users = await root.query<{ id: string; time_zone: string }>(
@@ -40,6 +45,14 @@ export async function runUserJobs(root: Db, u: { id: string; time_zone: string }
   const weekday = new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short" }).format(now);
   // Sunday evening (after 18:00 their time), once: a short note on the week's journal.
   if (weekday === "Sun" && hour >= 18 && (await claim("journal_weekly"))) await weeklyReflection(db, deps.journaler, today);
+
+  // Goal check every few days, in the day (9:00–21:00 their time). Claimed per day, so a failed
+  // model call isn't retried every 10 minutes; it tries again tomorrow.
+  const every = deps.reviewEveryDays ?? 0;
+  if (deps.reviewer && every > 0 && hour >= REVIEW_FROM_HOUR && hour < REVIEW_UNTIL_HOUR
+    && (await reviewDue(db, today, every)) && (await claim("goal_review"))) {
+    await runGoalReview(db, deps.reviewer, { today, timeZone: tz, windowDays: every });
+  }
 
   // Spends from bank emails, hourly for people who allowed Gmail. Each user gets their own minute
   // in the hour, so a hundred people don't all hit Gmail at once.

@@ -15,7 +15,7 @@ import type { DraftWriter } from "./ai/gmail.js";
 import type { Item } from "./domain/types.js";
 import { FEATURES, GoogleError, type Feature, type Google } from "./google/google.js";
 import { editSpend, monthSpends, monthTotals, setSpendDeleted, SPEND_CATEGORIES, syncGmailSpends, type SpendReader } from "./domain/spends.js";
-import { processCapture, undoCapture } from "./domain/captures.js";
+import { processCapture, rateCapture, undoCapture } from "./domain/captures.js";
 import { listProfile, PROFILE_TOPICS, saveProfile } from "./domain/profile.js";
 import { latestReview, markReviewSeen, runGoalReview, unseenReviews, type Reviewer } from "./domain/goalReview.js";
 import { closeGoal, currentSeason, goalGap, listGoals, saveSeason, setFocus, upsertGoal } from "./domain/goals.js";
@@ -210,8 +210,21 @@ export function createApp(deps: AppDeps) {
       res.send = ((b: unknown) => { flush = () => send(b); return res; }) as typeof res.send;
       const restore = () => { res.json = json; res.send = send; };
       asUser(root, user.id, (tx) => scope.run({ db: tx, user }, () => fn(req, res)))
-        .then(() => { restore(); if (flush) (flush as () => void)(); else if (!res.headersSent) res.end(); })
-        .catch((e) => { restore(); next(e); });
+        .then(() => {
+          restore();
+          if (flush) (flush as () => void)();
+          else if (res.locals.sseFinal) { if (!(res.writableEnded || res.destroyed)) { res.write(res.locals.sseFinal as string); res.end(); } }
+          else if (!res.headersSent) res.end();
+        })
+        .catch((e) => {
+          restore();
+          // A live stream has already sent its headers: say what went wrong as its last event.
+          if (res.locals.sse) {
+            if (!(res.writableEnded || res.destroyed)) { res.write(sse("error", { error: e instanceof Error ? e.message : String(e) })); res.end(); }
+            return;
+          }
+          next(e);
+        });
     };
 
   // Capture: text, voice (audio file), photo(s), or a share. Multipart so audio and photos can ride along.
@@ -238,6 +251,56 @@ export function createApp(deps: AppDeps) {
       },
     );
     res.status(result.status === "failed" ? 503 : 200).json(result);
+  }));
+
+  // The chat's live path: a typed or dictated message, answered as a stream of server-sent events so
+  // the words appear as Magnus writes them. Events: text {d} (more words), reset (start the text over),
+  // done {CaptureResult} after the save has committed, error {error}. Closing the connection stops Magnus.
+  // Same idempotency as /captures: the app may send a clientId again and gets the first answer.
+  r.post("/captures/stream", h(async (req, res) => {
+    const body = z.object({
+      clientId: z.string().min(8).max(100),
+      kind: z.enum(["text", "voice"]),
+      text: z.string().min(1).max(20_000),
+      capturedAt: z.string().optional(),
+    }).parse(req.body);
+    const [seen] = await db.query(`select 1 from captures where client_id = $1`, [body.clientId]);
+    if (!seen) await limit("captures");
+
+    res.status(200).set({
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      "x-accel-buffering": "no",
+      connection: "keep-alive",
+    });
+    res.flushHeaders();
+    res.locals.sse = true;
+    const stop = new AbortController();
+    res.on("close", () => { if (!res.writableFinished) stop.abort(); });
+    const ping = setInterval(() => { if (!(res.writableEnded || res.destroyed)) res.write(": ping\n\n"); }, 15_000);
+    try {
+      res.write(sse("start", {}));
+      const result = await processCapture(
+        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now },
+        { ...body, audio: null, images: [] },
+        {
+          signal: stop.signal,
+          onText: (d) => { if (!(res.writableEnded || res.destroyed)) res.write(sse("text", { d })); },
+          onReset: () => { if (!(res.writableEnded || res.destroyed)) res.write(sse("reset", {})); },
+        },
+      );
+      // Sent by the wrapper once the transaction has committed.
+      res.locals.sseFinal = sse("done", result);
+    } finally {
+      clearInterval(ping);
+    }
+  }));
+
+  // Thumbs up / down on an answer. rating null clears it.
+  r.post("/captures/:id/feedback", h(async (req, res) => {
+    const b = z.object({ rating: z.enum(["up", "down"]).nullable(), note: z.string().max(2000).nullable().optional() }).parse(req.body);
+    const ok = await rateCapture(db, String(req.params.id), b.rating, b.note ?? null);
+    res.status(ok ? 200 : 404).json({ ok });
   }));
 
   r.post("/captures/:id/undo", h(async (req, res) => {
@@ -447,7 +510,8 @@ export function createApp(deps: AppDeps) {
   r.get("/captures", h(async (req, res) => {
     const q = z.object({ before: z.string().optional(), limit: z.coerce.number().int().min(1).max(200).default(50) }).parse(req.query);
     const rows = await db.query(
-      `select id, client_id, kind, text, transcript, shared_url, status, reply, result -> 'cards' as cards, undone_at, captured_at
+      `select id, client_id, kind, text, transcript, shared_url, status, reply, result -> 'cards' as cards,
+         result -> 'feedback' ->> 'rating' as feedback, undone_at, captured_at
        from captures where ($1::timestamptz is null or captured_at < $1::timestamptz)
        order by captured_at desc limit $2`,
       [q.before ?? null, q.limit],
@@ -881,4 +945,9 @@ function rateLimit(max: number, windowMs: number, key: (req: Request) => string 
     if (++h.n > max) { res.status(429).json({ error: "Too many requests. Wait a minute and try again.", limit: "rate" }); return; }
     next();
   };
+}
+
+/** One server-sent event. */
+function sse(event: string, data: unknown): string {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }

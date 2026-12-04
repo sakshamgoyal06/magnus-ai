@@ -176,7 +176,7 @@ export class ClaudeBrain implements Brain {
 
     // Haiku has no server-side fallback (a fallbacks field is a 400 there); the router escalates instead.
     const haiku = this.opts.model.startsWith("claude-haiku");
-    const response = await this.client.beta.messages.create({
+    const params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming = {
       model: this.opts.model,
       max_tokens: 8000,
       ...(haiku ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
@@ -193,9 +193,24 @@ export class ClaudeBrain implements Brain {
           { role: "user" as const, content: t.said },
           { role: "assistant" as const, content: t.answered },
         ]),
-        { role: "user", content },
+        { role: "user" as const, content },
       ],
-    });
+    };
+    // Streaming when the app asked for it: the person sees words as they're written, and stop works.
+    let response: Anthropic.Beta.Messages.BetaMessage;
+    const live = input.stream;
+    if (live) {
+      const stream = this.client.beta.messages.stream(params, { signal: live.signal });
+      let wrote = false;
+      stream.on("streamEvent", (e) => {
+        // Text blocks are joined with a new line in the final reply; keep the live text the same.
+        if (e.type === "content_block_start" && e.content_block.type === "text" && wrote) live.onText("\n");
+      });
+      stream.on("text", (delta) => { if (delta) { wrote = true; live.onText(delta); } });
+      response = await stream.finalMessage();
+    } else {
+      response = await this.client.beta.messages.create(params);
+    }
     const usage = {
       input: response.usage.input_tokens, output: response.usage.output_tokens,
       cacheRead: response.usage.cache_read_input_tokens ?? 0,

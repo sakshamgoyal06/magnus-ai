@@ -30,6 +30,10 @@ export function local(): SQLite.SQLiteDatabase {
       );
       create index if not exists journal_time on journal (created_at);
     `);
+    // Chat revamp (Dec 2026): versions of a turn (edit, retry), thumbs, edited mark. Added to older installs.
+    for (const col of ["hidden integer not null default 0", "replaces text", "feedback text", "edited integer not null default 0"]) {
+      try { db.execSync(`alter table chat add column ${col}`); } catch { /* already there */ }
+    }
   }
   return db;
 }
@@ -71,33 +75,51 @@ export function removeCachedItem(id: string) { local().runSync("delete from item
 export interface ChatRow {
   id: string; role: "me" | "magnus"; kind: string; text: string | null; transcript: string | null;
   imageUris: string[]; audioUri: string | null; cards: Card[]; reply: string | null; captureId: string | null;
-  state: "queued" | "sending" | "sent" | "failed"; undone: boolean; createdAt: string;
+  /** stopped: the person tapped stop while Magnus was answering. */
+  state: "queued" | "sending" | "sent" | "failed" | "stopped"; undone: boolean; createdAt: string;
+  /** An earlier version of a turn that was edited or retried. Shown only through the ‹ 1/2 › switcher. */
+  hidden: boolean;
+  /** The row this one replaced (edit or retry), so versions can be walked. */
+  replaces: string | null;
+  feedback: "up" | "down" | null;
+  edited: boolean;
 }
 type ChatDb = { id: string; role: string; kind: string; text: string | null; transcript: string | null; image_uris: string | null;
-  audio_uri: string | null; cards: string | null; reply: string | null; capture_id: string | null; state: string; undone: number; created_at: string };
+  audio_uri: string | null; cards: string | null; reply: string | null; capture_id: string | null; state: string; undone: number; created_at: string;
+  hidden: number | null; replaces: string | null; feedback: string | null; edited: number | null };
 
 const toChat = (r: ChatDb): ChatRow => ({
   id: r.id, role: r.role as ChatRow["role"], kind: r.kind, text: r.text, transcript: r.transcript,
   imageUris: r.image_uris ? JSON.parse(r.image_uris) : [], audioUri: r.audio_uri, cards: r.cards ? JSON.parse(r.cards) : [],
   reply: r.reply, captureId: r.capture_id, state: r.state as ChatRow["state"], undone: !!r.undone, createdAt: r.created_at,
+  hidden: !!r.hidden, replaces: r.replaces ?? null, feedback: (r.feedback as ChatRow["feedback"]) ?? null, edited: !!r.edited,
 });
 
 export function chatRows(limit = 200): ChatRow[] {
   return local().getAllSync<ChatDb>("select * from (select * from chat order by created_at desc limit ?) order by created_at asc", [limit]).map(toChat);
 }
+export function chatRow(id: string): ChatRow | null {
+  const r = local().getFirstSync<ChatDb>("select * from chat where id = ?", [id]);
+  return r ? toChat(r) : null;
+}
+/** The oldest message on the phone, for loading earlier history from the server. */
+export function oldestChatAt(): string | null {
+  return local().getFirstSync<{ at: string | null }>("select min(created_at) as at from chat")?.at ?? null;
+}
 export function putChat(row: Partial<ChatRow> & { id: string; role: ChatRow["role"]; kind: string; createdAt: string }) {
   local().runSync(
-    `insert into chat (id, role, kind, text, transcript, image_uris, audio_uri, cards, reply, capture_id, state, undone, created_at)
-     values (?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `insert into chat (id, role, kind, text, transcript, image_uris, audio_uri, cards, reply, capture_id, state, undone, created_at, replaces, feedback, edited)
+     values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      on conflict (id) do update set text = coalesce(excluded.text, chat.text), transcript = coalesce(excluded.transcript, chat.transcript),
        cards = coalesce(excluded.cards, chat.cards), reply = coalesce(excluded.reply, chat.reply),
-       capture_id = coalesce(excluded.capture_id, chat.capture_id), state = excluded.state, undone = max(excluded.undone, chat.undone)`,
+       capture_id = coalesce(excluded.capture_id, chat.capture_id), state = excluded.state, undone = max(excluded.undone, chat.undone),
+       feedback = coalesce(excluded.feedback, chat.feedback)`,
     [row.id, row.role, row.kind, row.text ?? null, row.transcript ?? null, row.imageUris?.length ? JSON.stringify(row.imageUris) : null,
      row.audioUri ?? null, row.cards ? JSON.stringify(row.cards) : null, row.reply ?? null, row.captureId ?? null,
-     row.state ?? "sent", row.undone ? 1 : 0, row.createdAt],
+     row.state ?? "sent", row.undone ? 1 : 0, row.createdAt, row.replaces ?? null, row.feedback ?? null, row.edited ? 1 : 0],
   );
 }
-export function updateChat(id: string, patch: Partial<Pick<ChatRow, "state" | "cards" | "reply" | "transcript" | "captureId" | "undone">>) {
+export function updateChat(id: string, patch: Partial<Pick<ChatRow, "state" | "cards" | "reply" | "transcript" | "captureId" | "undone" | "hidden" | "feedback">>) {
   const sets: string[] = []; const vals: (string | number | null)[] = [];
   if (patch.state) { sets.push("state = ?"); vals.push(patch.state); }
   if (patch.cards) { sets.push("cards = ?"); vals.push(JSON.stringify(patch.cards)); }
@@ -105,6 +127,8 @@ export function updateChat(id: string, patch: Partial<Pick<ChatRow, "state" | "c
   if (patch.transcript !== undefined) { sets.push("transcript = ?"); vals.push(patch.transcript); }
   if (patch.captureId !== undefined) { sets.push("capture_id = ?"); vals.push(patch.captureId); }
   if (patch.undone !== undefined) { sets.push("undone = ?"); vals.push(patch.undone ? 1 : 0); }
+  if (patch.hidden !== undefined) { sets.push("hidden = ?"); vals.push(patch.hidden ? 1 : 0); }
+  if (patch.feedback !== undefined) { sets.push("feedback = ?"); vals.push(patch.feedback); }
   if (!sets.length) return;
   local().runSync(`update chat set ${sets.join(", ")} where id = ?`, [...vals, id]);
 }

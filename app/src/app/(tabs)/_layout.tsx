@@ -2,7 +2,9 @@ import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams, usePathname } from "expo-router";
 import { BottomTabBar, Tabs } from "expo-router/js-tabs";
 import React, { useEffect, useRef } from "react";
-import { KeyboardAvoidingView, View } from "react-native";
+import { View } from "react-native";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CaptureBar, type CaptureBarHandle } from "../../components/CaptureBar";
 import { OfflineBanner } from "../../components/OfflineBanner";
@@ -16,6 +18,12 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ capture?: string }>();
   const path = usePathname();
+  // The chat box rides the keyboard frame by frame, like Claude's: when the keyboard is up, the box sits
+  // right on top of it and the tab bar slips behind it. Padding (not a transform) so the screen above
+  // shrinks too and the newest message stays in view.
+  const tabBarHeight = 64 + insets.bottom;
+  const keyboard = useReanimatedKeyboardAnimation();
+  const lift = useAnimatedStyle(() => ({ paddingBottom: Math.max(0, -keyboard.height.value - tabBarHeight) }));
 
   // Widget and notification deep links: lifeos://chat?capture=voice|text|photo
   useEffect(() => {
@@ -44,7 +52,7 @@ export default function TabsLayout() {
       }}
       tabBar={(props) => (
         // Android draws edge to edge, so the window doesn't shrink for the keyboard: lift the capture bar ourselves.
-        <KeyboardAvoidingView behavior="padding">
+        <Animated.View style={lift}>
           <View>
             <OfflineBanner />
             {/* The Journal tab has its own composer; the capture bar files things, the journal keeps feelings. */}
@@ -52,7 +60,7 @@ export default function TabsLayout() {
               onJournal={() => { if (!path.startsWith("/journal")) router.navigate("/journal"); }} />}
             <BottomTabBar {...props} />
           </View>
-        </KeyboardAvoidingView>
+        </Animated.View>
       )}
     >
       <Tabs.Screen name="today" options={{ title: "Today", tabBarIcon: icon("sun") }} />

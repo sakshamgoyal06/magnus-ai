@@ -1,0 +1,42 @@
+# Chat (the conversation with Magnus)
+
+How the Chat tab behaves, and why. The composer itself (growing field, dictation, photos) is in [chat-box.md](chat-box.md).
+
+## What the Claude app does, and what we copy
+
+Checked against the Claude iOS/Android apps and their public feature requests (Dec 2026). Same patterns show up in ChatGPT, Gemini and WhatsApp.
+
+| Claude app | LifeOS |
+| --- | --- |
+| Answers stream in word by word, with a soft indicator before the first word | Yes. Text messages go to `POST /v1/captures/stream` (server-sent events). Three pulsing dots until the first word, then the words with a dot at the end |
+| Stop button (■) while it answers; what was written stays | Yes. The main button of the chat box turns into ■ while Magnus answers and the box is empty. The partial answer stays, marked "Stopped. Nothing was saved.", with Retry |
+| Copy, thumbs up/down and Retry under each answer | Yes. Thumbs down asks "What was off?" (chips + optional note). Feedback is saved with the capture on the server |
+| Long-press a message: Copy, Select text, Edit (yours), Retry, Share | Yes, as a bottom sheet with a preview and the time |
+| Edit a sent message, then the answer is redone | Yes. Edit puts the words back in the chat box with an "Editing your message" bar; sending makes a new version. Whatever the old answer saved is undone, so nothing is filed twice |
+| Retry (regenerate) | Yes. Same words, new answer, old answer's cards undone |
+| ‹ 1/2 › to switch between versions | Yes, under your message. Old versions are kept on the phone; their cards show as undone |
+| Answers are full-width text with formatting; your messages are bubbles | Yes. Bold, italic, inline code, links, lists, quotes, headings, code blocks with their own Copy |
+| Scroll up while it answers and it doesn't yank you back; a ↓ button returns you | Yes. The list follows new words only while you're at the bottom |
+| Composer rides the keyboard smoothly; bottom tabs hide behind the keyboard | Yes, with `react-native-keyboard-controller` (frame-by-frame). Swipe down on the list to drag the keyboard away |
+| Tap a photo to see it full screen | Yes, with swipe between photos |
+| Day separators instead of a time on every bubble | Yes ("Today", "Yesterday", "Monday", "3 Dec"). The time is in the long-press sheet |
+| Older messages load as you scroll up | Yes, from the phone first, then the server |
+| Starter prompts on an empty chat | Yes; tapping one puts it in the box |
+| Haptics on long-press, copy, version switch | Yes |
+| "Copied" toast | Yes |
+
+Not copied: Claude's voice mode (Magnus has dictation, see chat-box.md), artifacts, projects, model picker, branching the whole conversation after an edit (LifeOS keeps later messages as they are, since each message is its own capture).
+
+## How it works
+
+- **Streaming.** `canStream()` in `app/src/lib/api.ts`: typed or dictated words with no photo, recording or link. Those go to `/v1/captures/stream` via `expo/fetch`, which can read a response as it arrives. Events: `start`, `text {d}`, `reset` (the cheap model's answer is replaced by Sonnet's; start the text over), `done {CaptureResult}` (sent only after the database commit), `error`. Photos, recordings and links still use the plain `/v1/captures` upload and show the thinking dots.
+- **Same safety as before.** Every message still goes through the offline outbox first. A dropped connection mid-answer is retried; the server is idempotent on `clientId`, so nothing is saved twice.
+- **Stop.** The app aborts the request; the server sees the connection close and aborts the Claude call, so no tokens are wasted and nothing is filed. The outbox entry is removed so it isn't sent again.
+- **Versions.** Each version is its own capture. The newer row points at the older one (`replaces`), the older one is `hidden`. Edit and Retry call the existing undo for the old capture. Chat context on the server already skips undone captures, so Magnus doesn't see the old version.
+- **Live text** is kept in memory (`app/src/lib/live.ts`), not SQLite, and redrawn at most ~25 times a second. Only the final answer is saved.
+
+## Server
+
+- `POST /v1/captures/stream` `{ clientId, kind: "text" | "voice", text, capturedAt? }`: server-sent events as above.
+- `POST /v1/captures/:id/feedback` `{ rating: "up" | "down" | null, note? }`: stored in `captures.result.feedback`. `GET /v1/captures` returns `feedback`.
+- No database migration: both live in existing columns.

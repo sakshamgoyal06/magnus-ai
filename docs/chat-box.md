@@ -1,5 +1,7 @@
 # Chat box (capture bar)
 
+The conversation itself (streaming, stop, copy, edit, retry, versions) is in [chat.md](chat.md).
+
 How the Magnus composer behaves, and why. It sits on every tab except Journal.
 
 ## What good chat inputs do

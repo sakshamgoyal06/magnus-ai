@@ -31,6 +31,7 @@ export class RoutedBrain implements Brain {
     // that failed validation (some of what was said would be lost).
     // Also escalate when it said nothing at all: every message deserves an answer.
     if (fast.refused || fast.invalid > 0 || (!fast.actions.length && !fast.reply)) {
+      input.stream?.onReset();
       const smart = await this.tiers.smart.process(input);
       return { ...smart, usage: sum(fast.usage, smart.usage) };
     }

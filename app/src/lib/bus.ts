@@ -1,7 +1,7 @@
 import { useEffect, useReducer } from "react";
 
 /** A tiny event bus: screens re-render when data they show changes (chat, items, today, outbox). */
-type Topic = "chat" | "items" | "today" | "outbox" | "focus" | "connection" | "week" | "journal" | "spends" | "account" | "signedOut";
+type Topic = "chat" | "live" | "composer" | "items" | "today" | "outbox" | "focus" | "connection" | "week" | "journal" | "spends" | "account" | "signedOut";
 const listeners = new Map<Topic, Set<() => void>>();
 
 export function emit(...topics: Topic[]) {

@@ -13,7 +13,10 @@ import { useNow } from "../lib/hooks";
 import { journal, journalPrefix } from "../lib/journal";
 import { mmss } from "../lib/logic";
 import { PICKER_OPTS, preparePhoto, recoverPendingPhotos } from "../lib/photos";
-import { capture } from "../lib/sync";
+import { useComposer } from "../lib/composer";
+import type { ChatRow } from "../lib/db";
+import { stopReply, useAnswering } from "../lib/live";
+import { capture, replaceTurn } from "../lib/sync";
 import { font, useTheme } from "../lib/theme";
 
 export interface CaptureBarHandle { focusText(): void; startVoice(): void; photo(): void }
@@ -54,6 +57,12 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
   const setVoice = (v: Voice) => { voiceRef.current = v; setVoiceState(v); };
   const baseText = useRef(""); // what was typed before the mic was tapped
   const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const answeringId = useAnswering();
+  // Editing a sent message (Chat → long-press → Edit): the box holds its words; sending makes a new version.
+  const [editing, setEditing] = useState<ChatRow | null>(null);
+  const savedDraft = useRef<string | null>(null);
+  const request = useComposer();
+  const lastRequest = useRef(0);
 
   const setText = (v: string) => {
     setTextState(v);
@@ -65,6 +74,31 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
   const seconds = dict.startedAt && listening ? Math.max(0, (now.getTime() - dict.startedAt) / 1000) : 0;
   const preparing = photos.some((p) => !p.ready);
   const hasContent = !!text.trim() || photos.length > 0;
+
+  // Words from Chat: a suggestion to fill in, or a message to edit.
+  useEffect(() => {
+    if (!request || request.n === lastRequest.current) return;
+    lastRequest.current = request.n;
+    if (voiceRef.current !== "idle") return;
+    if (request.editing) {
+      if (!editing) savedDraft.current = text;
+      setEditing(request.editing);
+      setPhotos([]); setTray(false);
+    }
+    setText(request.text);
+    setSelection({ start: request.text.length, end: request.text.length });
+    setNote(null);
+    setTimeout(() => input.current?.focus(), 80);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request?.n]);
+
+  function cancelEdit() {
+    setEditing(null);
+    setText(savedDraft.current ?? "");
+    savedDraft.current = null;
+    input.current?.blur();
+    void Haptics.selectionAsync();
+  }
 
   // ---------- photos ----------
   async function addPhotos(uris: string[]) {
@@ -114,6 +148,15 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
     const imgs = photos.map((p) => p.uri);
     if (!words && !imgs.length) return;
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    if (editing) {
+      const head = editing;
+      setEditing(null);
+      clearComposer();
+      if (savedDraft.current) { setText(savedDraft.current); savedDraft.current = null; }
+      await replaceTurn(head, { kind, text: words }, "edit");
+      onSent?.();
+      return;
+    }
     const diary = !imgs.length ? journalPrefix(words) : null;
     clearComposer();
     if (diary) { await journal({ kind, text: diary }); onJournal?.(); return; }
@@ -217,6 +260,23 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
         </Animated.View>
       ) : null}
 
+      {editing ? (
+        <Animated.View entering={FadeInDown.duration(160)} exiting={FadeOutDown.duration(120)}
+          style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 12, paddingRight: 8, paddingVertical: 6, borderRadius: 12, backgroundColor: t.sunk }}>
+          <Feather name="edit-2" size={14} color={t.muted} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontFamily: font.bodySemi, fontSize: 13, color: t.ink }}>Editing your message</Text>
+            <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 12, color: t.muted }}>
+              Magnus answers again; what the old answer saved is undone
+            </Text>
+          </View>
+          <Pressable onPress={cancelEdit} hitSlop={10} accessibilityRole="button" accessibilityLabel="Cancel editing"
+            style={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}>
+            <Feather name="x" size={18} color={t.ink} />
+          </Pressable>
+        </Animated.View>
+      ) : null}
+
       {photos.length ? (
         <Animated.View entering={FadeInDown.duration(180)} exiting={FadeOutDown.duration(120)}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: 6, paddingRight: 6 }} keyboardShouldPersistTaps="handled">
@@ -264,7 +324,7 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
       ) : null}
 
       <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
-        {listening ? (
+        {editing && !listening ? null : listening ? (
           <Pressable onPress={discardVoice} disabled={voice === "finishing"} accessibilityRole="button" accessibilityLabel="Discard voice" style={quiet}>
             <Feather name="x" size={20} color={t.ink} />
           </Pressable>
@@ -315,11 +375,14 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
         </View>
 
         <MainButton
-          mode={listening ? (voice === "listening" ? "stop" : "busy") : hasContent ? (preparing ? "busy" : "send") : "mic"}
+          mode={listening ? (voice === "listening" ? "stop" : "busy") : hasContent ? (preparing ? "busy" : "send")
+            : answeringId ? "halt" : editing ? "send" : "mic"}
           ring={ring} circle={circle}
           onPress={() => {
             if (listening) void stopAndSend();
             else if (hasContent) void send(text.trim(), "text");
+            else if (answeringId) { stopReply(answeringId); void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); }
+            else if (editing) return;
             else void startVoice();
           }}
         />
@@ -342,14 +405,14 @@ function TrayButton({ icon, label, onPress }: { icon: "camera" | "image"; label:
 
 /** One round button that is the mic, send, or stop, so the thumb never moves. */
 function MainButton({ mode, onPress, ring, circle }: {
-  mode: "mic" | "send" | "stop" | "busy"; onPress: () => void;
+  mode: "mic" | "send" | "stop" | "halt" | "busy"; onPress: () => void;
   ring: ReturnType<typeof useAnimatedStyle>; circle: { width: number; height: number; borderRadius: number; alignItems: "center"; justifyContent: "center" };
 }) {
   const t = useTheme();
   const press = useSharedValue(1);
   const pressStyle = useAnimatedStyle(() => ({ transform: [{ scale: press.value }] }));
   const bg = mode === "stop" ? t.critical : t.action;
-  const label = mode === "mic" ? "Talk to Magnus" : mode === "send" ? "Send" : mode === "stop" ? "Stop and send" : "Working";
+  const label = mode === "mic" ? "Talk to Magnus" : mode === "send" ? "Send" : mode === "stop" ? "Stop and send" : mode === "halt" ? "Stop Magnus" : "Working";
   return (
     <View style={{ width: circle.width, height: circle.height }}>
       {mode === "stop" ? <Animated.View pointerEvents="none" style={[{ ...circle, position: "absolute", backgroundColor: t.critical }, ring]} /> : null}
@@ -362,6 +425,7 @@ function MainButton({ mode, onPress, ring, circle }: {
             {mode === "mic" ? <Feather name="mic" size={20} color={t.actionInk} />
               : mode === "send" ? <Feather name="arrow-up" size={20} color={t.actionInk} />
               : mode === "stop" ? <View style={{ width: 16, height: 16, borderRadius: 3, backgroundColor: "#FFFFFF" }} />
+              : mode === "halt" ? <View style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: t.actionInk }} />
               : <ActivityIndicator size="small" color={t.actionInk} />}
           </Animated.View>
         </Pressable>

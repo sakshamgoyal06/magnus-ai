@@ -1,3 +1,5 @@
+import { fetch as streamingFetch } from "expo/fetch";
+import { parseSse } from "./chatLogic";
 import type { Connection } from "./settings";
 import type {
   ProfileNote,
@@ -58,6 +60,103 @@ export async function request<T>(path: string, init: RequestInit & { json?: unkn
 export interface CaptureUpload {
   clientId: string; kind: "text" | "voice" | "photo" | "share"; text?: string | null; sharedUrl?: string | null;
   sharedApp?: string | null; capturedAt: string; audioUri?: string | null; imageUris?: string[];
+  /** Phone only: where the turn sits in Chat (an edit keeps its place), never sent. */
+  sortAt?: string;
+}
+
+/** The person tapped stop while Magnus was answering. */
+export class StoppedError extends Error {
+  constructor() { super("Stopped"); }
+}
+
+/** Typed or dictated words with nothing attached go the streaming way, so the answer appears as it's written. */
+export function canStream(u: CaptureUpload) {
+  return (u.kind === "text" || u.kind === "voice") && !!u.text?.trim() && !u.audioUri && !u.imageUris?.length && !u.sharedUrl;
+}
+
+/**
+ * POST /v1/captures/stream and read the answer as server-sent events. Calls onText for each new piece
+ * of the answer and returns the saved result once the server has committed it.
+ */
+async function captureStream(
+  u: CaptureUpload,
+  on: { signal: AbortSignal; onText(d: string): void; onReset(): void },
+): Promise<CaptureResult> {
+  const c = conn;
+  if (!c) throw new ApiError(0, "Not connected");
+  // Our own abort (no word from the server for a while) is told apart from the person's stop.
+  const ctrl = new AbortController();
+  let timedOut = false;
+  let idle: ReturnType<typeof setTimeout> | null = null;
+  const touch = () => {
+    if (idle) clearTimeout(idle);
+    idle = setTimeout(() => { timedOut = true; ctrl.abort(); }, 45_000);
+  };
+  const stop = () => ctrl.abort();
+  if (on.signal.aborted) throw new StoppedError();
+  on.signal.addEventListener("abort", stop);
+  touch();
+  try {
+    let res: Awaited<ReturnType<typeof streamingFetch>>;
+    try {
+      res = await streamingFetch(c.serverUrl + "/v1/captures/stream", {
+        method: "POST",
+        signal: ctrl.signal,
+        headers: { authorization: `Bearer ${c.token}`, "content-type": "application/json", accept: "text/event-stream" },
+        body: JSON.stringify({ clientId: u.clientId, kind: u.kind, text: u.text, capturedAt: u.capturedAt }),
+      });
+    } catch {
+      if (on.signal.aborted) throw new StoppedError();
+      throw new ApiError(0, timedOut ? "The server took too long" : "No connection");
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      let body: any = null;
+      try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+      reportStatus(res.status, c);
+      throw new ApiError(res.status, body?.error ?? `Server error ${res.status}`);
+    }
+
+    let buffer = "";
+    let result: CaptureResult | null = null;
+    const handle = (chunk: string) => {
+      const { events, rest } = parseSse(buffer + chunk);
+      buffer = rest;
+      for (const e of events) {
+        if (e.event === "text") on.onText((JSON.parse(e.data) as { d: string }).d);
+        else if (e.event === "reset") on.onReset();
+        else if (e.event === "done") result = JSON.parse(e.data) as CaptureResult;
+        else if (e.event === "error") throw new ApiError(503, (JSON.parse(e.data) as { error: string }).error);
+      }
+    };
+    try {
+      const reader = res.body?.getReader();
+      if (reader) {
+        const decoder = new TextDecoder();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          touch();
+          handle(decoder.decode(value, { stream: true }));
+        }
+        handle(decoder.decode() + "\n\n");
+      } else {
+        handle((await res.text()) + "\n\n");
+      }
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      if (on.signal.aborted) throw new StoppedError();
+      throw new ApiError(0, timedOut ? "The server took too long" : "Connection lost while Magnus was answering");
+    }
+    const done = result as CaptureResult | null;
+    if (!done) throw new ApiError(0, "Connection lost while Magnus was answering");
+    // Same as the plain route's 503: Magnus couldn't answer this time; keep it queued and try again.
+    if (done.status === "failed") throw new ApiError(503, done.error ?? "Magnus couldn't answer");
+    return done;
+  } finally {
+    if (idle) clearTimeout(idle);
+    on.signal.removeEventListener("abort", stop);
+  }
 }
 
 export const api = {
@@ -78,6 +177,7 @@ export const api = {
       form.append("images", { uri, name: `photo-${i}.jpg`, type: "image/jpeg" } as unknown as Blob));
     return request<CaptureResult>("/v1/captures", { method: "POST", body: form, timeoutMs: 90_000 });
   },
+  captureStream,
   undo: (captureId: string) => request<{ ok: boolean }>(`/v1/captures/${captureId}/undo`, { method: "POST" }),
   history: (before?: string) => request<{ captures: HistoryRow[] }>(`/v1/captures${before ? `?before=${encodeURIComponent(before)}` : ""}`),
 
@@ -144,4 +244,5 @@ export const api = {
 export interface HistoryRow {
   id: string; client_id: string; kind: string; text: string | null; transcript: string | null; shared_url: string | null;
   status: string; reply: string | null; cards: import("./types").Card[] | null; undone_at: string | null; captured_at: string;
+  feedback?: "up" | "down" | null;
 }

@@ -1,5 +1,5 @@
 import { recordUsage } from "./usage.js";
-import type { Brain, BrainAction, SaveItem } from "../ai/brain.js";
+import type { Brain, BrainAction, BrainStream, SaveItem } from "../ai/brain.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import type { Db } from "../db/db.js";
 import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete } from "./items.js";
@@ -57,7 +57,7 @@ export interface CaptureDeps {
  * capture again, and the second call returns the first call's cards without saving twice.
  * A capture that Claude can't place is still saved, as a moment with the original words.
  */
-export async function processCapture(deps: CaptureDeps, input: CaptureInput): Promise<CaptureResult> {
+export async function processCapture(deps: CaptureDeps, input: CaptureInput, stream?: BrainStream | null): Promise<CaptureResult> {
   const { db } = deps;
   const now = deps.now?.() ?? new Date();
   const today = localDate(now, deps.timeZone);
@@ -123,6 +123,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput): Pr
       mood: await todayMood(db, today),
       via: input.kind,
       context: await chatContext(db, { today, timeZone: deps.timeZone, excludeCaptureId: capture.id }),
+      stream: stream ?? null,
     });
     actions = out.actions;
     reply = out.reply;
@@ -271,11 +272,20 @@ async function saveFromAction(
 }
 
 /** Undo everything one capture did: new items removed, changed items put back, modes ended. */
+/** Thumbs up or down on one of Magnus's answers, with an optional note. Kept with the capture. */
+export async function rateCapture(db: Db, captureId: string, rating: "up" | "down" | null, note: string | null): Promise<boolean> {
+  const rows = await db.query(
+    `update captures set result = coalesce(result, '{}'::jsonb) || jsonb_build_object('feedback', $2::jsonb) where id = $1 returning id`,
+    [captureId, JSON.stringify(rating ? { rating, note, at: new Date().toISOString() } : null)],
+  );
+  return rows.length > 0;
+}
+
 export async function undoCapture(db: Db, captureId: string, timeZone: string, now = new Date()): Promise<boolean> {
   const [cap] = await db.query<{ result: { undo: UndoStep[] } | null; undone_at: string | null }>(
     `select result, undone_at from captures where id = $1`, [captureId],
   );
-  if (!cap?.result || cap.undone_at) return false;
+  if (!cap?.result?.undo || cap.undone_at) return false;
   const today = localDate(now, timeZone);
   await db.transaction(async (tx) => {
     for (const step of [...cap.result!.undo].reverse()) {

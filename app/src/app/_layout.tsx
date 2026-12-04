@@ -7,6 +7,7 @@ import { StatusBar } from "expo-status-bar";
 import React, { useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { getConnection, setConnection, setUnauthorizedHandler } from "../lib/api";
 import { account, cachedUser, onUnauthorized } from "../lib/auth";
@@ -26,7 +27,10 @@ export default function Root() {
     <ShareIntentProvider options={{ resetOnBackground: true }}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <SafeAreaProvider>
-          <App />
+          {/* Frame-by-frame keyboard tracking, so the chat box rides on top of the keyboard (Android draws edge to edge). */}
+          <KeyboardProvider statusBarTranslucent navigationBarTranslucent preserveEdgeToEdge>
+            <App />
+          </KeyboardProvider>
         </SafeAreaProvider>
       </GestureHandlerRootView>
     </ShareIntentProvider>

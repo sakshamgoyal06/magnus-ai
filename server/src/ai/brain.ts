@@ -83,6 +83,19 @@ export interface BrainInput {
   via?: "text" | "voice" | "photo" | "share";
   /** Recent chat turns, journal, what's on his mind, what's coming up, goals: so Magnus can talk, not just file. */
   context?: ChatContext | null;
+  /** Live reply text for the app's streaming chat. Leave out for a plain request. */
+  stream?: BrainStream | null;
+}
+
+/**
+ * Words as Magnus writes them. onText gets each new piece of reply text; onReset says "throw away what
+ * you showed so far" (the cheap model's answer is being replaced by the smarter one). The final reply
+ * in BrainOutput is always the one that counts. signal stops the model when the person taps stop.
+ */
+export interface BrainStream {
+  onText(delta: string): void;
+  onReset(): void;
+  signal?: AbortSignal;
 }
 
 export interface BrainOutput {

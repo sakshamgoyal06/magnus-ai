@@ -13,8 +13,9 @@ let server: Server;
 let base: string;
 const brain: Brain = {
   async process(i) {
+    if (i.stream) { i.stream.onText("Added "); i.stream.onText("to watch."); }
     return {
-      invalid: 0, reply: null,
+      invalid: 0, reply: i.stream ? "Added to watch." : null,
       actions: [{ tool: "save_item", input: {
         type: "list_item", title: "Past Lives", list: "watch", original_text: i.text, pillar: null, due_date: null,
         remind_at: null, event_start: null, event_end: null, person: null, place: null, notes: null, group: null,
@@ -61,6 +62,34 @@ describe("API", () => {
     expect(shelf.body.items).toHaveLength(1);
     const summary = await call("/v1/lists/summary");
     expect(summary.body.lists).toEqual([{ list: "watch", want: 1, doing: 0, done_this_year: 0 }]);
+  });
+
+  it("streams a chat reply as server-sent events, then takes feedback", async () => {
+    const res = await fetch(`${base}/v1/captures/stream`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ clientId: "client-stream-1", kind: "text", text: "add past lives to watch" }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const raw = await res.text();
+    const events = raw.split("\n\n").filter((b) => b.startsWith("event:")).map((b) => {
+      const [e, d] = b.split("\n");
+      return { event: e.slice(7), data: JSON.parse(d.slice(6)) };
+    });
+    expect(events.filter((e) => e.event === "text").map((e) => e.data.d).join("")).toBe("Added to watch.");
+    const done = events.at(-1)!;
+    expect(done.event).toBe("done");
+    expect(done.data.reply).toBe("Added to watch.");
+    expect(done.data.cards[0].item.title).toBe("Past Lives");
+
+    const fb = await call(`/v1/captures/${done.data.captureId}/feedback`, { method: "POST", json: { rating: "up" } });
+    expect(fb.body.ok).toBe(true);
+    const hist = await call("/v1/captures");
+    expect(hist.body.captures[0].feedback).toBe("up");
+    // Feedback doesn't get in the way of Undo.
+    const undo = await call(`/v1/captures/${done.data.captureId}/undo`, { method: "POST" });
+    expect(undo.body.ok).toBe(true);
   });
 
   it("score tap sets the day mode, and What now? returns one pick", async () => {

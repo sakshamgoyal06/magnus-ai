@@ -1,10 +1,11 @@
 import * as Crypto from "expo-crypto";
 import { Directory, File, Paths } from "expo-file-system";
-import { api, ApiError, isLimited, isOffline, reportStatus, type CaptureUpload } from "./api";
+import { api, ApiError, canStream, isLimited, isOffline, reportStatus, StoppedError, type CaptureUpload } from "./api";
 import { emit } from "./bus";
 import {
-  cacheItems, dueOutbox, enqueue, getKv, outboxDone, outboxFailed, outboxRetryNow, putChat, setKv, updateChat,
+  cacheItems, chatRow, dueOutbox, enqueue, getKv, outboxDone, outboxFailed, outboxRetryNow, putChat, setKv, updateChat, type ChatRow,
 } from "./db";
+import { appendLive, endLive, resetLive, startLive, stopReply } from "./live";
 import { backoffMs } from "./logic";
 import { cancelReminder, reconcileReminders, scheduleReminder } from "./notify";
 import type { Card, Item } from "./types";
@@ -44,16 +45,19 @@ export function sendQueuedNow() {
 }
 
 /** Every capture goes through the outbox first, so nothing is lost offline. */
-export async function capture(c: NewCapture): Promise<string> {
+export async function capture(c: NewCapture, opts: { replaces?: string; sortAt?: string; edited?: boolean } = {}): Promise<string> {
   const clientId = newId();
   const capturedAt = new Date().toISOString();
   const audioUri = c.audioUri ? keep(c.audioUri, `${clientId}.m4a`) : null;
   const imageUris = (c.imageUris ?? []).map((u, i) => keep(u, `${clientId}-${i}.jpg`));
   putChat({
     id: clientId, role: "me", kind: c.kind, text: c.text ?? c.sharedUrl ?? null, imageUris, audioUri,
-    state: "sending", createdAt: capturedAt,
+    state: "sending", createdAt: opts.sortAt ?? capturedAt, replaces: opts.replaces ?? null, edited: opts.edited,
   });
-  const upload: CaptureUpload = { clientId, kind: c.kind, text: c.text, sharedUrl: c.sharedUrl, sharedApp: c.sharedApp, capturedAt, audioUri, imageUris };
+  const upload: CaptureUpload = {
+    clientId, kind: c.kind, text: c.text, sharedUrl: c.sharedUrl, sharedApp: c.sharedApp, capturedAt, audioUri, imageUris,
+    sortAt: opts.sortAt,
+  };
   enqueue(clientId, "capture", upload);
   emit("chat", "outbox");
   void flush();
@@ -76,7 +80,12 @@ export function flush(): Promise<void> {
 }
 
 async function doFlush() {
-  for (const row of dueOutbox()) {
+  // Look again after each one, so a message sent while an earlier one was being answered goes straight after it.
+  const tried = new Set<string>();
+  for (;;) {
+    const row = dueOutbox().find((r) => !tried.has(r.id));
+    if (!row) break;
+    tried.add(row.id);
     const ok = await runOne(row.id, row.op, JSON.parse(row.payload), row.attempts);
     if (ok === OFFLINE) break; // no point hammering the rest while offline
   }
@@ -88,8 +97,9 @@ const OFFLINE = Symbol("offline");
 async function runOne(id: string, op: string, payload: any, attempts = 0): Promise<unknown> {
   try {
     if (op === "capture") {
-      const res = await api.capture(payload as CaptureUpload);
-      onCaptured(payload as CaptureUpload, res.captureId, res.transcript, res.reply, res.cards);
+      const u = payload as CaptureUpload;
+      const res = canStream(u) ? await streamCapture(u) : await api.capture(u);
+      onCaptured(u, res.captureId, res.transcript, res.reply, res.cards);
       outboxDone(id);
       return res;
     }
@@ -113,6 +123,12 @@ async function runOne(id: string, op: string, payload: any, attempts = 0): Promi
     outboxDone(id);
     return null;
   } catch (e) {
+    if (op === "capture") endLive(id);
+    if (e instanceof StoppedError) {
+      // Stopped by the person: don't send it again. What Magnus wrote so far stays (see streamCapture).
+      outboxDone(id);
+      return null;
+    }
     const msg = e instanceof Error ? e.message : String(e);
     if (isOffline(e)) {
       const n = attempts + 1;
@@ -157,12 +173,45 @@ async function rawCall(op: { method: string; path: string; json?: unknown }) {
   return body;
 }
 
+/** Send a typed message the streaming way: the answer shows word by word, and stop works. */
+async function streamCapture(u: CaptureUpload) {
+  const stop = new AbortController();
+  startLive(u.clientId, stop);
+  try {
+    return await api.captureStream(u, {
+      signal: stop.signal,
+      onText: (d) => appendLive(u.clientId, d),
+      onReset: () => resetLive(u.clientId),
+    });
+  } catch (e) {
+    if (e instanceof StoppedError) {
+      // Keep what Magnus had written, marked as stopped, like Claude does. Nothing was saved on the server.
+      const partial = endLive(u.clientId);
+      updateChat(u.clientId, { state: "stopped", reply: null });
+      putChat({
+        id: `${u.clientId}:r`, role: "magnus", kind: "reply", reply: partial.trim() || null, cards: [], state: "stopped",
+        createdAt: new Date(new Date(u.sortAt ?? u.capturedAt).getTime() + 1).toISOString(),
+      });
+      emit("chat");
+    }
+    throw e;
+  }
+}
+
 function onCaptured(u: CaptureUpload, captureId: string, transcript: string | null, reply: string | null, cards: Card[]) {
   updateChat(u.clientId, { state: "sent", transcript, captureId, reply: null });
   putChat({
     id: `${u.clientId}:r`, role: "magnus", kind: "reply", cards, reply, captureId, state: "sent",
-    createdAt: new Date(new Date(u.capturedAt).getTime() + 1).toISOString(),
+    createdAt: new Date(new Date(u.sortAt ?? u.capturedAt).getTime() + 1).toISOString(),
   });
+  endLive(u.clientId);
+  // Edited or retried while it was on its way: the answer belongs to a version nobody is looking at,
+  // so take back whatever it filed.
+  const mine = chatRow(u.clientId);
+  if (mine?.hidden) {
+    updateChat(`${u.clientId}:r`, { hidden: true });
+    void takeBack(`${u.clientId}:r`, captureId, cards);
+  }
   drop(u.audioUri);
   u.imageUris?.forEach(drop);
   const items = cards.flatMap((c) => ("item" in c ? [c.item] : []));
@@ -188,4 +237,49 @@ export async function refreshItems(full = false) {
   emit("items");
   const { cachedItems } = await import("./db");
   void reconcileReminders(cachedItems());
+}
+
+/** Undo a capture's cards, and if the phone is offline, queue the undo for later. */
+async function takeBack(chatId: string, captureId: string, cards: Card[]) {
+  try {
+    await undoCapture(chatId, captureId, cards);
+  } catch {
+    updateChat(chatId, { undone: true });
+    for (const c of cards) if ("item" in c) void cancelReminder(c.item.id);
+    void call({ method: "POST", path: `/v1/captures/${captureId}/undo` }).catch(() => {});
+    emit("chat", "items", "today");
+  }
+}
+
+/** What to send again for a turn: the words, or the shared link. Photos and recordings aren't kept after sending. */
+export function resendable(row: ChatRow): NewCapture | null {
+  if (row.imageUris.length || (row.audioUri && !row.transcript)) return null;
+  if (row.kind === "share") return row.text ? { kind: "share", sharedUrl: row.text } : null;
+  const words = (row.text ?? row.transcript ?? "").trim();
+  if (!words) return null;
+  return { kind: row.kind === "voice" ? "voice" : "text", text: words };
+}
+
+/**
+ * Edit or Retry: send a turn again as a new version. The old version stays on the phone (‹ 1/2 ›),
+ * and whatever it filed is undone so nothing is saved twice. The new version keeps the turn's place.
+ */
+export async function replaceTurn(head: ChatRow, next: NewCapture, how: "edit" | "retry"): Promise<string> {
+  stopReply(head.id);
+  outboxDone(head.id); // not sent yet: never send the old words
+  updateChat(head.id, { hidden: true });
+  updateChat(`${head.id}:r`, { hidden: true });
+  const reply = chatRow(`${head.id}:r`);
+  if (reply?.captureId && !reply.undone) void takeBack(reply.id, reply.captureId, reply.cards);
+  const id = await capture(next, { replaces: head.id, sortAt: head.createdAt, edited: how === "edit" });
+  emit("chat");
+  return id;
+}
+
+/** Thumbs up or down on an answer. The same thumb again clears it. */
+export function rateReply(row: ChatRow, rating: "up" | "down", note?: string) {
+  const next = row.feedback === rating && !note ? null : rating;
+  updateChat(row.id, { feedback: next });
+  emit("chat");
+  if (row.captureId) void call({ method: "POST", path: `/v1/captures/${row.captureId}/feedback`, json: { rating: next, note: note ?? null } }).catch(() => {});
 }

@@ -8,6 +8,7 @@ import { loadEnv } from "./env.js";
 import { Google } from "./google/google.js";
 import { ClaudeMail } from "./ai/gmail.js";
 import { runAllJobs } from "./jobs.js";
+import { ClaudeReviewer, RoutedReviewer } from "./ai/review.js";
 
 const env = loadEnv();
 const db = createPgDb(env.LIFEOS_DATABASE_URL);
@@ -24,8 +25,15 @@ const google = env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.LIFEOS_PU
   : null;
 // Haiku reads the few bank emails code can't, and writes Gmail drafts.
 const mail = new ClaudeMail({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST });
+// Goal check: Haiku reads the gathered facts; Sonnet only if Haiku's answer doesn't validate.
+const reviewer = new RoutedReviewer({
+  fast: new ClaudeReviewer({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: "medium" }),
+  smart: new ClaudeReviewer({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_SMART, effort: "low" }),
+});
 const app = createApp({
   mail,
+  reviewer,
+  reviewEveryDays: env.LIFEOS_REVIEW_EVERY_DAYS,
   db,
   brain: new RoutedBrain({
     fast: new ClaudeBrain({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: env.LIFEOS_CAPTURE_EFFORT }),
@@ -41,8 +49,8 @@ const app = createApp({
   timeZone: env.LIFEOS_TZ,
 });
 
-// Per-user jobs (resume triggers, Sunday journal note, hourly Gmail spends), checked every 10 minutes.
-const tick = () => runAllJobs(db, { journaler, google, mail }).catch((e) => console.error("jobs failed", e));
+// Per-user jobs (resume triggers, Sunday journal note, goal check, hourly Gmail spends), checked every 10 minutes.
+const tick = () => runAllJobs(db, { journaler, google, mail, reviewer, reviewEveryDays: env.LIFEOS_REVIEW_EVERY_DAYS }).catch((e) => console.error("jobs failed", e));
 setInterval(tick, 10 * 60_000);
 void tick();
 

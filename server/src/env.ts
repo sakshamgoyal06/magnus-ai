@@ -20,6 +20,8 @@ const schema = z.object({
   LIFEOS_MODEL_SMART: z.string().default("claude-sonnet-5-5"),
   LIFEOS_CAPTURE_EFFORT: z.enum(["low", "medium", "high"]).default("low"),
   LIFEOS_TZ: z.string().default("Asia/Kolkata"),
+  // Goal check: how many days between Magnus's reviews of goals vs. what actually happened. 0 turns it off.
+  LIFEOS_REVIEW_EVERY_DAYS: z.coerce.number().int().min(0).max(30).default(3),
   // Google sign-in (optional; all four turn it on). See the "LifeOS Google sign-in" design doc.
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),

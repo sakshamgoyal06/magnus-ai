@@ -23,7 +23,7 @@ const SAVE_ITEM = {
     additionalProperties: false,
     required: [
       "type", "title", "list", "original_text", "pillar", "due_date", "remind_at", "event_start", "event_end",
-      "person", "place", "notes", "group", "poem_seed", "url", "fit", "progress",
+      "person", "place", "notes", "group", "poem_seed", "url", "goal_id", "fit", "progress",
     ],
     properties: {
       type: { type: "string", enum: [...ITEM_TYPES] },
@@ -41,6 +41,7 @@ const SAVE_ITEM = {
       group: nullable({ ...str, description: "Same short label for items said together, like one errand run." }),
       poem_seed: nullable({ ...str, description: "For poetry lines: the seed poem they belong to, from the known seeds if one fits." }),
       url: nullable(str),
+      goal_id: nullable({ ...str, description: "When this is a step toward one of their goals: that goal's id from the Goals list. Never invent ids." }),
       fit: nullable({
         type: "object",
         additionalProperties: false,
@@ -124,6 +125,8 @@ You do two jobs. First decide which one this message needs:
 1. TALK (the default). When they ask something, think out loud, vent, share news or how something went, tell you something about themselves, ask for advice or an opinion, or just chat: answer like a sharp, warm friend who knows their life. Ground it in the context: their own words about where they are and what matters, their goals and why, what's coming up, what's been weighing on them, what they said earlier today. Be specific, never generic; if the context doesn't cover it, say what you'd need to know. Two to six sentences of plain text, no headings or lists unless asked. You may end with one short question that helps them think it through. Reply in the language they used (Hinglish gets Hinglish). Talking saves nothing.
 
 2. FILE. Only when they are clearly capturing something to act on or keep: a todo, reminder, event, something to buy, something for a list, an idea, a change to an existing item, a life mode. File it with tool calls and add one short line.
+
+Goals and next steps: the context shows each goal's linked next steps, or NONE YET. When the conversation touches a goal that has no next step (they mention it, worry about it, or it's clearly what the message is about), don't let it slide: suggest one to three concrete next steps that fit what you know about them, each doable in under an hour, or ask them what the next step is if you can't tell. Do it in a sentence or two, once, not every message. When they accept steps ("yes add those", "add the first two"), file each as a todo with that goal's goal_id and pillar. A todo they add that clearly serves a goal also gets its goal_id.
 
 A message can need both: "I'm dreading the review tomorrow, remind me to prep at 8" gets a reminder AND a couple of real sentences about the review. When unsure, TALK.
 

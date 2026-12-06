@@ -7,8 +7,8 @@ import { Big, Body, Button, Card, H1, H3, Label, Muted, Row, Screen } from "../c
 import { askGoogle, cachedGoogle, googleStatus } from "../lib/google";
 import { useCached } from "../lib/hooks";
 import { monthLabel, rupees, shiftMonth } from "../lib/money";
-import { checkGmail, undoLog } from "../lib/spendUndo";
-import { CATEGORY_META, ago, spendsApi, type ActivityRow, type MoneySummary, type SpendCategory, type SpendMonth } from "../lib/spends";
+import { checkGmail, followSync, runningSync, syncLabel, undoLog } from "../lib/spendUndo";
+import { CATEGORY_META, ago, spendsApi, type ActivityRow, type MoneySummary, type SyncJob, type SpendCategory, type SpendMonth } from "../lib/spends";
 import { font, useTheme } from "../lib/theme";
 
 const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
@@ -28,17 +28,21 @@ export default function Money() {
   useEffect(() => { googleStatus().then((g) => setGmailOn(g.features.gmail)).catch(() => undefined); }, []);
   const s = sum.data;
 
-  async function sync() {
+  const [progress, setProgress] = useState<string | null>(null);
+  // A check started earlier keeps running on the server: pick it up when you come back.
+  useEffect(() => { void runningSync().then((j) => { if (j) void sync(j); }); }, []);
+
+  async function sync(resume?: SyncJob) {
     setSyncing(true);
     try {
-      const r = await checkGmail();
+      const r = resume ? await followSync((j) => setProgress(syncLabel(j)), resume) : await checkGmail((j) => setProgress(syncLabel(j)));
       if (!r) return;
       setGmailOn(true);
       const bits = [r.added ? `${r.added} new` : null, r.merged ? `${r.merged} matched to what you told me` : null, r.refunds ? `${r.refunds} refund${r.refunds > 1 ? "s" : ""}` : null].filter(Boolean);
       setNote({ text: bits.length ? `From Gmail: ${bits.join(", ")}.` : "Up to date. No new bank emails." });
     } catch (e) {
       Alert.alert("Couldn't check Gmail", e instanceof Error ? e.message : String(e));
-    } finally { setSyncing(false); }
+    } finally { setSyncing(false); setProgress(null); }
   }
 
   const maxCat = Math.max(1, ...(mon.data?.byCategory ?? []).map((c) => c.amount));
@@ -145,6 +149,7 @@ export default function Money() {
           <Button small kind="ghost" title="All activity" onPress={() => router.push("/activity")} />
         </Row>
       </Row>
+      {progress ? <Muted>{progress} It keeps going if you leave the app.</Muted> : null}
       {recent.data?.spends.length ? recent.data.spends.slice(0, 6).map((r) => (
         <SpendRow key={r.id} s={r} sources={r.sources} onPress={() => router.push(`/spend/${r.id}`)} />
       )) : <Muted>{recent.data ? "Nothing yet. Tell Magnus “450 chai with team” or tap + Log." : "Loading…"}</Muted>}

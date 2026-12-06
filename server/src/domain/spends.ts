@@ -330,12 +330,33 @@ const REVERSED = /\b(reversed|reversal|failed transaction|amount (?:has been )?c
 const CASH_OUT = /\batm\b|cash withdrawal|withdrawn at/i;
 const WALLET_LOAD = /\b(added to (?:your )?(?:wallet|amazon pay balance|paytm wallet)|wallet (?:top.?up|load(?:ed)?)|money added)\b/i;
 
-export interface SyncOptions { max?: number; aiMax?: number; userId?: string; refKey?: string }
+export interface SyncProgress { phase: "searching" | "reading" | "filing"; total: number; done: number }
+export interface SyncOptions {
+  max?: number; aiMax?: number; userId?: string; refKey?: string;
+  /** Called as emails are read and filed, for "Read 40 of 120". */
+  onProgress?: (p: SyncProgress) => void;
+}
 
-/** Read new alert emails since the last run (first run: last 60 days) and file them as spends or as evidence of known ones. */
+/** Run fn over items, at most `limit` at a time. */
+async function pool<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
+  }));
+  return out;
+}
+
+/**
+ * Read new alert emails since the last run (first run: last 60 days) and file them as spends or as evidence of known ones.
+ * Gmail reads run 8 at a time and AI reads 4 at a time (code reads the common formats first, AI only what code can't);
+ * filing is one by one, oldest first, so a refund meets the purchase it refunds.
+ */
 export async function syncGmailSpends(db: Db, google: Google, reader: SpendReader | null, opts: SyncOptions = {}): Promise<SyncResult> {
   const max = opts.max ?? 200;
   let aiLeft = opts.aiMax ?? 20;
+  const progress = opts.onProgress ?? (() => {});
+  progress({ phase: "searching", total: 0, done: 0 });
   const after = await google.resource("gmail.spends.after");
   const startedAt = Math.floor(Date.now() / 1000);
   const q = `${GMAIL_QUERY} ${after ? `after:${Number(after) - 3600}` : "newer_than:60d"}`;
@@ -351,38 +372,49 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
   const refKey = opts.refKey ?? process.env.LIFEOS_TOKEN_KEY ?? "lifeos-spend-refs";
   const res: SyncResult = { checked: 0, added: 0, byAi: 0, skipped: 0, duplicates: 0, merged: 0, refunds: 0 };
   const rules = await spendRules(db);
-  // Oldest first, so a refund meets the purchase it refunds.
-  const mails: MailMessage[] = [];
-  for (const id of ids) {
-    if (known.has(id)) continue;
-    res.checked++;
-    try { mails.push(await google.readMail(id)); } catch { res.skipped++; }
-  }
-  mails.sort((a, b) => a.at.localeCompare(b.at));
-  for (const mail of mails) {
+  const fresh = ids.filter((id) => !known.has(id));
+  res.checked = fresh.length;
+  let read = 0;
+  progress({ phase: "reading", total: fresh.length, done: 0 });
+  const got = await pool(fresh, 8, async (id) => {
+    try { return await google.readMail(id); }
+    catch { res.skipped++; return null; }
+    finally { progress({ phase: "reading", total: fresh.length, done: ++read }); }
+  });
+  const mails = got.filter((m): m is MailMessage => !!m).sort((a, b) => a.at.localeCompare(b.at));
+  // Code first; the AI only for what still looks like a payment, a few at a time.
+  const parsed = mails.map((mail) => {
     const text = mail.text.slice(0, 1500);
-    let parsed = parseAlert(mail.subject, text);
-    let by = "code";
-    if (!parsed && reader && aiLeft > 0 && LOOKS_LIKE_TXN.test(`${mail.subject} ${text}`)) {
-      aiLeft--;
-      parsed = await reader.read({ subject: mail.subject, text }).catch(() => null);
-      await recordUsage(db, "spend_read", "claude-haiku", { input: 0, output: 0 }, new Date().toISOString().slice(0, 10));
-      by = "ai";
-    }
-    if (!parsed) { res.skipped++; continue; }
+    return { mail, text, alert: parseAlert(mail.subject, text) as ParsedSpend | null, by: "code" };
+  });
+  const forAi = parsed.filter((p) => !p.alert && reader && LOOKS_LIKE_TXN.test(`${p.mail.subject} ${p.text}`)).slice(0, Math.max(0, aiLeft));
+  aiLeft -= forAi.length;
+  await pool(forAi, 4, async (p) => {
+    p.alert = await reader!.read({ subject: p.mail.subject, text: p.text }).catch(() => null);
+    p.by = "ai";
+    await recordUsage(db, "spend_read", "claude-haiku", { input: 0, output: 0 }, new Date().toISOString().slice(0, 10)).catch(() => {});
+  });
+  let filed = 0;
+  for (const { mail, text, alert, by } of parsed) {
+    progress({ phase: "filing", total: parsed.length, done: filed++ });
+    if (!alert) { res.skipped++; continue; }
     const bank = bankFrom(mail.from);
     const ref = upiRef(`${mail.subject} ${text}`);
     const ev: Evidence = {
-      source: "gmail", amount: parsed.amount, direction: parsed.direction, at: mail.at, precision: "exact",
-      refHash: ref ? refHash(ref, userId, refKey) : null, account: parsed.account, merchant: parsed.merchant,
+      source: "gmail", amount: alert.amount, direction: alert.direction, at: mail.at, precision: "exact",
+      refHash: ref ? refHash(ref, userId, refKey) : null, account: alert.account, merchant: alert.merchant,
       sender: bank, gmailId: mail.id, excerpt: excerpt(mail.subject, text), parsedBy: by,
     };
-    const outcome = await db.transaction(async (tx) => fileEmail(tx, ev, `${mail.subject} ${text}`, bank, rules));
+    let outcome: Awaited<ReturnType<typeof fileEmail>> | null;
+    // One bad email (or the hourly run filing the same one a moment earlier) doesn't stop the rest.
+    try { outcome = await db.transaction(async (tx) => fileEmail(tx, ev, `${mail.subject} ${text}`, bank, rules)); }
+    catch { outcome = null; res.skipped++; }
     if (outcome === "added") { res.added++; if (by === "ai") res.byAi++; }
     else if (outcome === "duplicate") res.duplicates++;
     else if (outcome === "merged") res.merged++;
     else if (outcome === "refund") { res.added++; res.refunds++; }
   }
+  progress({ phase: "filing", total: parsed.length, done: parsed.length });
   await google.setResource("gmail.spends.after", String(startedAt));
   return res;
 }

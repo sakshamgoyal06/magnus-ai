@@ -97,7 +97,10 @@ describe("syncGmailSpends", () => {
     const read: string[] = [];
     const reader = { read: async (m: { subject: string }) => { read.push(m.subject); return { amount: 300, currency: "INR", direction: "debit" as const, merchant: "counter", account: null }; } };
 
-    expect(await syncGmailSpends(db, fake, reader)).toMatchObject({ added: 3, byAi: 1 });
+    const seen: string[] = [];
+    expect(await syncGmailSpends(db, fake, reader, { onProgress: (p) => seen.push(`${p.phase} ${p.done}/${p.total}`) })).toMatchObject({ added: 3, byAi: 1 });
+    expect(seen).toContain("reading 4/4");
+    expect(seen[seen.length - 1]).toBe("filing 4/4");
     expect(read).toEqual(["Payment update"]);
     expect(res["gmail.spends.after"]).toBeTruthy();
     expect(await syncGmailSpends(db, fake, reader)).toMatchObject({ added: 0 });

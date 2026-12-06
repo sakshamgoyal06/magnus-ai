@@ -63,6 +63,20 @@ describe("spends you tell Magnus about", () => {
     expect((await monthSpends(db, "2026-12", "Asia/Kolkata")).spent).toBe(472);
   });
 
+  it("asks when only the amount and day tie a chat note to a bank email, and Same keeps the bank's row", async () => {
+    const said = await logSpend(db, { amount: 180, merchant: "nearby vendor", reason: "this week's groceries", category: "groceries", spentOn: "2026-12-05", source: "chat" }, ctx);
+    const g = gmail({
+      m: { id: "m", at: "2026-12-05T07:00:00Z", from: "alerts@federalbank.co.in", subject: "Your transaction was successful", text: "Amount ₹180.00 Merchant S S Fruits Not you? Head to Support on the Scapia app." },
+    });
+    await syncGmailSpends(db, g, null, opts);
+    const [bank] = await db.query<{ id: string; status: string; duplicate_of: string }>(`select id, status, duplicate_of from spends where source = 'gmail'`);
+    expect(bank).toMatchObject({ status: "possible_duplicate", duplicate_of: said.spend.id });
+    expect((await activity(db, { filter: "review" })).map((r) => r.id)).toContain(bank.id);
+    const kept = (await mergeSpends(db, bank.id, said.spend.id))!;
+    expect(kept).toMatchObject({ id: bank.id, merchant: "S S Fruits", reason: "this week's groceries", status: "confirmed" });
+    expect((await monthSpends(db, "2026-12", "Asia/Kolkata")).spent).toBe(180);
+  });
+
   it("adds the why to a bank email already in, and Undo puts it back", async () => {
     await syncGmailSpends(db, gmail({
       m: { id: "m", at: "2026-12-05T07:00:00Z", from: "alerts@hdfcbank.net", subject: "UPI txn", text: "Rs.2000.00 has been debited from account **1234 to VPA blinkit@icici BLINKIT on 05-12-26." },

@@ -204,3 +204,29 @@ export function playUrl(item: { list: string | null; title: string; url?: string
   const q = encodeURIComponent(item.title.trim());
   return music ? `https://music.youtube.com/search?q=${q}` : `https://www.youtube.com/results?search_query=${q}`;
 }
+
+// ---------- multipart upload, built by hand ----------
+export type MultipartPart =
+  | { name: string; value: string }
+  | { name: string; filename: string; type: string; bytes: Uint8Array };
+
+/**
+ * One multipart/form-data body as bytes. Photos and voice notes go up this way through expo/fetch
+ * instead of React Native's FormData { uri } parts, which failed on the phone before reaching the server.
+ */
+export function multipartBody(parts: MultipartPart[], boundary: string): Uint8Array {
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  for (const p of parts) {
+    let head = `--${boundary}\r\ncontent-disposition: form-data; name="${p.name}"`;
+    if ("bytes" in p) head += `; filename="${p.filename.replace(/["\r\n]/g, "_")}"\r\ncontent-type: ${p.type}`;
+    chunks.push(enc.encode(`${head}\r\n\r\n`));
+    chunks.push("bytes" in p ? p.bytes : enc.encode(p.value));
+    chunks.push(enc.encode("\r\n"));
+  }
+  chunks.push(enc.encode(`--${boundary}--\r\n`));
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out;
+}

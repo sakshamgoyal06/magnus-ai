@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backoffMs, blocksQueue, failCause, failMessage, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId } from "./logic.ts";
+import { backoffMs, blocksQueue, failCause, failMessage, multipartBody, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId } from "./logic.ts";
 
 test("pomodoro: short breaks, long break after 4 focus rounds", () => {
   assert.deepEqual(nextRound("focus", 1), { kind: "short_break", minutes: 5 });
@@ -86,4 +86,17 @@ test("playUrl: YouTube for Watch, YouTube Music for Songs", () => {
   assert.equal(playUrl({ ...base, list: "songs", title: "तुम ही हो " }), `https://music.youtube.com/search?q=${encodeURIComponent("तुम ही हो")}`);
   assert.equal(youtubeId("https://www.youtube.com/shorts/dQw4w9WgXcQ"), "dQw4w9WgXcQ");
   assert.equal(youtubeId("https://example.com/watch?v=dQw4w9WgXcQ"), null);
+});
+
+test("multipart body is what a server parses", async () => {
+  const body = multipartBody([
+    { name: "kind", value: "photo" },
+    { name: "images", filename: "photo-0.jpg", type: "image/jpeg", bytes: new Uint8Array([0xff, 0xd8, 0x00, 0xff]) },
+  ], "b0und");
+  const form = await new Response(body, { headers: { "content-type": "multipart/form-data; boundary=b0und" } }).formData();
+  assert.equal(form.get("kind"), "photo");
+  const img = form.get("images") as File;
+  assert.equal(img.name, "photo-0.jpg");
+  assert.equal(img.type, "image/jpeg");
+  assert.deepEqual([...new Uint8Array(await img.arrayBuffer())], [0xff, 0xd8, 0x00, 0xff]);
 });

@@ -2,7 +2,8 @@ import { fetch as streamingFetch } from "expo/fetch";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 import { parseSse } from "./chatLogic";
-import { blocksQueue, failCause, failMessage } from "./logic";
+import { File } from "expo-file-system";
+import { blocksQueue, failCause, failMessage, multipartBody, type MultipartPart } from "./logic";
 import type { Connection } from "./settings";
 import type {
   ProfileNote,
@@ -118,6 +119,53 @@ export async function request<T>(path: string, init: RequestInit & { json?: unkn
   return body as T;
 }
 
+/** A photo or recording's bytes. A file that can't be read is a 410: it can never be sent, so it isn't retried. */
+export async function readFile(uri: string, what: string): Promise<Uint8Array> {
+  try {
+    return new Uint8Array(await new File(uri).arrayBuffer());
+  } catch (e) {
+    throw new ApiError(410, `The ${what} couldn't be read on this phone${e instanceof Error && e.message ? ` (${e.message})` : ""}`);
+  }
+}
+
+/**
+ * POST a multipart body built by hand, through expo/fetch (the same native client the chat stream uses).
+ * React Native's FormData { uri } upload failed on the phone without ever reaching the server.
+ */
+export async function upload<T>(path: string, parts: MultipartPart[], timeoutMs: number, c = conn): Promise<T> {
+  if (!c) throw new ApiError(0, "Not connected");
+  const boundary = `lifeos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  const body = multipartBody(parts, boundary);
+  const startedAt = Date.now();
+  for (let attempt = 0; ; attempt++) {
+    const ctrl = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+    try {
+      const res = await streamingFetch(c.serverUrl + path, {
+        method: "POST",
+        signal: ctrl.signal,
+        headers: { authorization: `Bearer ${c.token}`, accept: "application/json", "content-type": `multipart/form-data; boundary=${boundary}` },
+        body: body.buffer as ArrayBuffer, // multipartBody makes a fresh, exactly-sized buffer
+      });
+      const text = await res.text();
+      let json: any = null;
+      try { json = text ? JSON.parse(text) : null; } catch { json = null; }
+      if (!res.ok) {
+        reportStatus(res.status, c);
+        throw new ApiError(res.status, json?.error ?? `Server error ${res.status}`);
+      }
+      return json as T;
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      if (timedOut || attempt >= 1 || AppState.currentState !== "active") throw netError(startedAt, timedOut, e);
+      await sleep(1_200);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
 export interface CaptureUpload {
   clientId: string; kind: "text" | "voice" | "photo" | "share"; text?: string | null; sharedUrl?: string | null;
   sharedApp?: string | null; capturedAt: string; audioUri?: string | null; imageUris?: string[];
@@ -225,19 +273,20 @@ export const api = {
   health: (c: Connection) => request<{ ok: boolean }>("/health", { timeoutMs: 10_000 }, c),
   status: (c?: Connection) => request<Status_>("/v1/status", { timeoutMs: 15_000 }, c ?? conn),
 
-  capture(u: CaptureUpload) {
-    const form = new FormData();
-    form.append("clientId", u.clientId);
-    form.append("kind", u.kind);
-    if (u.text) form.append("text", u.text);
-    if (u.sharedUrl) form.append("sharedUrl", u.sharedUrl);
-    if (u.sharedApp) form.append("sharedApp", u.sharedApp);
-    form.append("capturedAt", u.capturedAt);
-    // React Native's FormData takes { uri, name, type } for files.
-    if (u.audioUri) form.append("audio", { uri: u.audioUri, name: "voice.m4a", type: "audio/mp4" } as unknown as Blob);
-    (u.imageUris ?? []).forEach((uri, i) =>
-      form.append("images", { uri, name: `photo-${i}.jpg`, type: "image/jpeg" } as unknown as Blob));
-    return request<CaptureResult>("/v1/captures", { method: "POST", body: form, timeoutMs: 90_000 });
+  async capture(u: CaptureUpload) {
+    const parts: MultipartPart[] = [
+      { name: "clientId", value: u.clientId },
+      { name: "kind", value: u.kind },
+      ...(u.text ? [{ name: "text", value: u.text }] : []),
+      ...(u.sharedUrl ? [{ name: "sharedUrl", value: u.sharedUrl }] : []),
+      ...(u.sharedApp ? [{ name: "sharedApp", value: u.sharedApp }] : []),
+      { name: "capturedAt", value: u.capturedAt },
+    ];
+    if (u.audioUri) parts.push({ name: "audio", filename: "voice.m4a", type: "audio/mp4", bytes: await readFile(u.audioUri, "voice recording") });
+    for (const [i, uri] of (u.imageUris ?? []).entries()) {
+      parts.push({ name: "images", filename: `photo-${i}.jpg`, type: "image/jpeg", bytes: await readFile(uri, "photo") });
+    }
+    return upload<CaptureResult>("/v1/captures", parts, 90_000);
   },
   captureStream,
   undo: (captureId: string) => request<{ ok: boolean }>(`/v1/captures/${captureId}/undo`, { method: "POST" }),

@@ -1,5 +1,6 @@
 import { Directory, File, Paths } from "expo-file-system";
-import { request } from "./api";
+import { readFile, request, upload } from "./api";
+import type { MultipartPart } from "./logic";
 import { emit } from "./bus";
 import { enqueue, local } from "./db";
 import { flush, newId } from "./sync";
@@ -116,15 +117,16 @@ export const journalApi = {
 
 export interface JournalUpload { clientId: string; kind: JournalEntry["kind"]; text?: string | null; mood?: number | null; capturedAt: string; audioUri?: string | null }
 
-export function uploadJournal(u: JournalUpload) {
-  const form = new FormData();
-  form.append("clientId", u.clientId);
-  form.append("kind", u.kind);
-  if (u.text) form.append("text", u.text);
-  if (u.mood != null) form.append("mood", String(u.mood));
-  form.append("capturedAt", u.capturedAt);
-  if (u.audioUri) form.append("audio", { uri: u.audioUri, name: "journal.m4a", type: "audio/mp4" } as unknown as Blob);
-  return request<EntryView>("/v1/journal/entries", { method: "POST", body: form, timeoutMs: 120_000 });
+export async function uploadJournal(u: JournalUpload) {
+  const parts: MultipartPart[] = [
+    { name: "clientId", value: u.clientId },
+    { name: "kind", value: u.kind },
+    ...(u.text ? [{ name: "text", value: u.text }] : []),
+    ...(u.mood != null ? [{ name: "mood", value: String(u.mood) }] : []),
+    { name: "capturedAt", value: u.capturedAt },
+  ];
+  if (u.audioUri) parts.push({ name: "audio", filename: "journal.m4a", type: "audio/mp4", bytes: await readFile(u.audioUri, "voice recording") });
+  return upload<EntryView>("/v1/journal/entries", parts, 120_000);
 }
 
 // ---------- the phone's copy ----------

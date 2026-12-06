@@ -324,12 +324,17 @@ function scoreCandidate(ev: Evidence, c: Candidate): number | null {
   if (dt <= 10 * 60_000) score += 3;
   else if (dt <= 12 * HOUR) score += 1;
   if (ev.account && c.account) score += ev.account === c.account ? 1 : -2;
-  if (evKey && c.merchant_key) {
-    if (evKey === c.merchant_key || evKey.includes(c.merchant_key) || c.merchant_key.includes(evKey)) score += 2;
+  if (evKey && c.merchant_key && !isVague(evKey) && !isVague(c.merchant_key)) {
+    if (sameMerchant(evKey, c.merchant_key)) score += 2;
     else score -= 1;
   }
   return score;
 }
+
+/** "nearby vendor", "a shop": said in chat when the name doesn't matter. Neither a match nor a mismatch. */
+const VAGUE = /^(?:(?:a|the|some|nearby|local|street|roadside|corner)\s+)*(?:vendor|shop|store|stall|market|someone|guy|person|place|seller|thela|sabzi ?wala|wala|kirana|cart)s?$/i;
+export const isVague = (key: string) => VAGUE.test(key.trim());
+const sameMerchant = (a: string, b: string) => a === b || a.includes(b) || b.includes(a);
 
 /** Find the spend this report is about, if it is already known. */
 export async function findMatch(db: Db, ev: Evidence): Promise<MatchResult> {
@@ -356,6 +361,14 @@ export async function findMatch(db: Db, ev: Evidence): Promise<MatchResult> {
     .filter((x): x is { c: Candidate; s: number } => x.s != null && x.s >= 4)
     .sort((a, b) => b.s - a.s);
   if (!scored.length) return { kind: "none" };
+  // Chat said "today" and the bank says when, but nothing else ties them (no shop name in common): ask, don't merge.
+  const top = scored[0].c;
+  const dayOnly = ev.precision === "day" || top.time_precision === "day";
+  const evKey = merchantKey(ev.merchant ?? null);
+  const crossSource = (ev.source === "gmail") !== (top.sources ?? []).map(String).some((x) => x === "gmail");
+  if (dayOnly && crossSource && !(evKey && top.merchant_key && !isVague(evKey) && sameMerchant(evKey, top.merchant_key))) {
+    return { kind: "ambiguous", spendId: top.id };
+  }
   // A deleted spend still absorbs its own late email, so a removed duplicate doesn't come back.
   if (scored.length > 1 && scored[1].s === scored[0].s) return { kind: "ambiguous", spendId: scored[0].c.id };
   return { kind: "scored", spendId: scored[0].c.id, score: scored[0].s };
@@ -563,9 +576,9 @@ async function fileEmail(
 }
 
 /** Bump when the email reader changes in a way that should re-read spends already filed from Gmail. */
-export const READER_VERSION = "2026-12-06";
+export const READER_VERSION = "2026-12-06b";
 
-export interface RereadResult { checked: number; fixed: number; removed: number; duplicates: number; unchanged: number }
+export interface RereadResult { checked: number; fixed: number; removed: number; duplicates: number; unchanged: number; asked?: number }
 
 /**
  * Read again every spend that came from Gmail with the current reader, and correct what it got wrong:
@@ -641,6 +654,19 @@ export async function rereadGmailSpends(db: Db, google: Google, opts: { userId?:
       [r.id, alert.amount, alert.direction, alert.merchant, key, category, kind],
     );
     res.fixed++;
+  }
+  // Spends you told Magnus about that a bank email filed separately: ask whether they're the same payment.
+  for (const g of await db.query<{ id: string; amount: number; direction: "debit" | "credit"; spent_at: string; account: string | null; merchant: string | null; bank: string | null }>(
+    `select id, amount::float8 as amount, direction, spent_at, account, merchant, bank from spends s
+     where source = 'gmail' and deleted_at is null and status = 'confirmed' and reviewed_at is null
+       and not exists (select 1 from spend_evidence e where e.spend_id = s.id and e.source <> 'gmail')`,
+  )) {
+    const m = await findMatch(db, { source: "gmail", amount: g.amount, direction: g.direction, at: g.spent_at, precision: "exact", account: g.account, merchant: g.merchant, sender: g.bank });
+    if (m.kind === "none" || m.spendId === g.id) continue;
+    const [other] = await db.query<{ source: string }>(`select source from spends where id = $1 and deleted_at is null`, [m.spendId]);
+    if (!other || other.source === "gmail") continue;
+    await db.query(`update spends set status = 'possible_duplicate', duplicate_of = $2 where id = $1`, [g.id, m.spendId]);
+    res.asked = (res.asked ?? 0) + 1;
   }
   progress({ phase: "filing", total: rows.length, done: rows.length });
   await google.setResource("gmail.spends.reader", READER_VERSION);
@@ -918,9 +944,12 @@ export async function setSpendDeleted(db: Db, id: string, deleted: boolean) {
 export async function mergeSpends(db: Db, id: string, into: string): Promise<Spend | null> {
   if (id === into) return getSpend(db, id);
   return db.transaction(async (tx) => {
-    const a = await getSpend(tx, id);
-    const b = await getSpend(tx, into);
+    let a = await getSpend(tx, id);
+    let b = await getSpend(tx, into);
     if (!a || !b) return null;
+    // Keep the bank's row (its amount, time and account) and fold your note into it.
+    if (a.source === "gmail" && b.source !== "gmail") [a, b] = [b, a];
+    id = a.id; into = b.id;
     await tx.query(`update spend_evidence set spend_id = $2, match = 'user_merged' where spend_id = $1`, [id, into]);
     const fromChat = a.source !== "gmail" && b.source === "gmail";
     await tx.query(

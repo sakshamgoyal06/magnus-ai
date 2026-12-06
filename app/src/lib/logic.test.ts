@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backoffMs, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId } from "./logic.ts";
+import { backoffMs, blocksQueue, failCause, failMessage, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId } from "./logic.ts";
 
 test("pomodoro: short breaks, long break after 4 focus rounds", () => {
   assert.deepEqual(nextRound("focus", 1), { kind: "short_break", minutes: 5 });
@@ -11,8 +11,24 @@ test("pomodoro: short breaks, long break after 4 focus rounds", () => {
 });
 
 test("offline queue backs off", () => {
-  assert.equal(backoffMs(1), 5000);
-  assert.equal(backoffMs(99), 600000);
+  assert.equal(backoffMs(1), 3000);
+  assert.equal(backoffMs(2), 10000);
+  assert.equal(backoffMs(99), 300000);
+  assert.equal(backoffMs(0), 3000);
+});
+
+test("failed sends say the real reason", () => {
+  const base = { timedOut: false, wentBackground: false, phoneOnline: true, serverUp: true };
+  assert.equal(failCause(base), "dropped");
+  assert.equal(failCause({ ...base, wentBackground: true, phoneOnline: false }), "background");
+  assert.equal(failCause({ ...base, phoneOnline: false }), "phone_offline");
+  assert.equal(failCause({ ...base, serverUp: false }), "server_down");
+  assert.equal(failCause({ ...base, timedOut: true }), "timeout");
+  assert.equal(failCause({ ...base, phoneOnline: null, serverUp: null }), "dropped");
+  assert.match(failMessage("dropped", "photo", "Network request failed"), /^The photo upload failed on the way \(Network request failed\)/);
+  assert.equal(blocksQueue("phone_offline"), true);
+  assert.equal(blocksQueue("dropped"), false);
+  assert.equal(blocksQueue("background"), false);
 });
 
 test("calendar conflicts and free minutes", () => {

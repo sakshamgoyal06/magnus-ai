@@ -1,9 +1,10 @@
 import * as Crypto from "expo-crypto";
 import { Directory, File, Paths } from "expo-file-system";
-import { api, ApiError, canStream, isLimited, isOffline, reportStatus, StoppedError, type CaptureUpload } from "./api";
+import { AppState } from "react-native";
+import { api, ApiError, canStream, diagnose, isLimited, isOffline, reportStatus, StoppedError, type CaptureUpload } from "./api";
 import { emit } from "./bus";
 import {
-  cacheItems, chatRow, dueOutbox, enqueue, getKv, outboxDone, outboxFailed, outboxRetryNow, putChat, setKv, updateChat, type ChatRow,
+  cacheItems, chatRow, dueOutbox, enqueue, getKv, nextOutboxAt, outboxDone, outboxFailed, outboxRetryNow, putChat, setKv, updateChat, type ChatRow,
 } from "./db";
 import { appendLive, endLive, resetLive, startLive, stopReply } from "./live";
 import { backoffMs } from "./logic";
@@ -70,7 +71,7 @@ export async function call<T>(op: { method: "POST" | "PATCH" | "DELETE" | "PUT";
   enqueue(id, "call", op);
   emit("outbox");
   const r = await runOne(id, "call", op);
-  return (r as T) ?? null;
+  return typeof r === "symbol" ? null : ((r as T) ?? null);
 }
 
 let flushing: Promise<void> | null = null;
@@ -87,17 +88,46 @@ async function doFlush() {
     if (!row) break;
     tried.add(row.id);
     const ok = await runOne(row.id, row.op, JSON.parse(row.payload), row.attempts);
-    if (ok === OFFLINE) break; // no point hammering the rest while offline
+    // Phone offline or server down: the rest would fail too. A single failed upload doesn't hold up the others.
+    if (ok === OFFLINE) break;
   }
   emit("outbox");
+  scheduleRetry();
 }
 
+// Retry on its own: wake up when the next queued item is due, as long as LifeOS is open. Leaving and
+// coming back, the network returning and "Try now" still send straight away.
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleRetry() {
+  if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+  if (AppState.currentState !== "active") return;
+  const at = nextOutboxAt();
+  if (at == null) return;
+  retryTimer = setTimeout(() => { retryTimer = null; void flush(); }, Math.max(1_000, at - Date.now()));
+}
+AppState.addEventListener("change", (s) => {
+  if (s !== "active" && retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+});
+
 const OFFLINE = Symbol("offline");
+const LATER = Symbol("later");
+
+/** A photo or recording that's no longer on the phone can never be sent; say so instead of retrying forever. */
+function missingFile(u: CaptureUpload): string | null {
+  const uris = [...(u.imageUris ?? []), ...(u.audioUri ? [u.audioUri] : [])];
+  for (const uri of uris) {
+    try { if (!new File(uri).exists) return uri === u.audioUri ? "The voice recording is no longer on this phone" : "The photo is no longer on this phone"; }
+    catch { /* can't tell: try the upload */ }
+  }
+  return null;
+}
 
 async function runOne(id: string, op: string, payload: any, attempts = 0): Promise<unknown> {
   try {
     if (op === "capture") {
       const u = payload as CaptureUpload;
+      const gone = missingFile(u);
+      if (gone) throw new ApiError(410, gone);
       const res = canStream(u) ? await streamCapture(u) : await api.capture(u);
       onCaptured(u, res.captureId, res.transcript, res.reply, res.cards);
       outboxDone(id);
@@ -129,14 +159,17 @@ async function runOne(id: string, op: string, payload: any, attempts = 0): Promi
       outboxDone(id);
       return null;
     }
-    const msg = e instanceof Error ? e.message : String(e);
+    let msg = e instanceof Error ? e.message : String(e);
     if (isOffline(e)) {
+      const what = op === "capture" ? ((payload as CaptureUpload).imageUris?.length ? "photo" : (payload as CaptureUpload).audioUri ? "voice" : "message") : "message";
+      const why = await diagnose(e, what);
+      msg = why.message;
       const n = attempts + 1;
       outboxFailed(id, n, Date.now() + backoffMs(n), msg);
       // Keep the real reason on the bubble, so a photo that never leaves the phone says why.
       if (op === "capture") { updateChat(id, { state: "queued", reply: msg }); emit("chat"); }
       if (op === "journal") { (await import("./journal")).setLocalState(id, "queued"); emit("journal"); }
-      return OFFLINE;
+      return why.blocking ? OFFLINE : LATER;
     }
     if (isLimited(e)) {
       // Today's limit is reached: keep it queued, show why, try again in an hour.
@@ -158,11 +191,14 @@ async function rawCall(op: { method: string; path: string; json?: unknown }) {
   const { getConnection } = await import("./api");
   const c = getConnection();
   if (!c) throw new ApiError(0, "Not connected");
+  const startedAt = Date.now();
   const res = await fetch(c.serverUrl + op.path, {
     method: op.method,
     headers: { authorization: `Bearer ${c.token}`, "content-type": "application/json" },
     body: op.json === undefined ? undefined : JSON.stringify(op.json),
-  }).catch(() => { throw new ApiError(0, "No connection"); });
+  }).catch((e) => {
+    throw new ApiError(0, "No connection", { startedAt, timedOut: false, detail: e instanceof Error ? e.message : undefined });
+  });
   const text = await res.text();
   let body: any = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }

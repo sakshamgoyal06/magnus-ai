@@ -149,6 +149,14 @@ export function outboxFailed(id: string, attempts: number, nextAt: number, error
   local().runSync("update outbox set attempts = ?, next_at = ?, last_error = ? where id = ?", [attempts, nextAt, error, id]);
 }
 export function outboxRetryNow() { local().runSync("update outbox set next_at = 0"); }
+/** When the next queued item is due, so the app can wake itself to send it. */
+export function nextOutboxAt(): number | null {
+  return local().getFirstSync<{ at: number | null }>("select min(next_at) as at from outbox")?.at ?? null;
+}
+/** Why the oldest waiting item hasn't gone, for the "waiting to send" strip. */
+export function outboxLastError(): string | null {
+  return local().getFirstSync<{ e: string | null }>("select last_error as e from outbox where last_error is not null order by created_at limit 1")?.e ?? null;
+}
 
 export function wipeLocal() {
   local().execSync("delete from outbox; delete from chat; delete from items; delete from kv; delete from journal;");

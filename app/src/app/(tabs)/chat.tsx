@@ -313,7 +313,7 @@ function Versions({ index, count, onPick }: { index: number; count: number; onPi
 
 function Mine({ row, onLongPress, onPhoto }: { row: ChatRow; onLongPress: () => void; onPhoto: (uris: string[], start: number) => void }) {
   const t = useTheme();
-  const status = row.state === "sending" ? null : row.state === "queued" ? "Saved on phone · sends when online" : row.state === "failed" ? "Didn't go through" : null;
+  const status = row.state === "sending" ? null : row.state === "queued" ? "Saved on phone · sends on its own" : row.state === "failed" ? "Didn't go through" : null;
   return (
     <View style={{ alignItems: "flex-end", gap: 4 }}>
       {row.imageUris.length ? (

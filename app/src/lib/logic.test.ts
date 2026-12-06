@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backoffMs, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId } from "./logic.ts";
+import { backoffMs, blocksQueue, failCause, failMessage, multipartBody, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId } from "./logic.ts";
 
 test("pomodoro: short breaks, long break after 4 focus rounds", () => {
   assert.deepEqual(nextRound("focus", 1), { kind: "short_break", minutes: 5 });
@@ -11,8 +11,24 @@ test("pomodoro: short breaks, long break after 4 focus rounds", () => {
 });
 
 test("offline queue backs off", () => {
-  assert.equal(backoffMs(1), 5000);
-  assert.equal(backoffMs(99), 600000);
+  assert.equal(backoffMs(1), 3000);
+  assert.equal(backoffMs(2), 10000);
+  assert.equal(backoffMs(99), 300000);
+  assert.equal(backoffMs(0), 3000);
+});
+
+test("failed sends say the real reason", () => {
+  const base = { timedOut: false, wentBackground: false, phoneOnline: true, serverUp: true };
+  assert.equal(failCause(base), "dropped");
+  assert.equal(failCause({ ...base, wentBackground: true, phoneOnline: false }), "background");
+  assert.equal(failCause({ ...base, phoneOnline: false }), "phone_offline");
+  assert.equal(failCause({ ...base, serverUp: false }), "server_down");
+  assert.equal(failCause({ ...base, timedOut: true }), "timeout");
+  assert.equal(failCause({ ...base, phoneOnline: null, serverUp: null }), "dropped");
+  assert.match(failMessage("dropped", "photo", "Network request failed"), /^The photo upload failed on the way \(Network request failed\)/);
+  assert.equal(blocksQueue("phone_offline"), true);
+  assert.equal(blocksQueue("dropped"), false);
+  assert.equal(blocksQueue("background"), false);
 });
 
 test("calendar conflicts and free minutes", () => {
@@ -70,4 +86,17 @@ test("playUrl: YouTube for Watch, YouTube Music for Songs", () => {
   assert.equal(playUrl({ ...base, list: "songs", title: "तुम ही हो " }), `https://music.youtube.com/search?q=${encodeURIComponent("तुम ही हो")}`);
   assert.equal(youtubeId("https://www.youtube.com/shorts/dQw4w9WgXcQ"), "dQw4w9WgXcQ");
   assert.equal(youtubeId("https://example.com/watch?v=dQw4w9WgXcQ"), null);
+});
+
+test("multipart body is what a server parses", async () => {
+  const body = multipartBody([
+    { name: "kind", value: "photo" },
+    { name: "images", filename: "photo-0.jpg", type: "image/jpeg", bytes: new Uint8Array([0xff, 0xd8, 0x00, 0xff]) },
+  ], "b0und");
+  const form = await new Response(body, { headers: { "content-type": "multipart/form-data; boundary=b0und" } }).formData();
+  assert.equal(form.get("kind"), "photo");
+  const img = form.get("images") as File;
+  assert.equal(img.name, "photo-0.jpg");
+  assert.equal(img.type, "image/jpeg");
+  assert.deepEqual([...new Uint8Array(await img.arrayBuffer())], [0xff, 0xd8, 0x00, 0xff]);
 });

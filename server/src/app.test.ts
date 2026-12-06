@@ -13,6 +13,13 @@ let server: Server;
 let base: string;
 const brain: Brain = {
   async process(i) {
+    // "slow" messages take a moment, so a test can leave or stop mid-answer.
+    if (i.text?.includes("slow")) {
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(resolve, 400);
+        i.stream?.signal?.addEventListener("abort", () => { clearTimeout(t); reject(new Error("Stopped")); });
+      });
+    }
     if (i.stream) { i.stream.onText("Added "); i.stream.onText("to watch."); }
     return {
       invalid: 0, reply: i.stream ? "Added to watch." : null,
@@ -90,6 +97,34 @@ describe("API", () => {
     // Feedback doesn't get in the way of Undo.
     const undo = await call(`/v1/captures/${done.data.captureId}/undo`, { method: "POST" });
     expect(undo.body.ok).toBe(true);
+  });
+
+  it("keeps answering when the app leaves mid-answer; the resend gets that answer, saved once", async () => {
+    const send = (signal?: AbortSignal) => fetch(`${base}/v1/captures/stream`, {
+      method: "POST", signal,
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ clientId: "client-leave-1", kind: "text", text: "slow one: that film past lives, keep it for later" }),
+    });
+    const leave = new AbortController();
+    const first = await send(leave.signal);
+    expect(first.status).toBe(200);
+    leave.abort(); // the phone went to the background
+    await new Promise((r) => setTimeout(r, 50));
+    const raw = await (await send()).text();
+    expect(raw).toContain("event: done");
+    const hist = await call("/v1/captures");
+    expect(hist.body.captures.filter((c: any) => c.client_id === "client-leave-1")).toHaveLength(1);
+    expect(hist.body.captures[0].status).toBe("processed");
+    const items = await call("/v1/items?list=watch");
+    expect(items.body.items.filter((x: any) => x.title === "Past Lives")).toHaveLength(1);
+  });
+
+  // The test database runs one query at a time, so a stop can't arrive while an answer holds it;
+  // in production (a pool of 10) it does. This checks the route itself.
+  it("the stop route answers even when nothing is being written", async () => {
+    const stopped = await call("/v1/captures/stream/client-none/stop", { method: "POST" });
+    expect(stopped.status).toBe(200);
+    expect(stopped.body).toEqual({ ok: true, stopped: false });
   });
 
   it("score tap sets the day mode, and What now? returns one pick", async () => {

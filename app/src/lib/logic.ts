@@ -1,9 +1,46 @@
 // Pure helpers with no React Native imports, so they run under `node --test`.
 
-/** Offline queue: retry soon, then back off to at most 15 minutes. */
+/** Offline queue: retry soon, then back off to at most 5 minutes while the app is open. */
 export function backoffMs(attempts: number): number {
-  const steps = [5_000, 15_000, 60_000, 180_000, 600_000];
-  return steps[Math.min(attempts - 1, steps.length - 1)] ?? 900_000;
+  const steps = [3_000, 10_000, 30_000, 60_000, 120_000, 300_000];
+  return steps[Math.min(Math.max(attempts, 1) - 1, steps.length - 1)];
+}
+
+/**
+ * Why a request didn't go through, worked out after the fact so the bubble says the real reason
+ * instead of a blanket "No connection".
+ * - phone_offline: Android says there's no internet.
+ * - server_down: the phone is online but Magnus's server didn't answer a health check.
+ * - background: the app was put in the background while the request was on its way (Android cuts it).
+ * - timeout: the server took too long.
+ * - dropped: phone and server are both fine; this one request failed on the way (e.g. a photo upload).
+ */
+export type FailCause = "phone_offline" | "server_down" | "background" | "timeout" | "dropped";
+
+export function failCause(f: { timedOut: boolean; wentBackground: boolean; phoneOnline: boolean | null; serverUp: boolean | null }): FailCause {
+  if (f.wentBackground) return "background";
+  if (f.phoneOnline === false) return "phone_offline";
+  if (f.timedOut) return "timeout";
+  if (f.serverUp === false) return "server_down";
+  return "dropped";
+}
+
+export function failMessage(cause: FailCause, what: "message" | "photo" | "voice" = "message", detail?: string | null): string {
+  switch (cause) {
+    case "phone_offline": return "Your phone has no internet · sends when it's back";
+    case "server_down": return "Magnus's server isn't answering · trying again";
+    case "background": return "Cut off when you left the app · sending again";
+    case "timeout": return "The server took too long · trying again";
+    case "dropped": {
+      const thing = what === "photo" ? "The photo upload" : what === "voice" ? "The voice upload" : "Sending";
+      return `${thing} failed on the way${detail ? ` (${detail})` : ""} · trying again`;
+    }
+  }
+}
+
+/** Only these mean every other message would fail too, so the queue waits instead of trying the rest. */
+export function blocksQueue(cause: FailCause) {
+  return cause === "phone_offline" || cause === "server_down";
 }
 
 // ---------- Pomodoro: 25/5, long break (15) after every 4th focus round ----------
@@ -166,4 +203,30 @@ export function playUrl(item: { list: string | null; title: string; url?: string
   if (item.url) return item.url;
   const q = encodeURIComponent(item.title.trim());
   return music ? `https://music.youtube.com/search?q=${q}` : `https://www.youtube.com/results?search_query=${q}`;
+}
+
+// ---------- multipart upload, built by hand ----------
+export type MultipartPart =
+  | { name: string; value: string }
+  | { name: string; filename: string; type: string; bytes: Uint8Array };
+
+/**
+ * One multipart/form-data body as bytes. Photos and voice notes go up this way through expo/fetch
+ * instead of React Native's FormData { uri } parts, which failed on the phone before reaching the server.
+ */
+export function multipartBody(parts: MultipartPart[], boundary: string): Uint8Array {
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  for (const p of parts) {
+    let head = `--${boundary}\r\ncontent-disposition: form-data; name="${p.name}"`;
+    if ("bytes" in p) head += `; filename="${p.filename.replace(/["\r\n]/g, "_")}"\r\ncontent-type: ${p.type}`;
+    chunks.push(enc.encode(`${head}\r\n\r\n`));
+    chunks.push("bytes" in p ? p.bytes : enc.encode(p.value));
+    chunks.push(enc.encode("\r\n"));
+  }
+  chunks.push(enc.encode(`--${boundary}--\r\n`));
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out;
 }

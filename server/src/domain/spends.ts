@@ -39,21 +39,41 @@ export interface ParsedSpend {
   direction: "debit" | "credit";
   merchant: string | null;
   account: string | null;
+  /** The words around the amount: what kind of payment it was is read from these, not from the whole email. */
+  context?: string;
 }
 
 const AMOUNT = /(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)/i;
 /** SBI-style "debited by 500.0" with no currency sign. */
 const AMOUNT_BARE = /\b(?:debited|credited)\s+(?:by|for|with)\s+([\d,]+(?:\.\d{1,2})?)\b/i;
-const DEBIT = /\b(debited|spent|paid|purchase|withdrawn|sent|charged|used|using|deducted)\b/i;
+const DEBIT = /\b(debited|spent|paid|purchase|withdrawn|sent|charged|used|using|deducted|(?:transaction|payment) (?:was |is )?successful|was successful|made an? (?:online )?(?:neft |imps |rtgs |upi )?(?:payment|transfer))\b/i;
 const CREDIT = /\b(credited|received|refund(?:ed)?|reversed|deposited)\b/i;
 const ACCOUNT = /(?:a\/c|acct|account|ac|card)(?:\s*(?:no\.?|number|ending(?:\s+with)?|ending in))?\s*[:\-]?\s*(?:[x*]+\s*)?([x*]*\d{3,4})\b/i;
-/** Subjects that are never a completed transaction. */
-const NOT_A_TXN = /\b(otp|one time password|statement|offer|cashback upto|pre-approved|emi offer|payment due|due date|minimum amount due|is due|reminder|collect request|requested money|mandate|e-?mandate)\b/i;
+/** Subjects that are never a completed transaction: OTPs, statements, promos, and pre-debit notices. */
+const NOT_A_TXN = /\b(otp|one time password|statement|offer|cashback upto|pre-approved|emi offer|payment due|due date|minimum amount due|is due|reminder|collect request|requested money|mandate|e-?mandate|upcoming payment|pre-?debit|standing instructions?|auto-?pay (?:scheduled|reminder)|interest rate|processing fee|could earn|you could|save up to|\bsaved\b|limit (?:increase|enhancement)|reward points|apply now|eligible)\b/i;
+/** Body words that mean the money hasn't moved yet (a pre-debit notice), or that the amount isn't a payment (a promo). */
+const NOT_YET = /\b(will be debited|is due on|scheduled (?:to be debited|for)|upcoming (?:payment|debit)|pre-?debit notification|standing instruction\b[^.]{0,80}\bdue)\b/i;
+/** An amount that is a limit or balance, not the payment ("Available Credit Limit ... INR 10,53,787.26"). */
+const NOT_THE_AMOUNT = /(?:limit|balance|bal\.?|avl\.?|available|outstanding|could earn|saved|save|upto|up to|worth)\W{0,3}(?:\w+\W{1,3}){0,4}$/i;
+/** Card spends in another currency with no rupee amount given ("transaction of USD 28.32"). */
+const FOREIGN = /\b(?:transaction|purchase|payment|spent)\s+of\s+(USD|EUR|GBP|AED|SGD|CAD|AUD|JPY)\s*([\d,]+(?:\.\d{1,2})?)/i;
+/** Rough rupee rates for a foreign card spend, until the statement shows the exact amount. */
+const FX: Record<string, number> = { USD: 88, EUR: 102, GBP: 117, AED: 24, SGD: 68, CAD: 63, AUD: 58, JPY: 0.58 };
+/** Where an alert's footer starts: names after this are support desks, not merchants. */
+const FOOTER = /\b(?:not you\?|need help\??|head to support|best,? team|team slice|digital safety|to talk to us|if this transaction was not|if you did not|for any (?:queries|assistance)|call us|this email was sent|terms and conditions|want to convert)\b/i;
 const FAILED = /\b(?:transaction|payment|txn|transfer)\s+(?:has\s+|was\s+|is\s+)?(?:failed|declined|unsuccessful)\b|\bcould not be (?:processed|completed)\b/i;
 
 const NAME = "[A-Za-z0-9&.'*_ -]";
 /** Merchant patterns, most specific first. Each is tried on the text from the amount onwards. */
 const MERCHANT: RegExp[] = [
+  // Scapia / Federal: "Amount ₹180.00 Merchant S S Fruits Not you?"
+  new RegExp(`\\bMerchant\\s*[:\\-]?\\s+(?!name\\b)([^,;|]{2,50}?)(?=\\s+(?:not you|need help|want to|date|card|on\\b)|[,;|]|\\.\\s|$)`, "i"),
+  // HDFC UPI with a masked handle: "towards VPA ********99-2@ybl (RAJ NANDWANI) on 03-12-26"
+  new RegExp(`\\bVPA\\s+\\S+@\\S+\\s+\\(([^()]{2,50}?)\\)`, "i"),
+  // slice bank transfer: "Beneficiary Name ACME Beneficiary Acc No."
+  new RegExp(`\\bBeneficiary Name\\s+(${NAME}{2,40}?)(?=\\s+Beneficiary\\b|[,;]|\\.\\s|$)`, "i"),
+  // slice UPI: "To JAGADISH RRN ..."
+  new RegExp(`\\bTo\\s+(${NAME}{2,40}?)\\s+(?:RRN|UTR|Ref)\\b`, "i"),
   // HDFC UPI: "to VPA swiggy@icici SWIGGY on 02-12-26" (the name after the handle wins)
   new RegExp(`\\bVPA\\s+[a-z0-9._-]+@[a-z0-9.-]+\\s+(${NAME}{2,40}?)(?=\\s+on\\b|[.,;]|$)`, "i"),
   new RegExp(`\\b(?:to|VPA)\\s+(?:VPA\\s+)?([a-z0-9._-]+@[a-z0-9.-]+?)(?=\\s|[,;]|\\.\\s|\\.$|$)`, "i"),
@@ -69,8 +89,8 @@ const MERCHANT: RegExp[] = [
   new RegExp(`\\binfo[:\\s]+(${NAME}{2,40}?)(?=[,;]|\\.\\s|$)`, "i"),
 ];
 /** Credits: "by NEFT from ACME PVT LTD", "from rahul@okaxis". */
-const PAYER = new RegExp(`\\bfrom\\s+(?:VPA\\s+)?(${NAME.replace("[", "[@")}{2,40}?)(?=\\s+(?:on|ref|via)\\b|[,;]|\\.\\s|\\.$|$)`, "i");
-const NOT_A_MERCHANT = /^(your|you|a\/?c|ac|acct|account|the|card|bank|rs|inr|₹|\d|x+\d|beneficiary|merchant|upi|vpa)\b/i;
+const PAYER = new RegExp(`\\bfrom\\s+(?:VPA\\s+)?(${NAME.replace("[", "[@")}{2,40}?)(?=\\s+(?:on|ref|via|rrn|utr)\\b|[,;]|\\.\\s|\\.$|$)`, "i");
+const NOT_A_MERCHANT = /^(your|you|a\/?c|ac|acct|account|the|card|bank|rs|inr|₹|\d|x+\d|beneficiary|merchant|upi|vpa|support|us|help|customer care)\b|^(?:help|support|care|noreply|no-reply|alerts?)@/i;
 
 function cleanMerchant(m: string | undefined): string | null {
   if (!m) return null;
@@ -81,17 +101,22 @@ function cleanMerchant(m: string | undefined): string | null {
 
 /** Read the common Indian alert formats. Returns null when the email doesn't clearly say an amount moved. */
 export function parseAlert(subject: string, text: string): ParsedSpend | null {
-  const body = `${subject}. ${text}`.replace(/\s+/g, " ");
-  if (NOT_A_TXN.test(subject) || FAILED.test(body)) return null;
-  const amt = body.match(AMOUNT) ?? body.match(AMOUNT_BARE);
+  const full = cleanText(`${subject}. ${text}`);
+  if (NOT_A_TXN.test(subject) || FAILED.test(full) || NOT_YET.test(full)) return null;
+  // The footer (support desks, safety tips) never holds the payment.
+  const f = full.search(FOOTER);
+  const body = f > 40 ? full.slice(0, f) : full;
+  const amt = pickAmount(body);
   if (!amt) return null;
-  const d = body.search(DEBIT);
-  const c = body.search(CREDIT);
+  // The words around the amount must say money moved; "₹399 saved" or "₹10,000 could earn" don't.
+  const near = body.slice(Math.max(0, amt.index - 160), amt.index + 200);
+  const d = near.search(DEBIT);
+  const c = near.search(CREDIT);
   if (d < 0 && c < 0) return null;
   const isCredit = c >= 0 && (d < 0 || c < d);
-  const amount = Number(amt[1].replace(/,/g, ""));
+  const amount = amt.amount;
   if (!Number.isFinite(amount) || amount <= 0) return null;
-  const rest = body.slice(amt.index ?? 0);
+  const rest = body.slice(amt.index);
   let merchant: string | null = null;
   for (const re of isCredit ? [PAYER, ...MERCHANT] : MERCHANT) {
     merchant = cleanMerchant((rest.match(re) ?? body.match(re))?.[1]);
@@ -99,12 +124,44 @@ export function parseAlert(subject: string, text: string): ParsedSpend | null {
   }
   const acc = body.match(ACCOUNT);
   return {
+    context: body.slice(Math.max(0, amt.index - 200), amt.index + 220),
     amount,
     currency: "INR",
     direction: isCredit ? "credit" : "debit",
     merchant,
     account: acc ? acc[1].replace(/[x*]/gi, "").slice(-4) : null,
   };
+}
+
+/** Same clean-up as the Gmail reader, for text that skipped it (tests, old excerpts). */
+export function cleanText(t: string): string {
+  return t
+    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
+    .replace(/&(?:zwnj|zwj);/gi, "").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&#39;|&apos;/gi, "'")
+    .replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g, "")
+    .replace(/\s+/g, " ");
+}
+
+/**
+ * The payment's amount: the first rupee amount that isn't a limit or balance. A card spend in dollars
+ * with no rupee amount is converted at a rough rate.
+ */
+function pickAmount(body: string): { amount: number; index: number } | null {
+  const fx = body.match(FOREIGN);
+  for (const m of body.matchAll(new RegExp(AMOUNT.source, "gi"))) {
+    const before = body.slice(Math.max(0, (m.index ?? 0) - 40), m.index);
+    if (NOT_THE_AMOUNT.test(before)) continue;
+    // "USD 5.90 | ₹ 548.75": the rupee amount right next to the dollar one is the one to keep.
+    if (fx && (m.index ?? 0) > (fx.index ?? 0) + 120) break;
+    return { amount: Number(m[1].replace(/,/g, "")), index: m.index ?? 0 };
+  }
+  if (fx) {
+    const rate = FX[fx[1].toUpperCase()];
+    if (rate) return { amount: Math.round(Number(fx[2].replace(/,/g, "")) * rate * 100) / 100, index: fx.index ?? 0 };
+  }
+  const bare = body.match(AMOUNT_BARE);
+  return bare ? { amount: Number(bare[1].replace(/,/g, "")), index: bare.index ?? 0 } : null;
 }
 
 /** The key a category fix is remembered by: "swiggy@icici" and "SWIGGY" both give "swiggy". */
@@ -127,14 +184,16 @@ export function excerpt(subject: string, text: string): string {
 }
 
 const CATEGORY_WORDS: [SpendCategory, RegExp][] = [
-  ["food", /swiggy|zomato|eatsure|domino|pizza|mcdonald|kfc|burger|starbucks|cafe|chai|restaurant|dineout|eatclub|box8|faasos/i],
-  ["groceries", /blinkit|zepto|instamart|bigbasket|dmart|jiomart|grofers|more retail|reliance fresh|nature'?s basket|milkbasket|country delight/i],
+  ["bills", /anthropic|claude\.ai|openai|chatgpt|elevenlabs|github|vercel|railway san|digitalocean|notion|figma|google (?:one|cloud|workspace)|icloud|\baws\b/i],
+  ["travel", /make ?my ?trip|\bmmt\b|passenger railway|irctc/i],
+  ["food", /sweets|misth?an|mishtan|namkeen|chaat|coffee|juice|ice ?cream|bakery|bakers|dhaba|bhojnalaya|canteen|tiffin|swiggy|zomato|eatsure|domino|pizza|mcdonald|kfc|burger|starbucks|cafe|chai|restaurant|dineout|eatclub|box8|faasos/i],
+  ["groceries", /blinkit|blink commerce|zepto|fruit|vegetable|sabzi|kirana|dairy|fresh ?mart|provision|general store|supermarket|instamart|bigbasket|dmart|jiomart|grofers|more retail|reliance fresh|nature'?s basket|milkbasket|country delight/i],
   ["shopping", /amazon|flipkart|myntra|ajio|nykaa|meesho|tata ?cliq|decathlon|ikea|croma|reliance digital|uniqlo|h&m|zara/i],
   ["travel", /uber|ola|rapido|irctc|makemytrip|goibibo|cleartrip|indigo|air ?india|vistara|akasa|redbus|ixigo|metro|fastag|namma yatri/i],
-  ["fuel", /petrol|fuel|hpcl|iocl|bpcl|indian oil|bharat petroleum|shell/i],
+  ["fuel", /petrol|filling station|fuel station|hpcl|iocl|bpcl|indian oil|bharat petroleum|shell/i],
   ["bills", /airtel|jio|vodafone|vi\b|bsnl|electricity|bescom|tata power|adani|msedcl|gas|broadband|act fibernet|water bill|recharge|bill ?pay/i],
   ["rent", /\brent\b|nobroker|housing\.com|nestaway/i],
-  ["health", /pharm|apollo|1mg|netmeds|medplus|practo|hospital|clinic|diagnostic|lab|cult\.?fit|gym/i],
+  ["health", /medical|chemist|medicos|pharm|apollo|1mg|netmeds|medplus|practo|hospital|clinic|diagnostic|lab|cult\.?fit|gym/i],
   ["entertainment", /netflix|spotify|prime video|hotstar|youtube|bookmyshow|pvr|inox|steam|playstation|apple\.com|google play/i],
   ["education", /udemy|coursera|byju|unacademy|school|college|university|course/i],
   ["investments", /zerodha|groww|upstox|kuvera|coin|mutual fund|\bsip\b|nps|ppf|indmoney|smallcase/i],
@@ -145,11 +204,12 @@ const CATEGORY_WORDS: [SpendCategory, RegExp][] = [
 ];
 
 /** Paying a credit card bill: the card spends are already counted, so this is a transfer, not a spend. */
-const CARD_BILL = /credit card (?:bill )?payment|payment (?:received |of [^.]{0,30})?(?:towards|for|on|to) (?:your )?(?:\w+ ){0,3}credit card|\bcc ?(?:bill ?)?payment|card payment received|self transfer|to own account/i;
+const CARD_BILL = /^slice$|small finance bank|card ?bill|repayment|@slc\b|cred club|credit card (?:bill )?payment|payment (?:received |of [^.]{0,30})?(?:towards|for|on|to) (?:your )?(?:\w+ ){0,3}credit card|\bcc ?(?:bill ?)?payment|card payment received|self transfer|to own account/i;
 
 export function guessCategory(merchant: string | null, text: string): SpendCategory {
   const hay = `${merchant ?? ""} ${text}`;
-  if (CARD_BILL.test(hay)) return "transfers";
+  // Paying slice (or another card) from its own app is the card bill.
+  if (CARD_BILL.test(hay) || /^(?:slice|cred|onecard)$/i.test(merchant ?? "")) return "transfers";
   for (const [c, re] of CATEGORY_WORDS) if (re.test(merchant ?? "") ) return c;
   for (const [c, re] of CATEGORY_WORDS) if (re.test(hay)) return c;
   // A UPI payment to a person's handle (rahul@okaxis): a real spend, shown as "people".
@@ -323,7 +383,11 @@ async function applyBankFacts(db: Db, spendId: string, ev: Evidence, bank: strin
 
 // ---------- Gmail sync ----------
 
-export interface SyncResult { checked: number; added: number; byAi: number; skipped: number; duplicates: number; merged: number; refunds: number }
+export interface SyncResult {
+  checked: number; added: number; byAi: number; skipped: number; duplicates: number; merged: number; refunds: number;
+  /** When the reader was improved, spends already filed were read again first. */
+  reread?: RereadResult;
+}
 
 const REFUND_WORDS = /\b(refund(?:ed)?|reversal|reversed|returned|chargeback)\b/i;
 const REVERSED = /\b(reversed|reversal|failed transaction|amount (?:has been )?credited back)\b/i;
@@ -357,6 +421,10 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
   let aiLeft = opts.aiMax ?? 20;
   const progress = opts.onProgress ?? (() => {});
   progress({ phase: "searching", total: 0, done: 0 });
+  // A better reader re-reads what the old one filed, once.
+  const reread = (await google.resource("gmail.spends.reader")) !== READER_VERSION
+    ? await rereadGmailSpends(db, google, { userId: opts.userId, refKey: opts.refKey, onProgress: opts.onProgress })
+    : undefined;
   const after = await google.resource("gmail.spends.after");
   const startedAt = Math.floor(Date.now() / 1000);
   const q = `${GMAIL_QUERY} ${after ? `after:${Number(after) - 3600}` : "newer_than:60d"}`;
@@ -370,8 +438,10 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
   );
   const userId = opts.userId ?? (await db.query<{ id: string | null }>(`select lifeos_uid()::text as id`))[0]?.id ?? "owner";
   const refKey = opts.refKey ?? process.env.LIFEOS_TOKEN_KEY ?? "lifeos-spend-refs";
-  const res: SyncResult = { checked: 0, added: 0, byAi: 0, skipped: 0, duplicates: 0, merged: 0, refunds: 0 };
+  const res: SyncResult = { checked: 0, added: 0, byAi: 0, skipped: 0, duplicates: 0, merged: 0, refunds: 0, ...(reread ? { reread } : {}) };
   const rules = await spendRules(db);
+  const [me] = await db.query<{ name: string | null }>(`select name from users where id = lifeos_uid()`).catch(() => []);
+  const ownName = me?.name ?? null;
   const fresh = ids.filter((id) => !known.has(id));
   res.checked = fresh.length;
   let read = 0;
@@ -399,7 +469,10 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
     progress({ phase: "filing", total: parsed.length, done: filed++ });
     if (!alert) { res.skipped++; continue; }
     const bank = bankFrom(mail.from);
-    const ref = upiRef(`${mail.subject} ${text}`);
+    const context = `${mail.subject} ${alert.context ?? cleanText(text).slice(0, 400)}`;
+    const whole = cleanText(`${mail.subject} ${mail.text}`);
+    const cut = whole.search(FOOTER);
+    const ref = upiRef(whole) ?? textRef(cut > 40 ? whole.slice(0, cut) : whole);
     const ev: Evidence = {
       source: "gmail", amount: alert.amount, direction: alert.direction, at: mail.at, precision: "exact",
       refHash: ref ? refHash(ref, userId, refKey) : null, account: alert.account, merchant: alert.merchant,
@@ -407,7 +480,7 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
     };
     let outcome: Awaited<ReturnType<typeof fileEmail>> | null;
     // One bad email (or the hourly run filing the same one a moment earlier) doesn't stop the rest.
-    try { outcome = await db.transaction(async (tx) => fileEmail(tx, ev, `${mail.subject} ${text}`, bank, rules)); }
+    try { outcome = await db.transaction(async (tx) => fileEmail(tx, ev, context, bank, rules, ownName)); }
     catch { outcome = null; res.skipped++; }
     if (outcome === "added") { res.added++; if (by === "ai") res.byAi++; }
     else if (outcome === "duplicate") res.duplicates++;
@@ -419,8 +492,27 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
   return res;
 }
 
+/**
+ * The same alert sent twice (ICICI does) has the same words, down to the second or the reference number.
+ * Only used when the words carry such a time or number: two ₹60 payments at one shop on one day can be real.
+ */
+export function textRef(words: string): string | null {
+  const t = cleanText(words).toLowerCase().trim();
+  if (!/\b\d{1,2}:\d{2}:\d{2}\b|\b[a-z]{0,4}\d{8,}\b/i.test(t)) return null;
+  return `txt:${createHmac("sha256", "lifeos-text").update(t).digest("hex").slice(0, 24)}`;
+}
+
+/** Paying yourself (another of your accounts): "towards MR SAKSHAM GOYAL". */
+export function isOwnName(merchant: string | null, ownName: string | null): boolean {
+  if (!merchant || !ownName) return false;
+  const words = (x: string) => x.toLowerCase().replace(/[^a-z ]/g, " ").split(/\s+/).filter((w) => w.length > 1 && !["mr", "ms", "mrs", "dr"].includes(w));
+  const mine = words(ownName);
+  const theirs = new Set(words(merchant));
+  return mine.length > 0 && mine.every((w) => theirs.has(w)) && theirs.size <= mine.length + 1;
+}
+
 async function fileEmail(
-  db: Db, ev: Evidence, text: string, bank: string | null, rules: Map<string, SpendRule>,
+  db: Db, ev: Evidence, text: string, bank: string | null, rules: Map<string, SpendRule>, ownName: string | null = null,
 ): Promise<"added" | "duplicate" | "merged" | "refund"> {
   const match = await findMatch(db, ev);
   if (match.kind === "exact_ref" || match.kind === "scored") {
@@ -431,7 +523,7 @@ async function fileEmail(
   }
   const key = merchantKey(ev.merchant ?? null);
   const rule = key ? rules.get(key) : undefined;
-  let category: SpendCategory = rule?.category ?? guessCategory(ev.merchant ?? null, text);
+  let category: SpendCategory = rule?.category ?? (isOwnName(ev.merchant ?? null, ownName) ? "transfers" : guessCategory(ev.merchant ?? null, text));
   let kind = "purchase";
   let refundOf: string | null = null;
   let status = match.kind === "ambiguous" ? "possible_duplicate" : "confirmed";
@@ -468,6 +560,91 @@ async function fileEmail(
   );
   await addEvidence(db, row.id, ev, "new");
   return kind === "refund" || kind === "reversal" ? "refund" : "added";
+}
+
+/** Bump when the email reader changes in a way that should re-read spends already filed from Gmail. */
+export const READER_VERSION = "2026-12-06";
+
+export interface RereadResult { checked: number; fixed: number; removed: number; duplicates: number; unchanged: number }
+
+/**
+ * Read again every spend that came from Gmail with the current reader, and correct what it got wrong:
+ * promos and pre-debit notices are removed, amounts, shops, categories and kinds are corrected, and the
+ * same alert sent twice keeps one spend. Spends you edited keep your changes (only removal and duplicates
+ * apply to them). Removed rows stay in the database with deleted_at, so they can be brought back.
+ */
+export async function rereadGmailSpends(db: Db, google: Google, opts: { userId?: string; refKey?: string; onProgress?: (p: SyncProgress) => void } = {}): Promise<RereadResult> {
+  const progress = opts.onProgress ?? (() => {});
+  const userId = opts.userId ?? (await db.query<{ id: string | null }>(`select lifeos_uid()::text as id`))[0]?.id ?? "owner";
+  const refKey = opts.refKey ?? process.env.LIFEOS_TOKEN_KEY ?? "lifeos-spend-refs";
+  const rules = await spendRules(db);
+  const [me] = await db.query<{ name: string | null }>(`select name from users where id = lifeos_uid()`).catch(() => []);
+  const ownName = me?.name ?? null;
+  const rows = await db.query<{ id: string; evidence_id: string; gmail_id: string; edited_at: string | null; kind: string; category: SpendCategory; amount: number; merchant: string | null }>(
+    `select s.id, e.id as evidence_id, e.gmail_id, s.edited_at, s.kind, s.category, s.amount::float8 as amount, s.merchant
+     from spends s join spend_evidence e on e.spend_id = s.id and e.source = 'gmail' and e.gmail_id is not null
+     where s.deleted_at is null and s.source = 'gmail' order by s.spent_at, e.gmail_id`,
+  );
+  const res: RereadResult = { checked: rows.length, fixed: 0, removed: 0, duplicates: 0, unchanged: 0 };
+  let read = 0;
+  progress({ phase: "reading", total: rows.length, done: 0 });
+  const mails = await pool(rows, 8, async (r) => {
+    try { return await google.readMail(r.gmail_id); } catch { return null; } finally { progress({ phase: "reading", total: rows.length, done: ++read }); }
+  });
+  const byRef = new Map<string, string>();
+  for (let i = 0; i < rows.length; i++) {
+    progress({ phase: "filing", total: rows.length, done: i });
+    const r = rows[i];
+    const mail = mails[i];
+    if (!mail) { res.unchanged++; continue; }
+    const alert = parseAlert(mail.subject, mail.text);
+    if (!alert) {
+      // Not a payment after all (a promo, or a notice of a debit still to come).
+      await db.query(`update spends set deleted_at = now(), notes = coalesce(notes, 'Removed by Magnus: this email was not a payment.') where id = $1`, [r.id]);
+      res.removed++;
+      continue;
+    }
+    const whole = cleanText(`${mail.subject} ${mail.text}`);
+    const cut = whole.search(FOOTER);
+    const ref = upiRef(whole) ?? textRef(cut > 40 ? whole.slice(0, cut) : whole);
+    const hash = ref ? refHash(ref, userId, refKey) : null;
+    if (hash) {
+      const first = byRef.get(`${alert.direction}:${hash}`);
+      if (first && first !== r.id) {
+        // The same alert twice: one spend, both emails as its evidence.
+        await db.query(`update spend_evidence set spend_id = $2, match = 'exact_ref', ref_hash = $3 where spend_id = $1 and source = 'gmail'`, [r.id, first, hash]);
+        await db.query(`update spends set deleted_at = now(), gmail_id = null, notes = coalesce(notes, 'Removed by Magnus: the same bank email arrived twice.') where id = $1`, [r.id]);
+        res.duplicates++;
+        continue;
+      }
+      byRef.set(`${alert.direction}:${hash}`, r.id);
+    }
+    const context = `${mail.subject} ${alert.context ?? ""}`;
+    const key = merchantKey(alert.merchant);
+    const rule = key ? rules.get(key) : undefined;
+    let category: SpendCategory = rule?.category ?? (isOwnName(alert.merchant, ownName) ? "transfers" : guessCategory(alert.merchant, context));
+    let kind = r.kind;
+    if (kind !== "refund" && kind !== "reversal") {
+      kind = "purchase";
+      if (alert.direction === "debit" && CASH_OUT.test(context)) { kind = "cash_withdrawal"; category = "cash"; }
+      else if (alert.direction === "debit" && WALLET_LOAD.test(context)) { kind = "wallet_load"; category = "transfers"; }
+      else if (category === "transfers") kind = "transfer";
+    } else category = r.category;
+    await db.query(`update spend_evidence set ref_hash = coalesce($2, ref_hash), merchant_raw = $3, amount = $4, direction = $5, excerpt = $6 where id = $1`,
+      [r.evidence_id, hash, alert.merchant, alert.amount, alert.direction, excerpt(mail.subject, cleanText(mail.text))]);
+    const changed = r.amount !== alert.amount || r.merchant !== alert.merchant || r.category !== category || r.kind !== kind;
+    if (!changed || r.edited_at) { res.unchanged++; continue; }
+    await db.query(
+      `update spends set amount = $2, direction = $3, merchant = $4, merchant_raw = $4, merchant_key = $5, category = $6, kind = $7,
+         my_share = case when my_share is not null and my_share > $2 then $2 else my_share end
+       where id = $1`,
+      [r.id, alert.amount, alert.direction, alert.merchant, key, category, kind],
+    );
+    res.fixed++;
+  }
+  progress({ phase: "filing", total: rows.length, done: rows.length });
+  await google.setResource("gmail.spends.reader", READER_VERSION);
+  return res;
 }
 
 /** The earlier purchase a refund most likely belongs to: same merchant, at least as much, within 60 days. */

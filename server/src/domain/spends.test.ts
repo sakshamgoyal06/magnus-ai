@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../db/db.js";
 import { createTestDb } from "../db/testDb.js";
 import type { Google, MailMessage } from "../google/google.js";
-import { bankFrom, editSpend, excerpt, guessCategory, merchantKey, monthSpends, monthTotals, parseAlert, setSpendDeleted, syncGmailSpends } from "./spends.js";
+import { bankFrom, editSpend, excerpt, guessCategory, isOwnName, merchantKey, monthSpends, monthTotals, parseAlert, READER_VERSION, rereadGmailSpends, setSpendDeleted, syncGmailSpends, textRef } from "./spends.js";
 
 // Made-up alerts in the usual formats (no real account data).
 const ALERTS = {
@@ -147,5 +147,102 @@ describe("syncGmailSpends", () => {
     expect(await monthTotals(db, "2026-12", "Asia/Kolkata", 3)).toEqual([
       { month: "2026-10", spent: 0 }, { month: "2026-11", spent: 60 }, { month: "2026-12", spent: 170 },
     ]);
+  });
+});
+
+// Formats seen in real inboxes (Dec 2026), with made-up names, amounts and numbers.
+describe("bank emails that were misread", () => {
+  it("takes the card spend, not the available credit limit, and converts a dollar spend", () => {
+    const r = parseAlert("Transaction alert for your ICICI Bank Credit Card",
+      "Dear Customer, Your ICICI Bank Credit Card XX1111 has been used for a transaction of USD 20.00 on Nov 03, 2026 at 18:56:01. Info: ANTHROPIC. The Available Credit Limit on your card is INR 9,87,654.32 and Total Credit Limit is INR 10,00,000.00.");
+    expect(r).toMatchObject({ amount: 1760, direction: "debit", merchant: "ANTHROPIC" });
+    expect(parseAlert("Transaction alert for your ICICI Bank Credit Card",
+      "Your ICICI Bank Credit Card XX1111 has been used for a transaction of INR 53.00 on Dec 06, 2026 at 08:55:17. Info: Blinkit. The Available Credit Limit on your card is INR 9,87,654.32."))
+      .toMatchObject({ amount: 53, merchant: "Blinkit" });
+  });
+
+  it("skips promos and pre-debit notices", () => {
+    expect(parseAlert("Every EMI = 0 Processing Fee 🤑", "That&#39;s ₹399 saved, every single time you convert a purchase to EMI.")).toBeNull();
+    expect(parseAlert("Your savings account interest rate is X", "Here's what ₹10,000 could earn in a year: At 2.5% p.a.: ₹250")).toBeNull();
+    expect(parseAlert("Upcoming payment notification: Standing Instructions on your ICICI Bank Credit Card",
+      "Your payment of INR 699.04 towards ElevenLabs through Standing Instruction AbC123 is due on 26/11/2026 and will be debited from your ICICI Bank Credit Card 1111.")).toBeNull();
+  });
+
+  it("reads the merchant line on Scapia, the name on HDFC UPI, and the payee on slice", () => {
+    expect(parseAlert("Your transaction was successful",
+      "Your transaction was successful &#8202; &#8202; Amount &#8202; ₹180.00 &#8202; Merchant &#8202; S S Fruits &#8202; &#8202; Not you? Head to Support on the Scapia app or call 1800.")
+    ).toMatchObject({ amount: 180, merchant: "S S Fruits" });
+    expect(parseAlert("You have done a UPI txn. Check details!",
+      "Dear Customer, Rs.3667.00 is debited from your account ending 1234 towards VPA ********99-2@ybl (RAVI KUMAR) on 03-12-26. UPI transaction reference number is 123456789012."))
+      .toMatchObject({ amount: 3667, merchant: "RAVI KUMAR" });
+    expect(parseAlert("₹300 debited from your slice account",
+      "Hi, ₹300 debited from your slice account xx1234 via UPI. Transaction date 05-Dec-26 To RAMESH RRN 123456789012 Best, Team slice. To talk to us, drop a line at help@slice.bank.in"))
+      .toMatchObject({ amount: 300, merchant: "RAMESH" });
+    expect(parseAlert("Received ₹250 in your slice account",
+      "You have received ₹250 via UPI in your slice bank account xx1234. Avl. Bal. ₹5,974.18 Transaction date 25-Nov-26 From ASHA RAO RRN 123456789012 Best, Team slice"))
+      .toMatchObject({ amount: 250, direction: "credit", merchant: "ASHA RAO" });
+  });
+
+  it("reads ₹1,00,000 with invisible characters between the digits", () => {
+    expect(parseAlert("Received ₹1,‌00,‌000 via NEFT", "You have received ₹1,‌00,‌000 via NEFT in your slice bank a/c xx1234!"))
+      .toMatchObject({ amount: 100000, direction: "credit" });
+  });
+
+  it("categories from shop names, card bills and own-name transfers", () => {
+    expect(guessCategory("Bikaner Misthan Bhandar", "")).toBe("food");
+    expect(guessCategory("New Rawat Fruit And Vegetables", "")).toBe("groceries");
+    expect(guessCategory("Hind Medical Store", "")).toBe("health");
+    expect(guessCategory("Jayesh Filling Station", "")).toBe("fuel");
+    expect(guessCategory("Mmt Passenger Railway", "")).toBe("travel");
+    expect(guessCategory("Anthropic* Claude Sub", "")).toBe("bills");
+    expect(guessCategory("slice small finance bank", "")).toBe("transfers");
+    expect(isOwnName("MR ASHA RAO", "Asha Rao")).toBe(true);
+    expect(isOwnName("ASHA RAO TRADERS PVT", "Asha Rao")).toBe(false);
+  });
+
+  it("an alert sent twice has the same text fingerprint; two NEFTs with different refs don't", () => {
+    const a = textRef("Received ₹1,00,000 via NEFT Ref No. IN12345678901");
+    expect(a).toBeTruthy();
+    expect(textRef("Received ₹1,00,000 via NEFT Ref No. IN12345678901")).toBe(a);
+    expect(textRef("Received ₹1,00,000 via NEFT Ref No. IN12345678902")).not.toBe(a);
+    expect(textRef("Amount ₹60 Merchant Tea Stall")).toBeNull();
+  });
+});
+
+describe("re-reading spends filed by the old reader", () => {
+  let db: Db;
+  beforeEach(async () => { db = await createTestDb(); });
+  afterEach(async () => { await db.close(); });
+
+  it("removes promos, joins an alert sent twice, and fixes shop, category and amount", async () => {
+    const mails: Record<string, MailMessage> = {
+      p1: { id: "p1", at: "2026-11-02T10:00:00Z", from: "alerts@federalbank.co.in", subject: "Every EMI = 0 Processing Fee", text: "That's ₹399 saved, every single time." },
+      d1: { id: "d1", at: "2026-12-06T15:47:54Z", from: "credit_cards@icicibank.com", subject: "Transaction alert for your ICICI Bank Credit Card", text: "Your ICICI Bank Credit Card XX1111 has been used for a transaction of INR 53.00 on Dec 06, 2026 at 08:55:17. Info: Blinkit. The Available Credit Limit on your card is INR 9,87,654.32." },
+      d2: { id: "d2", at: "2026-12-06T15:47:54Z", from: "credit_cards@icicibank.com", subject: "Transaction alert for your ICICI Bank Credit Card", text: "Your ICICI Bank Credit Card XX1111 has been used for a transaction of INR 53.00 on Dec 06, 2026 at 08:55:17. Info: Blinkit. The Available Credit Limit on your card is INR 9,87,654.32." },
+      s1: { id: "s1", at: "2026-12-06T15:00:00Z", from: "alerts@federalbank.co.in", subject: "Your transaction was successful", text: "Amount &#8202; ₹180.00 &#8202; Merchant &#8202; S S Fruits &#8202; Not you? Head to Support on the Scapia app." },
+      l1: { id: "l1", at: "2026-11-03T13:00:00Z", from: "credit_cards@icicibank.com", subject: "Transaction alert for your ICICI Bank Credit Card", text: "Your ICICI Bank Credit Card XX1111 has been used for a transaction of USD 20.00 on Nov 03, 2026 at 18:56:01. Info: ANTHROPIC. The Available Credit Limit on your card is INR 9,87,654.32." },
+    };
+    const old: [string, number, string, string, string][] = [
+      ["p1", 399, "Support", "other", "purchase"], ["d1", 53, "Blinkit", "cash", "cash_withdrawal"], ["d2", 53, "Blinkit", "cash", "cash_withdrawal"],
+      ["s1", 180, "Support", "other", "purchase"], ["l1", 987654.32, "ANTHROPIC", "cash", "cash_withdrawal"],
+    ];
+    for (const [id, amount, merchant, category, kind] of old) {
+      const [row] = await db.query<{ id: string }>(
+        `insert into spends (gmail_id, source, direction, amount, currency, merchant, category, kind, spent_at) values ($1, 'gmail', 'debit', $2, 'INR', $3, $4, $5, $6) returning id`,
+        [id, amount, merchant, category, kind, mails[id].at],
+      );
+      await db.query(`insert into spend_evidence (spend_id, source, gmail_id, at, amount, direction) values ($1, 'gmail', $2, $3, $4, 'debit')`, [row.id, id, mails[id].at, amount]);
+    }
+    const res: Record<string, string> = {};
+    const fake = { readMail: async (id: string) => mails[id], resource: async (k: string) => res[k] ?? null, setResource: async (k: string, v: string) => { res[k] = v; } } as unknown as Google;
+    expect(await rereadGmailSpends(db, fake, { userId: "u1", refKey: "k" })).toMatchObject({ checked: 5, removed: 1, duplicates: 1, fixed: 3 });
+    const left = await db.query<{ gmail_id: string; amount: number; merchant: string; category: string; kind: string }>(
+      `select gmail_id, amount::float8 as amount, merchant, category, kind from spends where deleted_at is null order by gmail_id`);
+    expect(left).toEqual([
+      { gmail_id: "d1", amount: 53, merchant: "Blinkit", category: "groceries", kind: "purchase" },
+      { gmail_id: "l1", amount: 1760, merchant: "ANTHROPIC", category: "bills", kind: "purchase" },
+      { gmail_id: "s1", amount: 180, merchant: "S S Fruits", category: "groceries", kind: "purchase" },
+    ]);
+    expect(res["gmail.spends.reader"]).toBe(READER_VERSION);
   });
 });

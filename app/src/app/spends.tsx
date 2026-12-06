@@ -1,13 +1,13 @@
 import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
 import { LinkText, LogSpendSheet, SpendRow, logOutcomeText } from "../components/SpendBits";
 import { Big, Body, Button, Card, H1, H3, Label, Muted, Row, Screen } from "../components/ui";
-import { askGoogle, cachedGoogle } from "../lib/google";
+import { askGoogle, cachedGoogle, googleStatus } from "../lib/google";
 import { useCached } from "../lib/hooks";
 import { monthLabel, rupees, shiftMonth } from "../lib/money";
-import { undoLog } from "../lib/spendUndo";
+import { checkGmail, undoLog } from "../lib/spendUndo";
 import { CATEGORY_META, ago, spendsApi, type ActivityRow, type MoneySummary, type SpendCategory, type SpendMonth } from "../lib/spends";
 import { font, useTheme } from "../lib/theme";
 
@@ -24,13 +24,16 @@ export default function Money() {
   const [logging, setLogging] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [note, setNote] = useState<{ text: string; undo?: () => Promise<unknown>; open?: string } | null>(null);
-  const [gmailOn, setGmailOn] = useState(cachedGoogle()?.features.gmail ?? true);
+  const [gmailOn, setGmailOn] = useState(cachedGoogle()?.features.gmail ?? false);
+  useEffect(() => { googleStatus().then((g) => setGmailOn(g.features.gmail)).catch(() => undefined); }, []);
   const s = sum.data;
 
   async function sync() {
     setSyncing(true);
     try {
-      const r = await spendsApi.sync();
+      const r = await checkGmail();
+      if (!r) return;
+      setGmailOn(true);
       const bits = [r.added ? `${r.added} new` : null, r.merged ? `${r.merged} matched to what you told me` : null, r.refunds ? `${r.refunds} refund${r.refunds > 1 ? "s" : ""}` : null].filter(Boolean);
       setNote({ text: bits.length ? `From Gmail: ${bits.join(", ")}.` : "Up to date. No new bank emails." });
     } catch (e) {

@@ -5,7 +5,8 @@ import { z, ZodError } from "zod";
 import type { Brain } from "./ai/brain.js";
 import type { Journaler } from "./ai/journal.js";
 import type { Transcriber } from "./ai/transcribe.js";
-import { asUser, type Db } from "./db/db.js";
+import { asUser, scopedDb, type Db } from "./db/db.js";
+import { SyncJobs } from "./domain/spendSync.js";
 import {
   AuthError, deleteAccount, exchangeCode, newAuthCode, newInvite, safeAppRedirect, signOut, signOutAll, userForGoogle,
   userFromBearer, type AuthUser, type SignupMode,
@@ -204,6 +205,7 @@ export function createApp(deps: AppDeps) {
 
   const r = express.Router();
   // Answers being written right now, by user and clientId (one server instance).
+  const syncJobs = new SyncJobs();
   const liveRuns = new Map<string, { stop: AbortController; done: Promise<void> }>();
   // Each request runs as its user in one transaction. The response is held until the
   // transaction commits, so the app never hears "saved" for something that rolled back.
@@ -864,8 +866,24 @@ export function createApp(deps: AppDeps) {
     await db.query(`update spends set original_text = null where source = 'gmail'`);
     res.json({ ok: true });
   }));
-  r.post("/spends/sync", h(async (_req, res) => {
-    res.json(await syncGmailSpends(db, google(), deps.mail ?? null));
+  // Check Gmail runs as a job outside the request, so it keeps going when the phone leaves the app.
+  // { background: true } answers at once with the job (the app then polls GET /spends/sync);
+  // without it the request waits for the result, as the 0.3.0 app expects.
+  r.get("/spends/sync", h(async (_req, res) => {
+    res.json({ job: syncJobs.get(me().id), lastSync: await lastSync() });
+  }));
+  r.post("/spends/sync", h(async (req, res) => {
+    const b = z.object({ background: z.boolean().optional() }).parse(req.body ?? {});
+    const user = me();
+    const own = scopedDb(root, user.id);
+    const g = googleFor(own);
+    if (!g) throw new GoogleError("Google isn't set up on the server yet.", 409);
+    if (!(await google().status()).features.gmail) throw new GoogleError("Allow gmail for Google in Settings first.", 409);
+    const { job, promise } = syncJobs.start(user.id, (onProgress) => syncGmailSpends(own, g, deps.mail ?? null, { onProgress, userId: user.id }));
+    if (b.background) { res.status(202).json({ job }); return; }
+    const done = await promise;
+    if (done.state === "failed") throw new GoogleError(done.error ?? "Couldn't check Gmail", 502);
+    res.json(done.result);
   }));
   const spendBody = z.object({
     amount: z.number().positive().max(100_000_000), merchant: z.string().max(120).nullable().optional(),

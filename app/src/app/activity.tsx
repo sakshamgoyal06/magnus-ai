@@ -5,9 +5,9 @@ import { Alert, Pressable, RefreshControl } from "react-native";
 import { LinkText, SpendRow } from "../components/SpendBits";
 import { Body, Button, Card, Chip, Field, H1, Label, Muted, Row, Screen } from "../components/ui";
 import { cachedGoogle, googleStatus } from "../lib/google";
-import { checkGmail } from "../lib/spendUndo";
+import { checkGmail, followSync, runningSync, syncLabel } from "../lib/spendUndo";
 import { useCached } from "../lib/hooks";
-import { ago, shortDate, spendsApi, type ActivityFilter, type ActivityRow, type GmailMode } from "../lib/spends";
+import { ago, shortDate, spendsApi, type ActivityFilter, type ActivityRow, type GmailMode, type SyncJob } from "../lib/spends";
 import { useTheme } from "../lib/theme";
 
 const FILTERS: { key: ActivityFilter; label: string }[] = [
@@ -43,16 +43,20 @@ export default function Activity() {
     setMore((m) => [...m, ...r.spends]);
   }
 
-  async function sync() {
+  const [progress, setProgress] = useState<string | null>(null);
+  // A check started earlier keeps running on the server: pick it up when you come back.
+  useEffect(() => { void runningSync().then((j) => { if (j) void sync(j); }); }, []);
+
+  async function sync(resume?: SyncJob) {
     setSyncing(true);
     try {
-      const r = await checkGmail();
+      const r = resume ? await followSync((j) => setProgress(syncLabel(j)), resume) : await checkGmail((j) => setProgress(syncLabel(j)));
       if (!r) return;
       setGmailOn(true);
       setNote(r.added || r.merged ? `Found ${r.added} new${r.merged ? `, matched ${r.merged} you'd told me` : ""}.` : "Up to date. No new bank emails.");
     } catch (e) {
       Alert.alert("Couldn't check Gmail", e instanceof Error ? e.message : String(e));
-    } finally { setSyncing(false); }
+    } finally { setSyncing(false); setProgress(null); }
   }
 
   async function answer(r: ActivityRow, kind: "same" | "different" | "fine") {
@@ -80,6 +84,7 @@ export default function Activity() {
         {data?.gmailMode === "tap" ? " Gmail is read only when you tap." : ""}
       </Muted>
       {note ? <Card><Row style={{ justifyContent: "space-between" }}><Body style={{ flex: 1 }}>{note}</Body><LinkText label="OK" onPress={() => setNote(null)} /></Row></Card> : null}
+      {progress ? <Muted>{progress} It keeps going if you leave the app.</Muted> : null}
       <Row style={{ flexWrap: "wrap" }}>
         {FILTERS.map((f) => <Chip key={f.key} label={f.label} selected={filter === f.key} onPress={() => setFilter(f.key)} />)}
       </Row>

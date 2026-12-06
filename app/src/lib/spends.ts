@@ -59,6 +59,10 @@ export interface MonthLetter {
 export interface SpendEmail { id: string; from: string; subject: string; at: string; text: string; highlights: string[]; gmailLink: string }
 export interface SyncResult { checked: number; added: number; merged?: number; refunds?: number; byAi: number; skipped: number; duplicates: number }
 export interface LogResult { outcome: "added" | "merged" | "possible_duplicate"; spend: Spend; duplicateOf?: Spend | null }
+export interface SyncJob {
+  id: string; state: "running" | "done" | "failed"; phase: "searching" | "reading" | "filing"; total: number; done: number;
+  startedAt: string; finishedAt: string | null; result: SyncResult | null; error: string | null;
+}
 export type ActivityFilter = "all" | "review" | "gmail" | "chat";
 export interface SpendPatch {
   amount?: number; merchant?: string | null; category?: SpendCategory; direction?: "debit" | "credit"; reason?: string | null;
@@ -85,6 +89,9 @@ export const spendsApi = {
   forgetEmail: () => changed(request<{ ok: true }>("/v1/spends/forget-email", { method: "POST", json: {} })),
   decide: (key: string, decision: "keep" | "cancel" | null) =>
     changed(request<{ ok: true }>("/v1/spends/subscriptions", { method: "POST", json: { key, decision } })),
+  /** Start Check Gmail on the server; it keeps going if you leave the app. */
+  startSync: () => request<{ job: SyncJob }>("/v1/spends/sync", { method: "POST", json: { background: true } }),
+  syncStatus: () => request<{ job: SyncJob | null; lastSync: string | null }>("/v1/spends/sync"),
   sync: () => changed(request<SyncResult>("/v1/spends/sync", { method: "POST", json: {}, timeoutMs: 120_000 })),
   log: (b: {
     amount: number; merchant?: string | null; reason?: string | null; notes?: string | null; category?: SpendCategory | null;

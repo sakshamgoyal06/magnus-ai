@@ -410,12 +410,22 @@ export function mailText(part?: GmailPart): string {
     return null;
   };
   const plain = find(part, "text/plain");
-  if (plain) return plain.replace(/\s+/g, " ").trim();
+  if (plain) return decodeEntities(plain).replace(/\s+/g, " ").trim();
   const html = find(part, "text/html");
   return html
-    ? html.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
-        .replace(/&#8377;|&#x20b9;/gi, "₹").replace(/\s+/g, " ").trim()
+    ? decodeEntities(html.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim()
     : "";
+}
+
+/** HTML entities and invisible characters out: "&#8202;" (hair space), "1,&zwnj;00,&zwnj;000", "&#39;". */
+export function decodeEntities(t: string): string {
+  const named: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", rsquo: "'", lsquo: "'", zwnj: "", zwj: "" };
+  return t
+    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
+    .replace(/&([a-z]+);/gi, (m, n: string) => named[n.toLowerCase()] ?? m)
+    .replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g, "")
+    .replace(/[\u00a0\u2000-\u200a\u202f\u205f]/g, " ");
 }
 
 export function youtubeIdFromUrl(url?: string | null): string | null {

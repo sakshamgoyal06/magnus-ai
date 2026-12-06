@@ -185,6 +185,14 @@ export async function moneySummary(db: Db, today: string, timeZone: string): Pro
     const total = upcoming.reduce((a, u) => a + u.amount, 0);
     notes.push(`${upcoming.length === 1 ? "1 bill" : `${upcoming.length} bills`} due this week: ${upcoming.map((u) => u.merchant).slice(0, 3).join(", ")} · ₹${fmt(total)}`);
   }
+  // A subscription they chose to cancel that charged again after they decided.
+  const [still] = await db.query<{ merchant: string; amount: number }>(
+    `select coalesce(s.merchant, s.merchant_key) as merchant, s.amount::float8 as amount from spends s
+     join spend_rules r on r.merchant_key = s.merchant_key and r.subscription = 'cancel'
+     where s.deleted_at is null and s.status <> 'void' and s.direction = 'debit' and s.spent_at > r.updated_at + interval '1 day'
+     order by s.spent_at desc limit 1`,
+  );
+  if (still) notes.unshift(`${still.merchant} charged ₹${fmt(still.amount)} again after you chose to cancel it. Worth checking it's really stopped.`);
   const rise = recur.find((r) => r.previous && r.amount > r.previous * 1.05);
   if (rise && notes.length < 3) notes.push(`${rise.merchant} went up from ₹${fmt(rise.previous!)} to ₹${fmt(rise.amount)}.`);
   return {
@@ -298,7 +306,7 @@ export async function monthLetter(db: Db, month: string, today: string, timeZone
     `select count(*)::int as n from spends s where ${NEEDS_LOOK} and to_char(spent_at at time zone $2, 'YYYY-MM') = $1`, [month, timeZone],
   );
   if (findings.length < 3 && unexplained?.n) findings.push(`${unexplained.n} payment${unexplained.n > 1 ? "s" : ""} still need a why.`);
-  const tryThis = up ? `Set yourself a soft limit on ${label(up.c).toLowerCase()} for next month, around ₹${fmt(Math.max(up.usual, up.now * 0.8))}. Magnus will mention it once when you're close.` : null;
+  const tryThis = up ? `Set yourself a soft limit on ${label(up.c).toLowerCase()} for next month, around ₹${fmt(Math.max(up.usual, up.now * 0.8))}. The Money screen shows your pace as the month goes.` : null;
   const subs = (await recurring(db, today, timeZone)).filter((r) => !r.essential || ["entertainment", "education"].includes(r.category));
   return {
     month, spent: round(stat.total), usual, floor: base.floor, headline, story, findings: findings.slice(0, 3), tryThis,

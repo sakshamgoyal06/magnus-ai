@@ -5,7 +5,7 @@ import type { Db } from "../db/db.js";
 import { createTestDb } from "../db/testDb.js";
 import type { Google, MailMessage } from "../google/google.js";
 import { processCapture, undoCapture } from "./captures.js";
-import { activity, baseline, highlights, moneyContext, moneySummary, monthLetter, recurring } from "./money.js";
+import { activity, baseline, decideSubscription, highlights, moneyContext, moneySummary, monthLetter, recurring } from "./money.js";
 import {
   detachEvidence, editSpend, getSpend, logSpend, mergeSpends, monthSpends, separateSpend, spendDetail, syncGmailSpends, upiRef,
 } from "./spends.js";
@@ -161,6 +161,12 @@ describe("floor, usual, insights", () => {
     expect(letter.subscriptions.map((x) => x.merchant)).toEqual(["Netflix"]);
     expect(letter.headline).toMatch(/₹25,649 spent/);
     expect(await moneyContext(db, "2026-12-05", "Asia/Kolkata")).toMatch(/usual month ₹25,649/);
+    // Cancelled, then charged again: Magnus says so.
+    const netflix = rec.find((r) => r.merchant === "Netflix")!;
+    await decideSubscription(db, netflix.key, "cancel");
+    await db.query(`update spend_rules set updated_at = '2026-11-20' where merchant_key = $1`, [netflix.key]);
+    await logSpend(db, { amount: 649, merchant: "Netflix", category: "entertainment", spentOn: "2026-12-04", source: "app" }, ctx);
+    expect((await moneySummary(db, "2026-12-05", "Asia/Kolkata")).notes[0]).toMatch(/Netflix charged ₹649 again after you chose to cancel/);
   });
 
   it("remembers essential per merchant and highlights what was read in an email", async () => {

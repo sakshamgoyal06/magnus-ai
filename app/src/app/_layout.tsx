@@ -148,6 +148,10 @@ function App() {
         <Stack.Screen name="about" />
         <Stack.Screen name="patterns" />
         <Stack.Screen name="spends" />
+        <Stack.Screen name="activity" />
+        <Stack.Screen name="spend/[id]" />
+        <Stack.Screen name="spend-email/[id]" />
+        <Stack.Screen name="letter" />
         <Stack.Screen name="admin" />
         <Stack.Screen name="profile" />
         <Stack.Screen name="auth" options={{ animation: "none" }} />

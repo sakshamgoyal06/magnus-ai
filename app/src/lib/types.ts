@@ -1,3 +1,4 @@
+import type { Spend } from "./spends";
 import type { Pillar } from "./theme";
 export type { Pillar };
 
@@ -31,7 +32,11 @@ export type Card =
   | { kind: "duplicate"; item: Item; existing: Item }
   | { kind: "updated"; item: Item; action: string }
   | { kind: "mode"; mode: { id: string; kind: ModeKind; ends_on: string; label: string }; pausedCount: number }
-  | { kind: "moment_fallback"; item: Item };
+  | { kind: "moment_fallback"; item: Item }
+  | {
+      kind: "spend"; spend: Spend; outcome: "added" | "merged" | "possible_duplicate" | "edited" | "deleted";
+      bankAmount?: number; saidAmount?: number; sender?: string | null; duplicateOf?: Spend | null;
+    };
 
 export interface CaptureResult {
   captureId: string; status: "processed" | "failed"; transcript: string | null; reply: string | null; cards: Card[]; error?: string;

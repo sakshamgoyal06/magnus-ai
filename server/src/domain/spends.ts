@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { recordUsage } from "./usage.js";
 import type { Db } from "../db/db.js";
 import type { Google, MailMessage } from "../google/google.js";
@@ -10,7 +11,7 @@ import type { Google, MailMessage } from "../google/google.js";
 
 export const SPEND_CATEGORIES = [
   "food", "groceries", "shopping", "travel", "fuel", "bills", "rent", "health", "entertainment",
-  "education", "investments", "people", "transfers", "cash", "other",
+  "education", "home", "personal", "gifts", "investments", "people", "transfers", "cash", "other",
 ] as const;
 export type SpendCategory = (typeof SPEND_CATEGORIES)[number];
 
@@ -24,6 +25,8 @@ export const BANK_SENDERS = [
   // Banks moving to the RBI's .bank.in domains (alerts@hdfcbank.bank.in, ...).
   "bank.in",
 ];
+/** Categories that count toward the floor (what it costs to exist) unless the person says otherwise. */
+export const ESSENTIAL_CATEGORIES: SpendCategory[] = ["groceries", "bills", "rent", "health", "fuel", "education", "home"];
 /** Categories left out of "spent" (money moving between your own accounts or into investments). */
 export const NOT_SPENDING: SpendCategory[] = ["transfers", "investments"];
 export const GMAIL_QUERY =
@@ -135,6 +138,9 @@ const CATEGORY_WORDS: [SpendCategory, RegExp][] = [
   ["entertainment", /netflix|spotify|prime video|hotstar|youtube|bookmyshow|pvr|inox|steam|playstation|apple\.com|google play/i],
   ["education", /udemy|coursera|byju|unacademy|school|college|university|course/i],
   ["investments", /zerodha|groww|upstox|kuvera|coin|mutual fund|\bsip\b|nps|ppf|indmoney|smallcase/i],
+  ["home", /urban ?company|urbanclap|pepperfry|home ?centre|hardware|plumber|electrician|maid|cook salary|society maintenance|maintenance charges/i],
+  ["personal", /salon|barber|spa\b|lakme|naturals|grooming|laundry|dry ?clean/i],
+  ["gifts", /\bfnp\b|ferns ?n ?petals|igp\.com|archies|gift/i],
   ["cash", /\batm\b|cash withdrawal/i],
 ];
 
@@ -172,10 +178,162 @@ export interface SpendReader {
 
 const LOOKS_LIKE_TXN = /(?:₹|rs\.?|inr)\s*[\d,]+/i;
 
-export interface SyncResult { checked: number; added: number; byAi: number; skipped: number; duplicates: number }
+// ---------- UPI reference numbers ----------
 
-/** Read new alert emails since the last run (first run: last 60 days) and add their spends. */
-export async function syncGmailSpends(db: Db, google: Google, reader: SpendReader | null, opts: { max?: number; aiMax?: number } = {}): Promise<SyncResult> {
+const REF_NAMED = /(?:UPI\s*(?:Ref(?:erence)?\.?\s*(?:No\.?|number)?|txn\s*(?:id|no\.?)|transaction\s+(?:reference\s+)?(?:number|id))|Ref\.?\s*(?:No\.?|number)?|Refno|RRN|UTR(?:\s*No\.?)?)\s*(?:is\s*)?[:#.\-]?\s*(\d{12})\b/i;
+const REF_UPI_SLASH = /\bUPI[/:](?:P2[AM]\/)?(\d{12})\b/i;
+
+/**
+ * The 12-digit UPI reference (RRN/UTR) in an alert. The payer's bank and the UPI app quote the same
+ * number for one payment, so it is the surest way to tell "same payment, two emails" apart from
+ * "two payments of the same amount".
+ */
+export function upiRef(text: string): string | null {
+  const t = text.replace(/\s+/g, " ");
+  const m = t.match(REF_NAMED) ?? t.match(REF_UPI_SLASH);
+  if (m) return m[1];
+  if (/\bUPI\b/i.test(t)) {
+    const all = [...new Set(t.match(/(?<![\d*xX])\d{12}(?!\d)/g) ?? [])];
+    if (all.length === 1) return all[0];
+  }
+  return null;
+}
+
+/** Keyed hash of a reference: equal refs match, the number itself is never stored. */
+export function refHash(ref: string, userId: string, key: string): string {
+  return createHmac("sha256", key).update(`${userId}:${ref}`).digest("hex").slice(0, 32);
+}
+
+// ---------- the matcher ----------
+
+/** One report of a payment: a chat message, the + button, or an alert email. */
+export interface Evidence {
+  source: "chat" | "app" | "gmail";
+  amount: number;
+  direction: "debit" | "credit";
+  at: string;
+  precision: "exact" | "day";
+  refHash?: string | null;
+  account?: string | null;
+  merchant?: string | null;
+  sender?: string | null;
+  gmailId?: string | null;
+  excerpt?: string | null;
+  parsedBy?: string | null;
+  captureId?: string | null;
+}
+
+interface Candidate {
+  id: string; amount: number; direction: string; spent_at: string; time_precision: string; account: string | null;
+  merchant_key: string | null; status: string; deleted_at: string | null; sources: string[]; senders: (string | null)[];
+  refs: (string | null)[];
+}
+
+export type MatchResult =
+  | { kind: "exact_ref"; spendId: string }
+  | { kind: "scored"; spendId: string; score: number }
+  | { kind: "ambiguous"; spendId: string }
+  | { kind: "none" };
+
+const HOUR = 3600_000;
+
+function scoreCandidate(ev: Evidence, c: Candidate): number | null {
+  if (c.direction !== ev.direction) return null;
+  const evKey = merchantKey(ev.merchant ?? null);
+  const dt = Math.abs(new Date(c.spent_at).getTime() - new Date(ev.at).getTime());
+  const dayish = ev.precision === "day" || c.time_precision === "day";
+  const myRef = ev.refHash ?? null;
+  // Two different UPI references are two different payments, whatever else matches.
+  if (myRef && c.refs.some((r) => r && r !== myRef)) return null;
+  const emails = ev.source === "gmail" && c.sources.every((s) => s === "gmail");
+  if (emails) {
+    // Bank and app both mailing the same payment: different senders, minutes apart, same amount.
+    if (c.senders.includes(ev.sender ?? null)) return null;
+    if (dt > 10 * 60_000 || c.amount !== ev.amount) return null;
+    return 6;
+  }
+  // Chat against chat is never merged on its own: two ₹100 chais can be real. The caller may ask.
+  if (ev.source !== "gmail" && c.sources.every((s) => s !== "gmail")) return null;
+  if (dt > (dayish ? 36 * HOUR : 3 * HOUR)) return null;
+  let score = 0;
+  const diff = Math.abs(c.amount - ev.amount) / Math.max(c.amount, ev.amount, 1);
+  if (c.amount === ev.amount) score += 3;
+  else if (Math.abs(c.amount - ev.amount) <= 1 || diff <= 0.02) score += 2;
+  else if (diff <= 0.1) score += 1;
+  else return null;
+  if (dt <= 10 * 60_000) score += 3;
+  else if (dt <= 12 * HOUR) score += 1;
+  if (ev.account && c.account) score += ev.account === c.account ? 1 : -2;
+  if (evKey && c.merchant_key) {
+    if (evKey === c.merchant_key || evKey.includes(c.merchant_key) || c.merchant_key.includes(evKey)) score += 2;
+    else score -= 1;
+  }
+  return score;
+}
+
+/** Find the spend this report is about, if it is already known. */
+export async function findMatch(db: Db, ev: Evidence): Promise<MatchResult> {
+  if (ev.refHash) {
+    const [hit] = await db.query<{ spend_id: string }>(
+      `select spend_id from spend_evidence where ref_hash = $1 and direction = $2 limit 1`, [ev.refHash, ev.direction],
+    );
+    if (hit) return { kind: "exact_ref", spendId: hit.spend_id };
+  }
+  const cands = await db.query<Candidate>(
+    `select s.id, s.amount::float8 as amount, s.direction, s.spent_at, s.time_precision, s.account, s.merchant_key, s.status, s.deleted_at,
+            coalesce(array_agg(e.source) filter (where e.id is not null), array[s.source]) as sources,
+            coalesce(array_agg(e.sender) filter (where e.id is not null), array[s.bank]) as senders,
+            coalesce(array_agg(e.ref_hash) filter (where e.id is not null), array[]::text[]) as refs
+     from spends s left join spend_evidence e on e.spend_id = s.id
+     where s.direction = $1 and s.status <> 'void' and s.duplicate_of is null
+       and s.spent_at between $2::timestamptz - interval '36 hours' and $2::timestamptz + interval '36 hours'
+       and s.amount between $3 * 0.9 - 1 and $3 * 1.1 + 1
+     group by s.id limit 30`,
+    [ev.direction, ev.at, ev.amount],
+  );
+  const scored = cands
+    .map((c) => ({ c, s: scoreCandidate(ev, { ...c, sources: (c.sources ?? []).map(String) }) }))
+    .filter((x): x is { c: Candidate; s: number } => x.s != null && x.s >= 4)
+    .sort((a, b) => b.s - a.s);
+  if (!scored.length) return { kind: "none" };
+  // A deleted spend still absorbs its own late email, so a removed duplicate doesn't come back.
+  if (scored.length > 1 && scored[1].s === scored[0].s) return { kind: "ambiguous", spendId: scored[0].c.id };
+  return { kind: "scored", spendId: scored[0].c.id, score: scored[0].s };
+}
+
+async function addEvidence(db: Db, spendId: string, ev: Evidence, match: string) {
+  await db.query(
+    `insert into spend_evidence (spend_id, source, gmail_id, sender, at, amount, direction, ref_hash, account, merchant_raw, excerpt, parsed_by, match, capture_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+    [spendId, ev.source, ev.gmailId ?? null, ev.sender ?? null, ev.at, ev.amount, ev.direction, ev.refHash ?? null,
+     ev.account ?? null, ev.merchant ?? null, ev.excerpt ?? null, ev.parsedBy ?? null, match, ev.captureId ?? null],
+  );
+}
+
+/** A bank email joining a spend the person told Magnus about: the bank wins on amount, time and account. */
+async function applyBankFacts(db: Db, spendId: string, ev: Evidence, bank: string | null) {
+  await db.query(
+    `update spends set amount = $2, spent_at = $3, time_precision = 'exact', account = coalesce($4, account), bank = coalesce($5, bank),
+       merchant_raw = coalesce(merchant_raw, $6), merchant = coalesce(merchant, $6), merchant_key = coalesce(merchant_key, $7),
+       gmail_id = coalesce(gmail_id, $8), my_share = case when my_share is not null and my_share > $2 then $2 else my_share end
+     where id = $1 and source <> 'gmail'`,
+    [spendId, ev.amount, ev.at, ev.account ?? null, bank, ev.merchant ?? null, merchantKey(ev.merchant ?? null), ev.gmailId ?? null],
+  );
+}
+
+// ---------- Gmail sync ----------
+
+export interface SyncResult { checked: number; added: number; byAi: number; skipped: number; duplicates: number; merged: number; refunds: number }
+
+const REFUND_WORDS = /\b(refund(?:ed)?|reversal|reversed|returned|chargeback)\b/i;
+const REVERSED = /\b(reversed|reversal|failed transaction|amount (?:has been )?credited back)\b/i;
+const CASH_OUT = /\batm\b|cash withdrawal|withdrawn at/i;
+const WALLET_LOAD = /\b(added to (?:your )?(?:wallet|amazon pay balance|paytm wallet)|wallet (?:top.?up|load(?:ed)?)|money added)\b/i;
+
+export interface SyncOptions { max?: number; aiMax?: number; userId?: string; refKey?: string }
+
+/** Read new alert emails since the last run (first run: last 60 days) and file them as spends or as evidence of known ones. */
+export async function syncGmailSpends(db: Db, google: Google, reader: SpendReader | null, opts: SyncOptions = {}): Promise<SyncResult> {
   const max = opts.max ?? 200;
   let aiLeft = opts.aiMax ?? 20;
   const after = await google.resource("gmail.spends.after");
@@ -184,19 +342,24 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
   const ids = await google.searchMail(q, max);
   const known = new Set(
     ids.length
-      ? (await db.query<{ gmail_id: string }>(`select gmail_id from spends where gmail_id = any($1)`, [ids])).map((r) => r.gmail_id)
+      ? (await db.query<{ gmail_id: string }>(
+          `select gmail_id from spend_evidence where gmail_id = any($1) union select gmail_id from spends where gmail_id = any($1)`, [ids],
+        )).map((r) => r.gmail_id)
       : [],
   );
-  const res: SyncResult = { checked: 0, added: 0, byAi: 0, skipped: 0, duplicates: 0 };
-  const rules = new Map(
-    (await db.query<{ merchant_key: string; category: SpendCategory }>(`select merchant_key, category from spend_rules`))
-      .map((r) => [r.merchant_key, r.category]),
-  );
+  const userId = opts.userId ?? (await db.query<{ id: string | null }>(`select lifeos_uid()::text as id`))[0]?.id ?? "owner";
+  const refKey = opts.refKey ?? process.env.LIFEOS_TOKEN_KEY ?? "lifeos-spend-refs";
+  const res: SyncResult = { checked: 0, added: 0, byAi: 0, skipped: 0, duplicates: 0, merged: 0, refunds: 0 };
+  const rules = await spendRules(db);
+  // Oldest first, so a refund meets the purchase it refunds.
+  const mails: MailMessage[] = [];
   for (const id of ids) {
     if (known.has(id)) continue;
     res.checked++;
-    let mail: MailMessage;
-    try { mail = await google.readMail(id); } catch { res.skipped++; continue; }
+    try { mails.push(await google.readMail(id)); } catch { res.skipped++; }
+  }
+  mails.sort((a, b) => a.at.localeCompare(b.at));
+  for (const mail of mails) {
     const text = mail.text.slice(0, 1500);
     let parsed = parseAlert(mail.subject, text);
     let by = "code";
@@ -208,37 +371,220 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
     }
     if (!parsed) { res.skipped++; continue; }
     const bank = bankFrom(mail.from);
-    // The same payment often mails twice (the bank, and PhonePe or the card app): same amount and
-    // direction within 10 minutes from a different sender is one spend.
-    const [twin] = await db.query(
-      `select id from spends where amount = $1 and direction = $2 and coalesce(bank, '') <> coalesce($3, '')
-         and abs(extract(epoch from (spent_at - $4::timestamptz))) < 600 limit 1`,
-      [parsed.amount, parsed.direction, bank, mail.at],
-    );
-    if (twin) { res.duplicates++; continue; }
-    const key = merchantKey(parsed.merchant);
-    const category = (key && rules.get(key)) || guessCategory(parsed.merchant, text);
-    const [row] = await db.query(
-      `insert into spends (gmail_id, source, direction, amount, currency, merchant, merchant_key, category, account, bank, spent_at, original_text, parsed_by)
-       values ($1, 'gmail', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict (user_id, gmail_id) do nothing returning id`,
-      [id, parsed.direction, parsed.amount, parsed.currency, parsed.merchant, key, category,
-       parsed.account, bank, mail.at, excerpt(mail.subject, text), by],
-    );
-    if (row) { res.added++; if (by === "ai") res.byAi++; }
+    const ref = upiRef(`${mail.subject} ${text}`);
+    const ev: Evidence = {
+      source: "gmail", amount: parsed.amount, direction: parsed.direction, at: mail.at, precision: "exact",
+      refHash: ref ? refHash(ref, userId, refKey) : null, account: parsed.account, merchant: parsed.merchant,
+      sender: bank, gmailId: mail.id, excerpt: excerpt(mail.subject, text), parsedBy: by,
+    };
+    const outcome = await db.transaction(async (tx) => fileEmail(tx, ev, `${mail.subject} ${text}`, bank, rules));
+    if (outcome === "added") { res.added++; if (by === "ai") res.byAi++; }
+    else if (outcome === "duplicate") res.duplicates++;
+    else if (outcome === "merged") res.merged++;
+    else if (outcome === "refund") { res.added++; res.refunds++; }
   }
   await google.setResource("gmail.spends.after", String(startedAt));
   return res;
 }
 
+async function fileEmail(
+  db: Db, ev: Evidence, text: string, bank: string | null, rules: Map<string, SpendRule>,
+): Promise<"added" | "duplicate" | "merged" | "refund"> {
+  const match = await findMatch(db, ev);
+  if (match.kind === "exact_ref" || match.kind === "scored") {
+    const [s] = await db.query<{ source: string }>(`select source from spends where id = $1`, [match.spendId]);
+    await addEvidence(db, match.spendId, ev, match.kind);
+    if (s && s.source !== "gmail") { await applyBankFacts(db, match.spendId, ev, bank); return "merged"; }
+    return "duplicate";
+  }
+  const key = merchantKey(ev.merchant ?? null);
+  const rule = key ? rules.get(key) : undefined;
+  let category: SpendCategory = rule?.category ?? guessCategory(ev.merchant ?? null, text);
+  let kind = "purchase";
+  let refundOf: string | null = null;
+  let status = match.kind === "ambiguous" ? "possible_duplicate" : "confirmed";
+  if (ev.direction === "credit" && REFUND_WORDS.test(text)) {
+    const orig = await findRefunded(db, ev, key);
+    if (orig) {
+      refundOf = orig.id;
+      category = orig.category;
+      kind = "refund";
+      // Same amount reversed within a week: the payment never really happened. Both drop out.
+      if (REVERSED.test(text) && orig.amount === ev.amount && Math.abs(new Date(orig.spent_at).getTime() - new Date(ev.at).getTime()) < 7 * 24 * HOUR) {
+        kind = "reversal";
+        status = "void";
+        await db.query(`update spends set status = 'void' where id = $1`, [orig.id]);
+      }
+    }
+  } else if (ev.direction === "debit" && CASH_OUT.test(text)) {
+    kind = "cash_withdrawal";
+    category = "cash";
+  } else if (ev.direction === "debit" && WALLET_LOAD.test(text)) {
+    kind = "wallet_load";
+    category = "transfers";
+  } else if (category === "transfers") {
+    kind = "transfer";
+  }
+  const [row] = await db.query<{ id: string }>(
+    `insert into spends (gmail_id, source, direction, amount, currency, merchant, merchant_raw, merchant_key, category, account, bank,
+       spent_at, original_text, parsed_by, kind, refund_of, status, duplicate_of, essential, reason, reason_by)
+     values ($1, 'gmail', $2, $3, 'INR', $4, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+     returning id`,
+    [ev.gmailId, ev.direction, ev.amount, ev.merchant ?? null, key, category, ev.account ?? null, bank, ev.at, ev.excerpt ?? null,
+     ev.parsedBy ?? "code", kind, refundOf, status, match.kind === "ambiguous" ? match.spendId : null, rule?.essential ?? null,
+     rule?.reason ?? null, rule?.reason ? "magnus" : null],
+  );
+  await addEvidence(db, row.id, ev, "new");
+  return kind === "refund" || kind === "reversal" ? "refund" : "added";
+}
+
+/** The earlier purchase a refund most likely belongs to: same merchant, at least as much, within 60 days. */
+async function findRefunded(db: Db, ev: Evidence, key: string | null) {
+  const [orig] = await db.query<{ id: string; amount: number; category: SpendCategory; spent_at: string }>(
+    `select id, amount::float8 as amount, category, spent_at from spends
+     where direction = 'debit' and deleted_at is null and status <> 'void' and amount >= $1
+       and spent_at between $2::timestamptz - interval '60 days' and $2::timestamptz
+       and (($3::text is not null and merchant_key = $3) or ($3::text is null and amount = $1))
+     order by (amount = $1) desc, spent_at desc limit 1`,
+    [ev.amount, ev.at, key],
+  );
+  return orig ?? null;
+}
+
+interface SpendRule { category: SpendCategory | null; essential: boolean | null; reason: string | null; subscription: string | null }
+
+export async function spendRules(db: Db): Promise<Map<string, SpendRule>> {
+  const rows = await db.query<SpendRule & { merchant_key: string }>(
+    `select merchant_key, category, essential, reason, subscription from spend_rules`,
+  );
+  return new Map(rows.map((r) => [r.merchant_key, { category: r.category, essential: r.essential, reason: r.reason, subscription: r.subscription }]));
+}
+
+// ---------- spends the person tells Magnus about ----------
+
+export interface LogSpendInput {
+  amount: number;
+  merchant?: string | null;
+  reason?: string | null;
+  notes?: string | null;
+  category?: SpendCategory | null;
+  /** YYYY-MM-DD in the person's time zone; null = today */
+  spentOn?: string | null;
+  paidVia?: "upi" | "card" | "netbanking" | "cash" | "wallet" | null;
+  myShare?: number | null;
+  splitWith?: string | null;
+  essential?: boolean | null;
+  direction?: "debit" | "credit";
+  originalText?: string | null;
+  source: "chat" | "app";
+  captureId?: string | null;
+}
+
+export type LogSpendResult =
+  | { outcome: "added"; spend: Spend }
+  | { outcome: "merged"; spend: Spend; before: Spend; evidenceId: string; bankAmount: number; saidAmount: number; sender: string | null }
+  | { outcome: "possible_duplicate"; spend: Spend; duplicateOf: Spend };
+
+/**
+ * Record a spend from chat or the + button. If a bank email for it is already in, the note joins
+ * that spend (your why, the bank's amount and time) instead of counting it twice.
+ */
+export async function logSpend(db: Db, input: LogSpendInput, ctx: { today: string; timeZone: string; now?: Date }): Promise<LogSpendResult> {
+  const day = input.spentOn ?? ctx.today;
+  const isToday = day === ctx.today;
+  // A spend said today is "around now"; an earlier day is that day, noon local.
+  const at = isToday ? (ctx.now ?? new Date()).toISOString() : zonedNoon(day, ctx.timeZone);
+  const ev: Evidence = {
+    source: input.source, amount: input.amount, direction: input.direction ?? "debit", at, precision: "day",
+    merchant: input.merchant ?? null, excerpt: input.originalText ?? null, captureId: input.captureId ?? null,
+  };
+  const key = merchantKey(input.merchant ?? null);
+  const rules = await spendRules(db);
+  const rule = key ? rules.get(key) : undefined;
+  const match = ev.direction === "debit" ? await findMatch(db, ev) : { kind: "none" as const };
+  if ((match.kind === "scored" || match.kind === "exact_ref") ) {
+    const before = (await getSpend(db, match.spendId))!;
+    // Not if the person already explained this one: two notes for one email would be odd; ask instead.
+    if (!before.reason || before.reason_by !== "you") {
+      const [evRow] = await db.query<{ id: string }>(
+        `insert into spend_evidence (spend_id, source, at, amount, direction, merchant_raw, excerpt, match, capture_id)
+         values ($1, $2, $3, $4, $5, $6, $7, 'scored', $8) returning id`,
+        [match.spendId, input.source, at, input.amount, ev.direction, input.merchant ?? null, input.originalText ?? null, input.captureId ?? null],
+      );
+      await db.query(
+        `update spends set reason = coalesce($2, reason), reason_by = case when $2::text is not null then 'you' else reason_by end,
+           notes = coalesce($3, notes), category = coalesce($4, category), essential = coalesce($5, essential),
+           paid_via = coalesce($6, paid_via), split_with = coalesce($7, split_with),
+           my_share = case when $8::numeric is null then my_share else least($8::numeric, amount) end,
+           capture_id = coalesce($9, capture_id), reviewed_at = now(),
+           merchant = case when merchant is null or merchant like '%@%' then coalesce($10, merchant) else merchant end
+         where id = $1`,
+        [match.spendId, input.reason ?? null, input.notes ?? null, input.category ?? null, input.essential ?? null,
+         input.paidVia ?? null, input.splitWith ?? null, input.myShare ?? null, input.captureId ?? null, input.merchant ?? null],
+      );
+      const after = (await getSpend(db, match.spendId))!;
+      return { outcome: "merged", spend: after, before, evidenceId: evRow.id, bankAmount: after.amount, saidAmount: input.amount, sender: before.bank };
+    }
+  }
+  const category = input.category ?? rule?.category ?? guessCategory(input.merchant ?? null, `${input.reason ?? ""} ${input.notes ?? ""} ${input.originalText ?? ""}`);
+  // Two notes of the same amount at the same place on the same day: ask, don't guess.
+  const [twin] = ev.direction === "debit"
+    ? await db.query<{ id: string }>(
+        `select s.id from spends s where s.deleted_at is null and s.status <> 'void' and s.direction = 'debit' and s.amount = $1
+           and s.source in ('chat', 'app', 'manual') and to_char(s.spent_at at time zone $3, 'YYYY-MM-DD') = $2
+           and ($4::text is null or s.merchant_key = $4) limit 1`,
+        [input.amount, day, ctx.timeZone, key],
+      )
+    : [];
+  const status = twin || match.kind === "ambiguous" ? "possible_duplicate" : "confirmed";
+  const dupOf = twin?.id ?? (match.kind === "ambiguous" ? match.spendId : null);
+  const kind = ev.direction === "credit" ? (input.splitWith ? "settlement" : "income") : category === "cash" ? "cash_withdrawal" : category === "transfers" ? "transfer" : "purchase";
+  const [row] = await db.query<{ id: string }>(
+    `insert into spends (source, direction, amount, currency, merchant, merchant_raw, merchant_key, category, spent_at, time_precision,
+       original_text, parsed_by, reason, reason_by, notes, essential, paid_via, my_share, split_with, kind, status, duplicate_of, capture_id, reviewed_at)
+     values ($1, $2, $3, 'INR', $4, $4, $5, $6, $7, 'day', $8, 'chat', $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, case when $17 = 'possible_duplicate' then null else now() end) returning id`,
+    [input.source, ev.direction, input.amount, input.merchant ?? null, key, category, at, input.originalText ?? null,
+     input.reason ?? null, input.reason ? "you" : null, input.notes ?? null, input.essential ?? rule?.essential ?? null,
+     input.paidVia ?? null, input.myShare == null ? null : Math.min(input.myShare, input.amount), input.splitWith ?? null,
+     kind, status, dupOf, input.captureId ?? null],
+  );
+  await addEvidence(db, row.id, ev, "new");
+  const spend = (await getSpend(db, row.id))!;
+  if (status === "possible_duplicate" && dupOf) return { outcome: "possible_duplicate", spend, duplicateOf: (await getSpend(db, dupOf))! };
+  return { outcome: "added", spend };
+}
+
+/** Noon on a local date, as an instant: a spend said for "yesterday" has no clock time. */
+export function zonedNoon(day: string, timeZone: string): string {
+  const guess = new Date(`${day}T12:00:00Z`);
+  const local = new Date(guess.toLocaleString("en-US", { timeZone }));
+  const utc = new Date(guess.toLocaleString("en-US", { timeZone: "UTC" }));
+  return new Date(guess.getTime() - (local.getTime() - utc.getTime())).toISOString();
+}
+
+// ---------- reading and fixing ----------
+
 export interface Spend {
   id: string; source: string; direction: "debit" | "credit"; amount: number; currency: string; merchant: string | null;
   category: SpendCategory; account: string | null; bank: string | null; spent_at: string; original_text: string | null;
   parsed_by: string; edited_at: string | null; deleted_at: string | null;
+  reason: string | null; reason_by: string | null; notes: string | null; my_share: number | null; split_with: string | null;
+  settled_at: string | null; kind: string; essential: boolean | null; paid_via: string | null; time_precision: string;
+  status: string; duplicate_of: string | null; refund_of: string | null; reviewed_at: string | null; capture_id: string | null;
 }
 
-const SPEND_COLS = `id, source, direction, amount::float8 as amount, currency, merchant, category, account, bank, spent_at, original_text, parsed_by, edited_at, deleted_at`;
+export const SPEND_COLS = `id, source, direction, amount::float8 as amount, currency, merchant, category, account, bank, spent_at, original_text,
+  parsed_by, edited_at, deleted_at, reason, reason_by, notes, my_share::float8 as my_share, split_with, settled_at, kind, essential,
+  paid_via, time_precision, status, duplicate_of, refund_of, reviewed_at, capture_id`;
 
-/** A month of spends with totals, in the server's time zone. */
+/** What counts toward "spent": your share of real purchases, not transfers, investments or void ones. */
+export function counts(s: Pick<Spend, "direction" | "category" | "status" | "kind" | "deleted_at">): boolean {
+  return s.direction === "debit" && !s.deleted_at && s.status !== "void" && !NOT_SPENDING.includes(s.category)
+    && !["transfer", "wallet_load"].includes(s.kind);
+}
+export const share = (s: Pick<Spend, "amount" | "my_share">) => s.my_share ?? s.amount;
+
+/** A month of spends with totals, in the person's time zone. Refunds take away from their category. */
 export async function monthSpends(db: Db, month: string, timeZone: string) {
   const spends = await db.query<Spend>(
     `select ${SPEND_COLS} from spends
@@ -246,34 +592,33 @@ export async function monthSpends(db: Db, month: string, timeZone: string) {
      order by spent_at desc`,
     [month, timeZone],
   );
-  const out = spends.filter((s) => s.direction === "debit" && !NOT_SPENDING.includes(s.category));
   const byCategory = new Map<string, number>();
-  for (const s of out) byCategory.set(s.category, (byCategory.get(s.category) ?? 0) + s.amount);
+  for (const s of spends) {
+    if (counts(s)) byCategory.set(s.category, (byCategory.get(s.category) ?? 0) + share(s));
+    else if (s.direction === "credit" && s.kind === "refund" && s.status !== "void" && !NOT_SPENDING.includes(s.category)) {
+      byCategory.set(s.category, (byCategory.get(s.category) ?? 0) - s.amount);
+    }
+  }
+  // Cash you logged came out of an ATM withdrawal already counted as "cash": don't count it twice.
+  const cashLogged = spends.filter((s) => counts(s) && s.paid_via === "cash" && s.category !== "cash").reduce((a, s) => a + share(s), 0);
+  if (cashLogged && byCategory.has("cash")) byCategory.set("cash", Math.max(0, byCategory.get("cash")! - cashLogged));
+  const cats = [...byCategory].map(([category, amount]) => ({ category, amount: round(Math.max(0, amount)) })).filter((c) => c.amount > 0);
   return {
     month,
-    spent: round(out.reduce((a, s) => a + s.amount, 0)),
-    received: round(spends.filter((s) => s.direction === "credit").reduce((a, s) => a + s.amount, 0)),
-    byCategory: [...byCategory].map(([category, amount]) => ({ category, amount: round(amount) })).sort((a, b) => b.amount - a.amount),
+    spent: round(cats.reduce((a, c) => a + c.amount, 0)),
+    received: round(spends.filter((s) => s.direction === "credit" && s.status !== "void" && !["refund", "reversal"].includes(s.kind)).reduce((a, s) => a + s.amount, 0)),
+    byCategory: cats.sort((a, b) => b.amount - a.amount),
     spends,
   };
 }
 
-/** Spent per month for the 6 months up to `month` (oldest first), for the small bar chart. */
+/** Spent per month for the months up to `month` (oldest first), for the bar chart. */
 export async function monthTotals(db: Db, month: string, timeZone: string, months = 6) {
-  const rows = await db.query<{ month: string; spent: number }>(
-    `select to_char(spent_at at time zone $2, 'YYYY-MM') as month, sum(amount)::float8 as spent from spends
-     where deleted_at is null and direction = 'debit' and category <> all($3)
-       and spent_at >= (to_date($1, 'YYYY-MM') - make_interval(months => $4 - 1))::timestamp at time zone $2
-       and spent_at < (to_date($1, 'YYYY-MM') + interval '1 month')::timestamp at time zone $2
-     group by 1`,
-    [month, timeZone, NOT_SPENDING, months],
-  );
   const out: { month: string; spent: number }[] = [];
   const [y, m] = month.split("-").map(Number);
   for (let i = months - 1; i >= 0; i--) {
-    const d = new Date(Date.UTC(y, m - 1 - i, 1));
-    const key = d.toISOString().slice(0, 7);
-    out.push({ month: key, spent: round(rows.find((r) => r.month === key)?.spent ?? 0) });
+    const key = new Date(Date.UTC(y, m - 1 - i, 1)).toISOString().slice(0, 7);
+    out.push({ month: key, spent: (await monthSpends(db, key, timeZone)).spent });
   }
   return out;
 }
@@ -283,38 +628,73 @@ export async function getSpend(db: Db, id: string): Promise<Spend | null> {
   return s ?? null;
 }
 
+export interface EvidenceRow {
+  id: string; source: string; gmail_id: string | null; sender: string | null; at: string; amount: number; direction: string;
+  account: string | null; merchant_raw: string | null; excerpt: string | null; parsed_by: string | null; match: string;
+}
+
+export async function spendDetail(db: Db, id: string) {
+  const spend = await getSpend(db, id);
+  if (!spend) return null;
+  const evidence = await db.query<EvidenceRow>(
+    `select id, source, gmail_id, sender, at, amount::float8 as amount, direction, account, merchant_raw, excerpt, parsed_by, match
+     from spend_evidence where spend_id = $1 order by at`, [id],
+  );
+  const duplicateOf = spend.duplicate_of ? await getSpend(db, spend.duplicate_of) : null;
+  const refundOf = spend.refund_of ? await getSpend(db, spend.refund_of) : null;
+  const refunds = await db.query<Spend>(`select ${SPEND_COLS} from spends where refund_of = $1 and deleted_at is null`, [id]);
+  return { spend, evidence, duplicateOf, refundOf, refunds };
+}
+
+export type SpendPatch = Partial<Pick<Spend, "amount" | "merchant" | "category" | "direction" | "reason" | "notes" | "essential" | "my_share" | "split_with" | "paid_via">>
+  & { justThis?: boolean; spentOn?: string; reviewed?: boolean; settled?: boolean };
+
 /**
- * Fix a spend. A new category is remembered for the merchant (unless `justThis`): other spends at
- * the same merchant that were never hand-edited move too, and future ones land there.
- * Returns the spend and how many others moved, so the app can say so (with Undo via another edit).
+ * Fix a spend. A new category (or essential flag) is remembered for the merchant unless `justThis`:
+ * other spends at the same merchant that were never hand-edited move too, and future ones land there.
  */
-export async function editSpend(
-  db: Db, id: string, p: Partial<Pick<Spend, "amount" | "merchant" | "category" | "direction">> & { justThis?: boolean },
-): Promise<{ spend: Spend; alsoMoved: number } | null> {
+export async function editSpend(db: Db, id: string, p: SpendPatch, timeZone = "Asia/Kolkata"): Promise<{ spend: Spend; alsoMoved: number } | null> {
   return db.transaction(async (tx) => {
-    const [s] = await tx.query<Spend & { merchant_key: string | null }>(
+    const has = (k: keyof SpendPatch) => p[k] !== undefined;
+    const [s] = await tx.query<{ id: string; merchant_key: string | null }>(
       `update spends set amount = coalesce($2, amount), merchant = case when $3::boolean then $4 else merchant end,
          merchant_key = case when $3::boolean then $7 else merchant_key end,
-         category = coalesce($5, category), direction = coalesce($6, direction), edited_at = now()
-       where id = $1 returning ${SPEND_COLS}, merchant_key`,
-      [id, p.amount ?? null, p.merchant !== undefined, p.merchant ?? null, p.category ?? null, p.direction ?? null,
-       merchantKey(p.merchant ?? null)],
+         category = coalesce($5, category), direction = coalesce($6, direction),
+         reason = case when $8::boolean then $9 else reason end, reason_by = case when $8::boolean then (case when $9::text is null then null else 'you' end) else reason_by end,
+         notes = case when $10::boolean then $11 else notes end,
+         essential = case when $12::boolean then $13 else essential end,
+         my_share = case when $14::boolean then least($15::numeric, coalesce($2, amount)) else my_share end,
+         split_with = case when $16::boolean then $17 else split_with end,
+         paid_via = case when $18::boolean then $19 else paid_via end,
+         spent_at = case when $20::text is null then spent_at else $21::timestamptz end,
+         time_precision = case when $20::text is null then time_precision else 'day' end,
+         settled_at = case when $22::boolean is null then settled_at when $22 then now() else null end,
+         kind = case when $5::text in ('transfers') and kind = 'purchase' then 'transfer'
+                     when $5::text is not null and $5::text not in ('transfers') and kind = 'transfer' then 'purchase' else kind end,
+         reviewed_at = coalesce(reviewed_at, now()), edited_at = now()
+       where id = $1 returning id, merchant_key`,
+      [id, p.amount ?? null, has("merchant"), p.merchant ?? null, p.category ?? null, p.direction ?? null, merchantKey(p.merchant ?? null),
+       has("reason"), p.reason ?? null, has("notes"), p.notes ?? null, has("essential"), p.essential ?? null,
+       has("my_share"), p.my_share ?? null, has("split_with"), p.split_with ?? null, has("paid_via"), p.paid_via ?? null,
+       p.spentOn ?? null, p.spentOn ? zonedNoon(p.spentOn, timeZone) : null, p.settled ?? null],
     );
     if (!s) return null;
     let alsoMoved = 0;
-    if (p.category && s.merchant_key && !p.justThis) {
+    if ((p.category || p.essential !== undefined) && s.merchant_key && !p.justThis) {
       await tx.query(
-        `insert into spend_rules (merchant_key, category) values ($1, $2)
-         on conflict (user_id, merchant_key) do update set category = excluded.category, updated_at = now()`,
-        [s.merchant_key, p.category],
+        `insert into spend_rules (merchant_key, category, essential) values ($1, $2, $3)
+         on conflict (user_id, merchant_key) do update set category = coalesce(excluded.category, spend_rules.category),
+           essential = case when $4::boolean then excluded.essential else spend_rules.essential end, updated_at = now()`,
+        [s.merchant_key, p.category ?? null, p.essential ?? null, p.essential !== undefined],
       );
-      alsoMoved = (await tx.query(
-        `update spends set category = $2 where merchant_key = $1 and id <> $3 and edited_at is null and category <> $2 returning id`,
-        [s.merchant_key, p.category, id],
-      )).length;
+      if (p.category) {
+        alsoMoved = (await tx.query(
+          `update spends set category = $2 where merchant_key = $1 and id <> $3 and edited_at is null and category <> $2 returning id`,
+          [s.merchant_key, p.category, id],
+        )).length;
+      }
     }
-    const { merchant_key: _k, ...spend } = s;
-    return { spend, alsoMoved };
+    return { spend: (await getSpend(tx, id))!, alsoMoved };
   });
 }
 
@@ -323,6 +703,73 @@ export async function setSpendDeleted(db: Db, id: string, deleted: boolean) {
     `update spends set deleted_at = ${deleted ? "now()" : "null"} where id = $1 returning ${SPEND_COLS}`, [id],
   );
   return s ?? null;
+}
+
+/** "Same payment": fold `id` into `into`. Its reports move over, your words win, and it stops counting. */
+export async function mergeSpends(db: Db, id: string, into: string): Promise<Spend | null> {
+  if (id === into) return getSpend(db, id);
+  return db.transaction(async (tx) => {
+    const a = await getSpend(tx, id);
+    const b = await getSpend(tx, into);
+    if (!a || !b) return null;
+    await tx.query(`update spend_evidence set spend_id = $2, match = 'user_merged' where spend_id = $1`, [id, into]);
+    const fromChat = a.source !== "gmail" && b.source === "gmail";
+    await tx.query(
+      `update spends set reason = coalesce(reason, $2), reason_by = case when reason is null and $2::text is not null then $3 else reason_by end,
+         notes = coalesce(notes, $4), my_share = coalesce(my_share, $5), split_with = coalesce(split_with, $6),
+         category = case when $7 then $8 else category end, status = 'confirmed', duplicate_of = null, reviewed_at = now()
+       where id = $1`,
+      [into, a.reason, a.reason_by, a.notes, a.my_share, a.split_with, fromChat, a.category],
+    );
+    await tx.query(`update spends set status = 'void', duplicate_of = $2, deleted_at = now() where id = $1`, [id, into]);
+    return getSpend(tx, into);
+  });
+}
+
+/** "Not the same payment": keep it as its own spend. */
+export async function separateSpend(db: Db, id: string): Promise<Spend | null> {
+  const [s] = await db.query<Spend>(
+    `update spends set status = 'confirmed', duplicate_of = null, reviewed_at = now() where id = $1 returning ${SPEND_COLS}`, [id],
+  );
+  return s ?? null;
+}
+
+/** Take one report out of a spend it was wrongly merged into; it becomes a spend of its own. */
+export async function detachEvidence(db: Db, evidenceId: string): Promise<Spend | null> {
+  return db.transaction(async (tx) => {
+    const [e] = await tx.query<EvidenceRow & { spend_id: string; capture_id: string | null }>(
+      `select id, spend_id, source, gmail_id, sender, at, amount::float8 as amount, direction, account, merchant_raw, excerpt, parsed_by, match, capture_id
+       from spend_evidence where id = $1`, [evidenceId],
+    );
+    if (!e) return null;
+    const [{ n }] = await tx.query<{ n: number }>(`select count(*)::int as n from spend_evidence where spend_id = $1`, [e.spend_id]);
+    if (n < 2) return getSpend(tx, e.spend_id);
+    const orig = (await getSpend(tx, e.spend_id))!;
+    if (e.gmail_id) await tx.query(`update spends set gmail_id = null where id = $1 and gmail_id = $2`, [orig.id, e.gmail_id]);
+    const key = merchantKey(e.merchant_raw);
+    const [row] = await tx.query<{ id: string }>(
+      `insert into spends (gmail_id, source, direction, amount, currency, merchant, merchant_raw, merchant_key, category, account, bank,
+         spent_at, time_precision, original_text, parsed_by, capture_id, reviewed_at)
+       values ($1, $2, $3, $4, 'INR', $5, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now()) returning id`,
+      [e.gmail_id, e.source, e.direction, e.amount, e.merchant_raw, key, e.source === "gmail" ? guessCategory(e.merchant_raw, "") : orig.category,
+       e.account, e.sender, e.at, e.source === "gmail" ? "exact" : "day", e.excerpt, e.parsed_by ?? "code", e.capture_id],
+    );
+    await tx.query(`update spend_evidence set spend_id = $2, match = 'new' where id = $1`, [evidenceId, row.id]);
+    return getSpend(tx, row.id);
+  });
+}
+
+/** The person's own words win: delete a chat report, put the spend back as it was (Undo of a merge). */
+export async function restoreSpend(db: Db, before: Spend, evidenceId?: string | null) {
+  if (evidenceId) await db.query(`delete from spend_evidence where id = $1`, [evidenceId]);
+  await db.query(
+    `update spends set reason = $2, reason_by = $3, notes = $4, category = $5, essential = $6, paid_via = $7, split_with = $8,
+       my_share = $9, capture_id = $10, merchant = $11, reviewed_at = $12, amount = $13, spent_at = $14, time_precision = $15,
+       kind = $16, edited_at = $17, deleted_at = $18 where id = $1`,
+    [before.id, before.reason, before.reason_by, before.notes, before.category, before.essential, before.paid_via, before.split_with,
+     before.my_share, before.capture_id, before.merchant, before.reviewed_at, before.amount, before.spent_at, before.time_precision,
+     before.kind, before.edited_at, before.deleted_at],
+  );
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;

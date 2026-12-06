@@ -37,3 +37,14 @@ describe("capture tools", () => {
     expect(parseToolCall("save_item", { type: "todo" })).toBeNull();
   });
 });
+
+describe("spend tools", () => {
+  it("accepts log_spend with fields left out, and rejects a bad amount", async () => {
+    const { parseToolCall } = await import("./brain.js");
+    expect(parseToolCall("log_spend", { amount: 450, reason: "lunch", category: "food" })).toMatchObject({
+      tool: "log_spend", input: { amount: 450, reason: "lunch", merchant: null, spent_on: null },
+    });
+    expect(parseToolCall("log_spend", { amount: -5 })).toBeNull();
+    expect(parseToolCall("edit_spend", { spend_id: "x", delete: true })).toMatchObject({ tool: "edit_spend", input: { delete: true, amount: null } });
+  });
+});

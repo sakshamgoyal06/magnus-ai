@@ -7,6 +7,8 @@ import { activeMode, endMode, MODE_RULES, startMode } from "./modes.js";
 import { resumeForPerson } from "./resume.js";
 import { todayMood } from "./journal.js";
 import { chatContext } from "./chatContext.js";
+import { moneyContext } from "./money.js";
+import { editSpend, getSpend, logSpend, restoreSpend, setSpendDeleted, type Spend } from "./spends.js";
 import { describeNow, localDate } from "./time.js";
 import { LIST_PILLAR, type Item, type ListName } from "./types.js";
 
@@ -27,12 +29,21 @@ export type Card =
   | { kind: "duplicate"; item: Item; existing: Item }
   | { kind: "updated"; item: Item; action: string }
   | { kind: "mode"; mode: { id: string; kind: string; ends_on: string; label: string }; pausedCount: number }
-  | { kind: "moment_fallback"; item: Item };
+  | { kind: "moment_fallback"; item: Item }
+  | {
+      kind: "spend"; spend: Spend; outcome: "added" | "merged" | "possible_duplicate" | "edited" | "deleted";
+      /** merged: what the bank said vs what they said, and which bank */
+      bankAmount?: number; saidAmount?: number; sender?: string | null;
+      /** possible_duplicate: the earlier spend it may be the same as */
+      duplicateOf?: Spend | null;
+    };
 
 interface UndoStep {
-  op: "delete" | "restore_state" | "end_mode";
+  op: "delete" | "restore_state" | "end_mode" | "spend_delete" | "spend_restore" | "spend_undelete";
   id: string;
   state?: Partial<Item>;
+  spend?: Spend;
+  evidenceId?: string | null;
 }
 
 export interface CaptureResult {
@@ -123,6 +134,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
       mood: await todayMood(db, today),
       via: input.kind,
       context: await chatContext(db, { today, timeZone: deps.timeZone, excludeCaptureId: capture.id }),
+      money: await moneyContext(db, today, deps.timeZone).catch(() => null),
       stream: stream ?? null,
     });
     actions = out.actions;
@@ -188,6 +200,40 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
         } catch {
           // An impossible change (e.g. resume an active item) is skipped, not an error for the person.
         }
+      } else if (action.tool === "log_spend") {
+        const a = action.input;
+        const r = await logSpend(tx, {
+          amount: a.amount, merchant: a.merchant, reason: a.reason, notes: a.notes, category: a.category, spentOn: a.spent_on,
+          paidVia: a.paid_via, myShare: a.my_share, splitWith: a.split_with, essential: a.essential, direction: a.direction ?? "debit",
+          originalText: a.original_text ?? words ?? null, source: "chat", captureId: capture.id,
+        }, { today, timeZone: deps.timeZone, now });
+        if (r.outcome === "merged") {
+          undo.push({ op: "spend_restore", id: r.spend.id, spend: r.before, evidenceId: r.evidenceId });
+          cards.push({ kind: "spend", spend: r.spend, outcome: "merged", bankAmount: r.bankAmount, saidAmount: r.saidAmount, sender: r.sender });
+        } else {
+          undo.push({ op: "spend_delete", id: r.spend.id });
+          cards.push(r.outcome === "possible_duplicate"
+            ? { kind: "spend", spend: r.spend, outcome: "possible_duplicate", duplicateOf: r.duplicateOf }
+            : { kind: "spend", spend: r.spend, outcome: "added" });
+        }
+      } else if (action.tool === "edit_spend") {
+        const a = action.input;
+        const before = await getSpend(tx, a.spend_id);
+        if (!before || before.deleted_at) continue;
+        if (a.delete) {
+          const gone = await setSpendDeleted(tx, before.id, true);
+          undo.push({ op: "spend_undelete", id: before.id });
+          if (gone) cards.push({ kind: "spend", spend: gone, outcome: "deleted" });
+          continue;
+        }
+        const patch = Object.fromEntries(Object.entries({
+          amount: a.amount, reason: a.reason, notes: a.notes, category: a.category, my_share: a.my_share, split_with: a.split_with,
+          essential: a.essential,
+        }).filter(([, v]) => v !== null && v !== undefined));
+        const r = await editSpend(tx, before.id, { ...patch, ...(a.spent_on ? { spentOn: a.spent_on } : {}), justThis: true }, deps.timeZone);
+        if (!r) continue;
+        undo.push({ op: "spend_restore", id: before.id, spend: before });
+        cards.push({ kind: "spend", spend: r.spend, outcome: "edited" });
       } else if (action.tool === "set_mode") {
         const a = action.input;
         const r = await startMode(tx, today, a.kind, { endsOn: a.ends_on ?? undefined, place: a.place ?? undefined });
@@ -297,6 +343,11 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
   await db.transaction(async (tx) => {
     for (const step of [...cap.result!.undo].reverse()) {
       if (step.op === "delete") await softDelete(tx, step.id);
+      else if (step.op === "spend_delete") await setSpendDeleted(tx, step.id, true);
+      else if (step.op === "spend_undelete") await setSpendDeleted(tx, step.id, false);
+      else if (step.op === "spend_restore" && step.spend) {
+        await restoreSpend(tx, step.spend, step.evidenceId);
+      }
       else if (step.op === "end_mode") await endMode(tx, step.id, today);
       else if (step.op === "restore_state" && step.state) {
         const s = step.state;

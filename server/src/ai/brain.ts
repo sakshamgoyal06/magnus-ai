@@ -62,10 +62,49 @@ export const SetMode = z.object({
 });
 export type SetMode = z.infer<typeof SetMode>;
 
+export const SPEND_CATEGORY_NAMES = [
+  "food", "groceries", "shopping", "travel", "fuel", "bills", "rent", "health", "entertainment",
+  "education", "home", "personal", "gifts", "investments", "people", "transfers", "cash", "other",
+] as const;
+
+/** A spend the person tells Magnus about: "450 lunch with Rohan, client meeting". */
+export const LogSpend = z.object({
+  amount: z.number().positive().max(100_000_000),
+  merchant: z.string().max(120).nullable(),
+  reason: z.string().max(300).nullable(),
+  notes: z.string().max(1000).nullable(),
+  category: z.enum(SPEND_CATEGORY_NAMES).nullable(),
+  spent_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  paid_via: z.enum(["upi", "card", "netbanking", "cash", "wallet"]).nullable(),
+  my_share: z.number().nonnegative().nullable(),
+  split_with: z.string().max(200).nullable(),
+  essential: z.boolean().nullable(),
+  direction: z.enum(["debit", "credit"]).nullable(),
+  original_text: z.string().nullable(),
+});
+export type LogSpend = z.infer<typeof LogSpend>;
+
+/** Fix or remove a spend from the recent spends list: "that was 540 not 450", "delete the Uber one". */
+export const EditSpend = z.object({
+  spend_id: z.string(),
+  delete: z.boolean().nullable(),
+  amount: z.number().positive().nullable(),
+  reason: z.string().max(300).nullable(),
+  notes: z.string().max(1000).nullable(),
+  category: z.enum(SPEND_CATEGORY_NAMES).nullable(),
+  my_share: z.number().nonnegative().nullable(),
+  split_with: z.string().max(200).nullable(),
+  essential: z.boolean().nullable(),
+  spent_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+});
+export type EditSpend = z.infer<typeof EditSpend>;
+
 export type BrainAction =
   | { tool: "save_item"; input: SaveItem }
   | { tool: "update_item"; input: UpdateItem }
-  | { tool: "set_mode"; input: SetMode };
+  | { tool: "set_mode"; input: SetMode }
+  | { tool: "log_spend"; input: LogSpend }
+  | { tool: "edit_spend"; input: EditSpend };
 
 export interface BrainInput {
   text: string | null;
@@ -82,6 +121,8 @@ export interface BrainInput {
   mood?: string | null;
   /** How it came in. Voice text comes from the phone's speech recognition and may have misheard words. */
   via?: "text" | "voice" | "photo" | "share";
+  /** This month's money in a few lines plus recent spends with ids, when there are any. */
+  money?: string | null;
   /** Recent chat turns, journal, what's on his mind, what's coming up, goals: so Magnus can talk, not just file. */
   context?: ChatContext | null;
   /** Live reply text for the app's streaming chat. Leave out for a plain request. */
@@ -116,11 +157,23 @@ export interface Brain {
 }
 
 export function parseToolCall(name: string, input: unknown): BrainAction | null {
-  const schema = name === "save_item" ? SaveItem : name === "update_item" ? UpdateItem : name === "set_mode" ? SetMode : null;
+  const schemas: Record<string, z.ZodTypeAny> = { save_item: SaveItem, update_item: UpdateItem, set_mode: SetMode, log_spend: LogSpend, edit_spend: EditSpend };
+  const schema = schemas[name];
   if (!schema) return null;
-  const parsed = schema.safeParse(name === "save_item" ? fillNulls(input, SAVE_ITEM_NESTED) : input);
+  const parsed = schema.safeParse(
+    name === "save_item" ? fillNulls(input, SAVE_ITEM_NESTED)
+      : name === "log_spend" || name === "edit_spend" ? fillShape(input, (schema as z.ZodObject<z.ZodRawShape>).shape) : input,
+  );
   if (!parsed.success) return null;
   return { tool: name, input: parsed.data } as BrainAction;
+}
+
+/** Missing optional fields on the spend tools count as null. */
+function fillShape(input: unknown, shape: Record<string, unknown>): unknown {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+  const out: Record<string, unknown> = { ...(input as Record<string, unknown>) };
+  for (const key of Object.keys(shape)) if (out[key] === undefined) out[key] = null;
+  return out;
 }
 
 const SAVE_ITEM_NESTED = { fit: ["minutes", "energy", "where", "with", "cost"], progress: ["current", "total", "unit", "stage"] };

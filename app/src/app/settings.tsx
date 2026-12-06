@@ -13,6 +13,7 @@ import { serverOverride } from "../lib/auth";
 import { emit } from "../lib/bus";
 import { clearLocalJournal, journalApi } from "../lib/journal";
 import { askGoogle, cachedGoogle, disconnectGoogle, FEATURE_LABEL, FEATURE_WHY, googleStatus, type GoogleFeature, type GoogleStatus } from "../lib/google";
+import { spendsApi, type GmailMode } from "../lib/spends";
 import { flush, refreshItems } from "../lib/sync";
 import { useTheme } from "../lib/theme";
 import type { Season, Status_ } from "../lib/types";
@@ -122,7 +123,7 @@ export default function Settings() {
                 {google.features[f] ? <Label>Allowed</Label> : <Button small kind="secondary" title="Allow" busy={busy === `g:${f}`} disabled={!!busy} onPress={() => void allow(f)} />}
               </Row>
             ))}
-            {google.features.gmail ? <Button small kind="secondary" title="Spends from bank emails" onPress={() => router.push("/spends")} /> : null}
+            {google.features.gmail ? <MoneyEmailSettings /> : null}
             {google.connected ? <Button small kind="ghost" title="Disconnect Google" onPress={() => Alert.alert("Disconnect Google?", "LifeOS stops reading and writing your Google data. Events already added stay on your calendar.", [
               { text: "Cancel" },
               { text: "Disconnect", style: "destructive", onPress: () => void disconnectGoogle().then(() => googleStatus().then(setGoogle)).catch((e) => Alert.alert("Google", String(e))) },
@@ -162,5 +163,34 @@ export default function Settings() {
         <Muted>Long-press the home screen → Widgets → LifeOS: a capture bar and a Today card.</Muted>
       </Card>
     </Screen>
+  );
+}
+
+/** How Magnus reads bank emails for Money: every hour, or only when you tap Check Gmail. Plus forgetting stored email lines. */
+function MoneyEmailSettings() {
+  const [mode, setMode] = useState<GmailMode | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { spendsApi.settings().then((r) => setMode(r.gmailMode)).catch(() => setMode("auto")); }, []);
+  async function pick(m: GmailMode) {
+    const before = mode;
+    setMode(m);
+    try { await spendsApi.setGmailMode(m); } catch (e) { setMode(before); Alert.alert("Couldn't save", e instanceof Error ? e.message : String(e)); }
+  }
+  return (
+    <View style={{ gap: 8 }}>
+      <Label>Money from bank emails</Label>
+      <Row style={{ flexWrap: "wrap" }}>
+        <Chip label="Read every hour" selected={mode === "auto"} onPress={() => void pick("auto")} />
+        <Chip label="Only when I tap" selected={mode === "tap"} onPress={() => void pick("tap")} />
+      </Row>
+      <Muted>Magnus reads only bank, card and UPI alert emails and keeps the amount, place, date and a short line. “Show the email” fetches it fresh and keeps nothing.</Muted>
+      <Row gap={8} style={{ flexWrap: "wrap" }}>
+        <Button small kind="secondary" title="Open Money" onPress={() => router.push("/spends")} />
+        <Button small kind="ghost" title="Forget stored email lines" busy={busy} onPress={() => Alert.alert("Forget email lines?", "Amounts, places and dates stay. The short lines copied from emails are deleted.", [
+          { text: "Cancel" },
+          { text: "Forget", style: "destructive", onPress: () => { setBusy(true); void spendsApi.forgetEmail().catch((e) => Alert.alert("Couldn't", String(e))).finally(() => setBusy(false)); } },
+        ])} />
+      </Row>
+    </View>
   );
 }

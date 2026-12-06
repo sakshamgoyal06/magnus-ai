@@ -57,7 +57,8 @@ export async function runUserJobs(root: Db, u: { id: string; time_zone: string }
   // Spends from bank emails, hourly for people who allowed Gmail. Each user gets their own minute
   // in the hour, so a hundred people don't all hit Gmail at once.
   const g = deps.google?.withDb(db);
-  if (g && now.getUTCMinutes() >= minuteFor(u.id) && (await g.status()).features.gmail && (await claim(`gmail_spends_${hour}`))) {
+  if (g && now.getUTCMinutes() >= minuteFor(u.id) && (await g.status()).features.gmail
+    && (await g.resource("gmail.spends.mode")) !== "tap" && (await claim(`gmail_spends_${hour}`))) {
     await syncGmailSpends(db, g, deps.mail);
   }
 }

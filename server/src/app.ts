@@ -14,7 +14,11 @@ import { checkLimit, globalSpend, LIMITS, LimitError, recordUsage, usageToday, t
 import type { DraftWriter } from "./ai/gmail.js";
 import type { Item } from "./domain/types.js";
 import { FEATURES, GoogleError, type Feature, type Google } from "./google/google.js";
-import { editSpend, monthSpends, monthTotals, setSpendDeleted, SPEND_CATEGORIES, syncGmailSpends, type SpendReader } from "./domain/spends.js";
+import {
+  detachEvidence, editSpend, logSpend, mergeSpends, monthSpends, monthTotals, separateSpend, setSpendDeleted, SPEND_CATEGORIES, spendDetail,
+  syncGmailSpends, type SpendReader,
+} from "./domain/spends.js";
+import { activity, decideSubscription, highlights, moneySummary, monthLetter, shiftMonth } from "./domain/money.js";
 import { processCapture, rateCapture, undoCapture } from "./domain/captures.js";
 import { listProfile, PROFILE_TOPICS, saveProfile } from "./domain/profile.js";
 import { latestReview, markReviewSeen, runGoalReview, unseenReviews, type Reviewer } from "./domain/goalReview.js";
@@ -816,25 +820,110 @@ export function createApp(deps: AppDeps) {
     res.json(row);
   }));
 
-  // Spends from bank alert emails.
+  // ---------- money: spends from chat, the + button and bank alert emails ----------
+  const gmailMode = async (): Promise<"auto" | "tap"> => {
+    try { return (await google().resource("gmail.spends.mode")) === "tap" ? "tap" : "auto"; } catch { return "auto"; }
+  };
+  const lastSync = async () =>
+    (await db.query<{ updated_at: string }>(`select updated_at from google_resources where key = 'gmail.spends.after'`))[0]?.updated_at ?? null;
   r.get("/spends", h(async (req, res) => {
     const month = z.string().regex(/^\d{4}-\d{2}$/).default(today().slice(0, 7)).parse(req.query.month);
-    const [last] = await db.query<{ updated_at: string }>(`select updated_at from google_resources where key = 'gmail.spends.after'`);
     res.json({
       ...(await monthSpends(db, month, tz())), trend: await monthTotals(db, month, tz()),
-      lastSync: last?.updated_at ?? null, categories: SPEND_CATEGORIES,
+      lastSync: await lastSync(), categories: SPEND_CATEGORIES,
     });
+  }));
+  r.get("/spends/summary", h(async (_req, res) => {
+    res.json({ ...(await moneySummary(db, today(), tz())), lastSync: await lastSync(), gmailMode: await gmailMode() });
+  }));
+  r.get("/spends/activity", h(async (req, res) => {
+    const q = z.object({
+      filter: z.enum(["all", "review", "gmail", "chat"]).default("all"), before: z.string().datetime({ offset: true }).optional(),
+      q: z.string().max(80).optional(), limit: z.coerce.number().int().min(1).max(200).default(60),
+    }).parse(req.query);
+    res.json({ spends: await activity(db, q), lastSync: await lastSync(), gmailMode: await gmailMode() });
+  }));
+  r.get("/spends/letter", h(async (req, res) => {
+    const month = z.string().regex(/^\d{4}-\d{2}$/).default(shiftMonth(today().slice(0, 7), -1)).parse(req.query.month);
+    res.json(await monthLetter(db, month, today(), tz()));
+  }));
+  r.post("/spends/subscriptions", h(async (req, res) => {
+    const b = z.object({ key: z.string().min(1).max(120), decision: z.enum(["keep", "cancel"]).nullable() }).parse(req.body);
+    await decideSubscription(db, b.key, b.decision);
+    res.json({ ok: true });
+  }));
+  r.get("/spends/settings", h(async (_req, res) => { res.json({ gmailMode: await gmailMode() }); }));
+  r.put("/spends/settings", h(async (req, res) => {
+    const b = z.object({ gmailMode: z.enum(["auto", "tap"]) }).parse(req.body);
+    await google().setResource("gmail.spends.mode", b.gmailMode);
+    res.json({ gmailMode: b.gmailMode });
+  }));
+  // Privacy: drop every stored email line (amounts, places and dates stay).
+  r.post("/spends/forget-email", h(async (_req, res) => {
+    await db.query(`update spend_evidence set excerpt = null where source = 'gmail'`);
+    await db.query(`update spends set original_text = null where source = 'gmail'`);
+    res.json({ ok: true });
   }));
   r.post("/spends/sync", h(async (_req, res) => {
     res.json(await syncGmailSpends(db, google(), deps.mail ?? null));
+  }));
+  const spendBody = z.object({
+    amount: z.number().positive().max(100_000_000), merchant: z.string().max(120).nullable().optional(),
+    reason: z.string().max(300).nullable().optional(), notes: z.string().max(1000).nullable().optional(),
+    category: z.enum(SPEND_CATEGORIES).nullable().optional(), spentOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    paidVia: z.enum(["upi", "card", "netbanking", "cash", "wallet"]).nullable().optional(),
+    myShare: z.number().nonnegative().nullable().optional(), splitWith: z.string().max(200).nullable().optional(),
+    essential: z.boolean().nullable().optional(), direction: z.enum(["debit", "credit"]).optional(),
+  });
+  r.post("/spends", h(async (req, res) => {
+    const b = spendBody.parse(req.body);
+    res.json(await db.transaction((tx) => logSpend(tx, { ...b, source: "app" }, { today: today(), timeZone: tz(), now: now() })));
+  }));
+  r.get("/spends/evidence/:id/email", h(async (req, res) => {
+    const [e] = await db.query<{ gmail_id: string | null; amount: number; merchant_raw: string | null; account: string | null }>(
+      `select gmail_id, amount::float8 as amount, merchant_raw, account from spend_evidence where id = $1`, [String(req.params.id)],
+    );
+    if (!e?.gmail_id) { res.status(404).json({ error: "No email for this one" }); return; }
+    // Fetched live to show, never stored.
+    const mail = await google().readMail(e.gmail_id);
+    res.setHeader("cache-control", "no-store");
+    res.json({
+      id: mail.id, from: mail.from, subject: mail.subject, at: mail.at, text: mail.text.slice(0, 6000),
+      highlights: highlights(mail, e), gmailLink: `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(mail.id)}`,
+    });
+  }));
+  r.post("/spends/evidence/:id/detach", h(async (req, res) => {
+    const s = await detachEvidence(db, String(req.params.id));
+    if (!s) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(s);
+  }));
+  r.get("/spends/:id", h(async (req, res) => {
+    const d = await spendDetail(db, String(req.params.id));
+    if (!d) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(d);
   }));
   r.patch("/spends/:id", h(async (req, res) => {
     const b = z.object({
       amount: z.number().nonnegative().optional(), merchant: z.string().nullable().optional(),
       category: z.enum(SPEND_CATEGORIES).optional(), direction: z.enum(["debit", "credit"]).optional(),
+      reason: z.string().max(300).nullable().optional(), notes: z.string().max(1000).nullable().optional(),
+      essential: z.boolean().nullable().optional(), my_share: z.number().nonnegative().nullable().optional(),
+      split_with: z.string().max(200).nullable().optional(), paid_via: z.enum(["upi", "card", "netbanking", "cash", "wallet"]).nullable().optional(),
+      spentOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), reviewed: z.boolean().optional(), settled: z.boolean().optional(),
       justThis: z.boolean().optional(),
     }).parse(req.body);
-    const s = await editSpend(db, String(req.params.id), b);
+    const s = await editSpend(db, String(req.params.id), b, tz());
+    if (!s) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(s);
+  }));
+  r.post("/spends/:id/merge", h(async (req, res) => {
+    const b = z.object({ into: z.string().uuid() }).parse(req.body);
+    const s = await mergeSpends(db, String(req.params.id), b.into);
+    if (!s) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(s);
+  }));
+  r.post("/spends/:id/separate", h(async (req, res) => {
+    const s = await separateSpend(db, String(req.params.id));
     if (!s) { res.status(404).json({ error: "Not found" }); return; }
     res.json(s);
   }));
@@ -881,7 +970,7 @@ export function createApp(deps: AppDeps) {
   r.get("/me/export", h(async (_req, res) => {
     const tables = [
       "captures", "items", "goals", "seasons", "modes", "day_log", "focus_sessions", "interests",
-      "journal_entries", "journal_threads", "journal_mentions", "journal_reflections", "spends", "spend_rules", "ai_usage",
+      "journal_entries", "journal_threads", "journal_mentions", "journal_reflections", "spends", "spend_evidence", "spend_rules", "ai_usage",
       "profile_notes",
     ];
     const out: Record<string, unknown> = { exportedAt: new Date().toISOString(), user: await meJson() };

@@ -37,7 +37,7 @@ const TURN_HOURS = 24;
 const MAX_TURNS = 8;
 
 export async function chatContext(db: Db, opts: { today: string; timeZone: string; excludeCaptureId?: string }): Promise<ChatContext> {
-  const caps = await db.query<{ text: string | null; transcript: string | null; shared_url: string | null; reply: string | null; cards: { kind: string; item?: { type: string; title: string } }[] | null }>(
+  const caps = await db.query<{ text: string | null; transcript: string | null; shared_url: string | null; reply: string | null; cards: { kind: string; item?: { type: string; title: string }; spend?: { amount: number; merchant: string | null }; outcome?: string }[] | null }>(
     `select text, transcript, shared_url, reply, result -> 'cards' as cards from captures
      where status = 'processed' and undone_at is null and captured_at > now() - ($1 || ' hours')::interval
        and ($2::uuid is null or id <> $2::uuid)
@@ -46,7 +46,9 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
   );
   const turns = caps.reverse().map((c) => {
     const said = [c.text, c.transcript, c.shared_url].filter(Boolean).join("\n") || "(a photo)";
-    const filed = (c.cards ?? []).filter((k) => k.item).map((k) => `${k.item!.type} "${k.item!.title}"`);
+    const filed = (c.cards ?? []).map((k) =>
+      k.item ? `${k.item.type} "${k.item.title}"` : k.spend ? `spend ${k.outcome ?? ""} ₹${k.spend.amount} ${k.spend.merchant ?? ""}`.trim() : null,
+    ).filter(Boolean);
     const answered = [c.reply, filed.length ? `[filed: ${filed.join(", ")}]` : null].filter(Boolean).join("\n") || "[noted]";
     return { said: said.slice(0, 1500), answered: answered.slice(0, 1500) };
   });

@@ -285,7 +285,11 @@ export async function runGoalReview(
     [opts.today, text, JSON.stringify(review), JSON.stringify(signals), out.model ?? null],
   );
   // Also the one reflection card on Today, so it reaches people on the current app.
-  await db.query(`insert into journal_reflections (kind, text) values ('goal_check', $1)`, [text]);
+  // Shown from the start of the review's day (not the clock time the job ran), so a review is never hidden.
+  await db.query(
+    `insert into journal_reflections (kind, text, show_from) values ('goal_check', $1, least(now(), ($2::date)::timestamp at time zone $3))`,
+    [text, opts.today, opts.timeZone],
+  );
   return row;
 }
 

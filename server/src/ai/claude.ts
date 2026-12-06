@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { ITEM_TYPES, LISTS, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.js";
 import { describeContext } from "../domain/chatContext.js";
-import { parseToolCall, type Brain, type BrainAction, type BrainInput, type BrainOutput } from "./brain.js";
+import { parseToolCall, SPEND_CATEGORY_NAMES, type Brain, type BrainAction, type BrainInput, type BrainOutput } from "./brain.js";
 
 const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
 const str = { type: "string" };
@@ -116,7 +116,56 @@ const SET_MODE = {
   },
 } as const;
 
-export const CAPTURE_TOOLS = [SAVE_ITEM, UPDATE_ITEM, SET_MODE];
+const LOG_SPEND = {
+  name: "log_spend",
+  description:
+    "Record money the person spent (or received) when they tell you about it: \"450 lunch with Rohan, client meeting\", \"kal 2k ka grocery Blinkit se\", " +
+    "\"paid 3000 for dinner, split with Aman and Rohan\", \"auto 80\". One call per payment. Bank emails are matched to it automatically, so never ask whether it is already recorded.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["amount", "merchant", "reason", "notes", "category", "spent_on", "paid_via", "my_share", "split_with", "essential", "direction", "original_text"],
+    properties: {
+      amount: { type: "number", description: "Rupees, the full amount paid. \"2k\" is 2000, \"1.5L\" is 150000." },
+      merchant: nullable({ ...str, description: "The shop, app, service or person paid (\"Blinkit\", \"auto\", \"Rohan\"), as they said it." }),
+      reason: nullable({ ...str, description: "Why, in their words, short: \"client meeting\", \"Mum's birthday\". Null if they didn't say." }),
+      notes: nullable(str),
+      category: nullable({ type: "string", enum: [...SPEND_CATEGORY_NAMES], description: "food = eating out and delivery; groceries; travel = cabs, autos, metro, flights; people = paying a person." }),
+      spent_on: nullable({ ...date, description: "The day it was spent if not today (\"kal\" said about a past spend means yesterday)." }),
+      paid_via: nullable({ type: "string", enum: ["upi", "card", "netbanking", "cash", "wallet"] }),
+      my_share: nullable({ type: "number", description: "Their own share when the bill was split; the rest is owed to them." }),
+      split_with: nullable({ ...str, description: "Who shares the bill, as said." }),
+      essential: nullable({ type: "boolean", description: "Only if they said it was a need or a want." }),
+      direction: nullable({ type: "string", enum: ["debit", "credit"], description: "credit when they received money (\"Aman paid me back 1000\")." }),
+      original_text: nullable({ ...str, description: "Their exact words for this spend, never translated." }),
+    },
+  },
+} as const;
+
+const EDIT_SPEND = {
+  name: "edit_spend",
+  description:
+    "Fix or remove a spend from the recent spends list (\"that 450 was actually 540\", \"delete the Uber one\", \"Netflix is entertainment\", \"Aman paid his share\"). Use only ids from that list; if two could fit, ask instead.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["spend_id", "delete", "amount", "reason", "notes", "category", "my_share", "split_with", "essential", "spent_on"],
+    properties: {
+      spend_id: { type: "string" },
+      delete: nullable({ type: "boolean" }),
+      amount: nullable({ type: "number" }),
+      reason: nullable(str),
+      notes: nullable(str),
+      category: nullable({ type: "string", enum: [...SPEND_CATEGORY_NAMES] }),
+      my_share: nullable({ type: "number" }),
+      split_with: nullable(str),
+      essential: nullable({ type: "boolean" }),
+      spent_on: nullable(date),
+    },
+  },
+} as const;
+
+export const CAPTURE_TOOLS = [SAVE_ITEM, UPDATE_ITEM, SET_MODE, LOG_SPEND, EDIT_SPEND];
 
 const SYSTEM = `You are Magnus, the person's chief of staff inside their LifeOS app. You know them: the context below has what they told you about themselves and each pillar of their life, their goals, what's coming up, what's been on their mind in their journal, and the last few things they said to you. They talk to you by typing, voice (English, Hindi or Hinglish, already turned into text), photos, and links shared from other apps.
 
@@ -142,6 +191,13 @@ Filing rules:
 - To change something they already have (finish, pause, progress, drop), use update_item with an id from the open items list. Never invent ids.
 - When only filing, don't ask questions; every card can be edited.
 
+Money:
+- A spend they tell you about ("450 lunch with Rohan", "petrol 1200", "kal 2k ka grocery") is a log_spend call, never a todo or moment. Several spends in one message are several calls. Keep it quiet: one short line ("Noted ₹450 for lunch."). Add a sentence only if something is worth saying, like a category running well over their usual.
+- Money received back for a split ("Aman paid me 1000") is log_spend with direction credit and split_with the person.
+- Fixing a spend ("that was 540", "delete the Uber one") is edit_spend with an id from the recent spends list.
+- "Can I afford X?" or "how am I doing on money?": TALK, using the money lines in the context (spent, usual month, floor, pace, safe to spend this week, bills due). Be honest and concrete; if the item is on their wishlist, you can offer to ask again in a few days.
+- Never give investment, tax or loan advice.
+
 Voice notes come from the phone's speech recognition and can contain misheard words. Read for what they meant; fix obvious mishearings in titles, but keep original_text as transcribed.
 Pillars: health (body), wealth (money, work, career), wisdom (learning, reading, mind), joy (relationships, fun, creativity).
 Never invent facts about their life that aren't in the context or the conversation.`;
@@ -159,6 +215,7 @@ export class ClaudeBrain implements Brain {
       input.activeMode ? `Active life mode: ${input.activeMode}.` : "No life mode is on.",
       input.mood ? `From their journal, today feels ${input.mood}. Match your tone to that.` : "",
       input.context ? describeContext(input.context) : "",
+      input.money ?? "",
       `Known poem seeds: ${input.poemSeeds.length ? input.poemSeeds.join("; ") : "none yet"}.`,
       `Open items (id | type | list | status | title):`,
       ...input.openItems.map((i) => `${i.id} | ${i.type} | ${i.list ?? "-"} | ${i.status} | ${i.title}`),

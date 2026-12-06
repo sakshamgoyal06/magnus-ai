@@ -1,5 +1,5 @@
 import { LIST_PILLAR, type ListName } from "../domain/types.js";
-import type { BrainInput, BrainOutput, SaveItem } from "./brain.js";
+import type { BrainInput, BrainOutput, LogSpend, SaveItem } from "./brain.js";
 
 /**
  * Tier 0: captures simple enough to file with plain code, no model call and no cost.
@@ -76,5 +76,50 @@ export function fastPath(input: Pick<BrainInput, "text" | "images" | "sharedUrl"
       reply: null, invalid: 0, model: "code",
     };
   }
+  const spend = quickSpend(words);
+  if (spend) return { actions: [{ tool: "log_spend", input: spend }], reply: null, invalid: 0, model: "code" };
   return null;
+}
+
+// "450 chai", "₹1200 petrol", "spent 300 on auto", "auto 80", "2k grocery". Anything more goes to the model.
+const AMT = "(?:₹|rs\\.?\\s*|inr\\s*)?(\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*(k)?";
+const SPEND_FIRST = new RegExp(`^(?:spent|paid)?\\s*${AMT}\\s+(?:(?:on|for)\\s+)?([a-z][a-z .'&-]{1,24}?)(?:\\s+(?:ka|ki|ke|pe))?$`, "i");
+const SPEND_LAST = new RegExp(`^([a-z][a-z .'&-]{1,24}?)\\s*[-:]?\\s*${AMT}$`, "i");
+const UNITS = /\b(min|mins|minutes?|hours?|hrs?|km|kms|kg|kgs|pages?|reps?|steps?|times|days?|weeks?|months?|years?|pushups?|squats?|glass(es)?|litres?|l|ml|cal|kcal|calories|percent|%)\b/i;
+const SPEND_WORDS: [RegExp, LogSpend["category"]][] = [
+  [/^(chai|tea|coffee|lunch|dinner|breakfast|snacks?|nashta|swiggy|zomato|pizza|burger|momos|drinks?|beer)$/i, "food"],
+  [/^(auto|cab|taxi|metro|bus|train|uber|ola|rapido|parking|toll)$/i, "travel"],
+  [/^(petrol|diesel|fuel|cng)$/i, "fuel"],
+  [/^(grocery|groceries|sabzi|vegetables|veggies|fruits?|milk|doodh|blinkit|zepto|instamart|bigbasket|kirana)$/i, "groceries"],
+  [/^(rent)$/i, "rent"],
+  [/^(recharge|electricity|bijli|wifi|internet|broadband|gas|water bill|phone bill)$/i, "bills"],
+  [/^(medicine|medicines|dawai|doctor|pharmacy|chemist)$/i, "health"],
+  [/^(movie|movies|netflix|spotify|concert)$/i, "entertainment"],
+  [/^(haircut|salon|laundry)$/i, "personal"],
+  [/^(gift|gifts)$/i, "gifts"],
+];
+const BRANDS = /^(swiggy|zomato|uber|ola|rapido|blinkit|zepto|instamart|bigbasket|netflix|spotify|amazon|flipkart|myntra)$/i;
+
+export function quickSpend(words: string): LogSpend | null {
+  if (words.length > 40 || RISKY.test(words) || UNITS.test(words)) return null;
+  const hasCurrency = /₹|\brs\b|\brs\.|\binr\b|^spent\b|^paid\b/i.test(words);
+  let m = words.match(SPEND_FIRST);
+  let amountText: string, k: string | undefined, what: string;
+  if (m) [, amountText, k, what] = m as unknown as [string, string, string | undefined, string];
+  else {
+    m = words.match(SPEND_LAST);
+    if (!m) return null;
+    [, what, amountText, k] = m as unknown as [string, string, string, string | undefined];
+  }
+  what = clean(what).toLowerCase();
+  if (what.split(/\s+/).length > 3 || LIST_WORDS[what]) return null;
+  const amount = Number(amountText.replace(/,/g, "")) * (k ? 1000 : 1);
+  if (!Number.isFinite(amount) || amount < 10 || amount > 500000) return null;
+  const known = SPEND_WORDS.find(([re]) => re.test(what));
+  if (!known && !hasCurrency) return null;
+  return {
+    amount, merchant: BRANDS.test(what) ? what[0].toUpperCase() + what.slice(1) : null, reason: BRANDS.test(what) ? null : what,
+    notes: null, category: known?.[1] ?? null, spent_on: null, paid_via: null, my_share: null, split_with: null, essential: null,
+    direction: "debit", original_text: words,
+  };
 }

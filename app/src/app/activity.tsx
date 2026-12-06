@@ -4,7 +4,8 @@ import React, { useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl } from "react-native";
 import { LinkText, SpendRow } from "../components/SpendBits";
 import { Body, Button, Card, Chip, Field, H1, Label, Muted, Row, Screen } from "../components/ui";
-import { cachedGoogle } from "../lib/google";
+import { cachedGoogle, googleStatus } from "../lib/google";
+import { checkGmail } from "../lib/spendUndo";
 import { useCached } from "../lib/hooks";
 import { ago, shortDate, spendsApi, type ActivityFilter, type ActivityRow, type GmailMode } from "../lib/spends";
 import { useTheme } from "../lib/theme";
@@ -27,7 +28,8 @@ export default function Activity() {
   const [end, setEnd] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const gmailOn = cachedGoogle()?.features.gmail ?? false;
+  const [gmailOn, setGmailOn] = useState(cachedGoogle()?.features.gmail ?? false);
+  useEffect(() => { googleStatus().then((g) => setGmailOn(g.features.gmail)).catch(() => undefined); }, []);
   useEffect(() => { setMore([]); setEnd(false); }, [filter, query, data]);
   useEffect(() => { const id = setTimeout(() => setQuery(q.trim()), 350); return () => clearTimeout(id); }, [q]);
 
@@ -44,7 +46,9 @@ export default function Activity() {
   async function sync() {
     setSyncing(true);
     try {
-      const r = await spendsApi.sync();
+      const r = await checkGmail();
+      if (!r) return;
+      setGmailOn(true);
       setNote(r.added || r.merged ? `Found ${r.added} new${r.merged ? `, matched ${r.merged} you'd told me` : ""}.` : "Up to date. No new bank emails.");
     } catch (e) {
       Alert.alert("Couldn't check Gmail", e instanceof Error ? e.message : String(e));
@@ -65,7 +69,7 @@ export default function Activity() {
       header={
         <Row style={{ paddingHorizontal: 16, paddingVertical: 8, justifyContent: "space-between" }}>
           <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
-          {gmailOn ? <Button small kind="secondary" title="Check Gmail now" busy={syncing} onPress={() => void sync()} /> : null}
+          {gmailOn || cachedGoogle()?.configured ? <Button small kind="secondary" title={gmailOn ? "Check Gmail now" : "Allow Gmail"} busy={syncing} onPress={() => void sync()} /> : null}
         </Row>
       }
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}

@@ -202,7 +202,13 @@ async function captureStream(
     if (idle) clearTimeout(idle);
     idle = setTimeout(() => { timedOut = true; ctrl.abort(); }, 45_000);
   };
-  const stop = () => ctrl.abort();
+  // The server keeps answering when the connection drops (leaving the app), so the stop button tells it.
+  const stop = () => {
+    ctrl.abort();
+    void fetch(`${c.serverUrl}/v1/captures/stream/${encodeURIComponent(u.clientId)}/stop`, {
+      method: "POST", headers: { authorization: `Bearer ${c.token}` },
+    }).catch(() => {});
+  };
   if (on.signal.aborted) throw new StoppedError();
   on.signal.addEventListener("abort", stop);
   touch();

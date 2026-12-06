@@ -199,6 +199,8 @@ export function createApp(deps: AppDeps) {
   });
 
   const r = express.Router();
+  // Answers being written right now, by user and clientId (one server instance).
+  const liveRuns = new Map<string, { stop: AbortController; done: Promise<void> }>();
   // Each request runs as its user in one transaction. The response is held until the
   // transaction commits, so the app never hears "saved" for something that rolled back.
   const h = (fn: (req: Request, res: Response) => Promise<unknown>) =>
@@ -209,7 +211,9 @@ export function createApp(deps: AppDeps) {
       res.json = ((b: unknown) => { flush = () => json(b); return res; }) as typeof res.json;
       res.send = ((b: unknown) => { flush = () => send(b); return res; }) as typeof res.send;
       const restore = () => { res.json = json; res.send = send; };
+      const committed = () => (res.locals.afterCommit as (() => void) | undefined)?.();
       asUser(root, user.id, (tx) => scope.run({ db: tx, user }, () => fn(req, res)))
+        .finally(committed)
         .then(() => {
           restore();
           if (flush) (flush as () => void)();
@@ -264,6 +268,12 @@ export function createApp(deps: AppDeps) {
       text: z.string().min(1).max(20_000),
       capturedAt: z.string().optional(),
     }).parse(req.body);
+    const user = res.locals.user as AuthUser;
+    const key = `${user.id}:${body.clientId}`;
+    // Sent again while the first try is still being answered (the app was put in the background and
+    // came back): wait for that answer instead of answering twice. It's saved by then.
+    const earlier = liveRuns.get(key);
+    if (earlier) await earlier.done;
     const [seen] = await db.query(`select 1 from captures where client_id = $1`, [body.clientId]);
     if (!seen) await limit("captures");
 
@@ -275,8 +285,13 @@ export function createApp(deps: AppDeps) {
     });
     res.flushHeaders();
     res.locals.sse = true;
+    // Leaving the app closes the connection on Android; Magnus keeps going and saves the answer, so
+    // the app's resend gets it. Only the stop button (POST /captures/stream/:clientId/stop) stops him.
     const stop = new AbortController();
-    res.on("close", () => { if (!res.writableFinished) stop.abort(); });
+    let finished!: () => void;
+    const done = new Promise<void>((r) => { finished = r; });
+    liveRuns.set(key, { stop, done });
+    res.locals.afterCommit = () => { liveRuns.delete(key); finished(); };
     const ping = setInterval(() => { if (!(res.writableEnded || res.destroyed)) res.write(": ping\n\n"); }, 15_000);
     try {
       res.write(sse("start", {}));
@@ -295,6 +310,15 @@ export function createApp(deps: AppDeps) {
       clearInterval(ping);
     }
   }));
+
+  // The stop button: stop Magnus mid-answer. Nothing is saved for a stopped answer.
+  // No database transaction: it must not wait behind the answer it is stopping.
+  r.post("/captures/stream/:clientId/stop", (req, res) => {
+    const user = res.locals.user as AuthUser;
+    const run = liveRuns.get(`${user.id}:${String(req.params.clientId)}`);
+    run?.stop.abort();
+    res.json({ ok: true, stopped: !!run });
+  });
 
   // Thumbs up / down on an answer. rating null clears it.
   r.post("/captures/:id/feedback", h(async (req, res) => {

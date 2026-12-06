@@ -72,7 +72,7 @@ describe("goal check", () => {
     const r = await runGoalReview(db, new FakeReviewer(answer), { today: "2026-12-04", timeZone: tz, windowDays: 3 });
     expect(r!.review.next_steps.map((n) => n.goal_id)).toEqual([job.id]);
     expect(r!.text).toContain("New job by March. Try: 1) Update your CV headline 2) List 5 companies");
-    expect((await nextReflection(db, new Date("2026-12-04T06:00:00Z")))?.kind).toBe("goal_check");
+    expect((await nextReflection(db, new Date(Date.now() + 1_000)) /* show_from is the real now() */)?.kind).toBe("goal_check");
     expect((await unseenReviews(db)).map((x) => x.id)).toEqual([r!.id]);
     await markReviewSeen(db, r!.id);
     expect(await unseenReviews(db)).toEqual([]);

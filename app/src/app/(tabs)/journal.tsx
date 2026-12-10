@@ -2,6 +2,7 @@ import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, View } from "react-native";
+import { JournalCandidates } from "../../components/JournalCandidates";
 import { EntryCard, JournalComposer, MoodStrip, type ComposerHandle } from "../../components/Journal";
 import { Body, Card, Empty, H1, H2, Muted, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
@@ -52,6 +53,8 @@ export default function JournalTab() {
       </Row>
 
       <JournalComposer ref={composer} />
+
+      <JournalCandidates />
 
       {patterns.data?.days.length ? (
         <Pressable onPress={() => router.push("/patterns")}><MoodStrip days={patterns.data.days} /></Pressable>

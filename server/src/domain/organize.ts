@@ -179,3 +179,33 @@ const dedupe = (a: string[]) => [...new Map(a.filter(Boolean).map((x) => [norm(x
 export async function unsorted(db: Db): Promise<Item[]> {
   return db.query<Item>(`select * from items where needs_sort and deleted_at is null and status in ('active','doing') order by created_at limit 50`);
 }
+
+export interface JournalCandidateView { captureId: string; index: number; text: string; at: string }
+
+/**
+ * Feelings Magnus noticed in chat over the last two days, waiting for a keep-or-skip in the evening.
+ * Nothing reaches the journal without that tap.
+ */
+export async function journalCandidates(db: Db): Promise<JournalCandidateView[]> {
+  const rows = await db.query<{ id: string; created_at: string; journal_candidates: { text: string; state: string }[] }>(
+    `select id, created_at, journal_candidates from captures
+     where journal_candidates is not null and created_at > now() - interval '2 days' order by created_at`,
+  );
+  return rows.flatMap((r) => r.journal_candidates
+    .map((c, index) => ({ captureId: r.id, index, text: c.text, at: String(r.created_at), state: c.state }))
+    .filter((c) => c.state === "pending")
+    .map(({ state: _s, ...c }) => c));
+}
+
+/** Marks one candidate kept or skipped. Returns its text, or null if it was already decided or doesn't exist. */
+export async function decideCandidate(db: Db, captureId: string, index: number, state: "kept" | "skipped"): Promise<string | null> {
+  const [row] = await db.query<{ journal_candidates: { text: string; state: string }[] | null }>(
+    `select journal_candidates from captures where id = $1 for update`, [captureId],
+  );
+  const list = row?.journal_candidates;
+  const c = list?.[index];
+  if (!list || !c || c.state !== "pending") return null;
+  list[index] = { ...c, state };
+  await db.query(`update captures set journal_candidates = $2::jsonb where id = $1`, [captureId, JSON.stringify(list)]);
+  return c.text;
+}

@@ -13,7 +13,10 @@ import { cacheItems, cachedItems, getKv, setKv } from "../../lib/db";
 import { askGoogle, cachedGoogle } from "../../lib/google";
 import { call } from "../../lib/sync";
 import { font, useTheme } from "../../lib/theme";
-import { LIST_META, type Item, type JoyList, type ListName, type YouTubeStatus } from "../../lib/types";
+import { listMeta } from "../../lib/lists";
+import type { Item, ItemPerson, JoyList, ListName, Person, YouTubeStatus } from "../../lib/types";
+
+type View_ = "mine" | "together" | "recommend";
 
 type Tab = "want" | "doing" | "done";
 
@@ -21,7 +24,12 @@ export default function ListScreen() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const { list } = useLocalSearchParams<{ list: ListName }>();
-  const meta = LIST_META[list] ?? { label: list, pillar: "joy", verb: "Doing" };
+  const meta = listMeta(list);
+  const media = meta.template === "media";
+  const [view, setView] = useState<View_>("mine");
+  const [people, setPeople] = useState<Person[]>([]);
+  const [who, setWho] = useState<string | null>(null);
+  const [viewItems, setViewItems] = useState<(Item & { people: ItemPerson[] })[] | null>(null);
   useTopic("items");
   const [tab, setTab] = useState<Tab>("want");
   const [loading, setLoading] = useState(false);
@@ -34,11 +42,25 @@ export default function ListScreen() {
     try { cacheItems((await api.items({ list })).items); } catch { /* offline */ } finally { setLoading(false); }
   }, [list]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!media) return;
+    api.people().then((r) => {
+      const close = r.people.filter((p) => p.relation);
+      setPeople(close);
+      setWho((w) => w ?? close[0]?.id ?? null);
+    }).catch(() => {});
+  }, [media]);
+  useEffect(() => {
+    if (view === "mine" || !who) { setViewItems(null); return; }
+    api.listView(list, view, who).then((r) => setViewItems(r.items)).catch(() => setViewItems([]));
+  }, [view, who, list]);
+  const whoName = people.find((p) => p.id === who)?.name ?? "them";
 
   const all = cachedItems(list).filter((i) => !i.parent_id && !i.deleted_at);
   const shown = all.filter((i) => tab === "want" ? (i.status === "active" || i.status === "paused") : tab === "doing" ? i.status === "doing" : i.status === "done")
     .sort((a, b) => (b.completed_at ?? b.updated_at).localeCompare(a.completed_at ?? a.updated_at));
   const color = t.pillar[meta.pillar];
+  const data = view === "mine" ? shown : viewItems ?? [];
 
   async function add() {
     const title = adding.trim();
@@ -87,21 +109,40 @@ export default function ListScreen() {
           <View style={{ flex: 1 }}><Field value={adding} onChangeText={setAdding} placeholder={`Add to ${meta.label}`} onSubmitEditing={() => void add()} returnKeyType="done" /></View>
           <Button title="Add" onPress={() => void add()} disabled={!adding.trim()} />
         </Row>
-        <Row>
+        {media && people.length ? (
+          <View style={{ gap: 8 }}>
+            <Row gap={8} style={{ flexWrap: "wrap" }}>
+              <Chip label="Mine" selected={view === "mine"} onPress={() => setView("mine")} />
+              <Chip label="Together" selected={view === "together"} onPress={() => setView("together")} />
+              <Chip label="For someone" selected={view === "recommend"} onPress={() => setView("recommend")} />
+            </Row>
+            {view !== "mine" ? (
+              <>
+                {people.length > 1 ? (
+                  <Row gap={8} style={{ flexWrap: "wrap" }}>
+                    {people.map((p) => <Chip key={p.id} label={p.name} selected={who === p.id} onPress={() => setWho(p.id)} />)}
+                  </Row>
+                ) : null}
+                <Muted>{view === "together" ? `Things ${whoName} hasn't seen. What ${whoName} wants comes first.` : `Things you finished that ${whoName} hasn't seen. Your favourites first.`}</Muted>
+              </>
+            ) : null}
+          </View>
+        ) : null}
+        {view === "mine" ? <Row>
           {(["want", "doing", "done"] as Tab[]).map((k) => (
             <Chip key={k} label={`${k === "want" ? "Want" : k === "doing" ? meta.verb : "Done"} · ${all.filter((i) => k === "want" ? i.status === "active" || i.status === "paused" : k === "doing" ? i.status === "doing" : i.status === "done").length}`}
               selected={tab === k} onPress={() => setTab(k)} />
           ))}
-        </Row>
+        </Row> : null}
       </View>
       <FlatList
-        data={shown}
+        data={data}
         keyExtractor={(i) => i.id}
         numColumns={2}
         columnWrapperStyle={{ gap: 10 }}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 + insets.bottom, gap: 10 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
-        ListEmptyComponent={<Muted style={{ paddingVertical: 24 }}>{tab === "want" ? `Nothing here yet. Share from any app or say “add … to ${meta.label.toLowerCase()}”.` : tab === "doing" ? "Nothing in progress." : "Nothing finished yet."}</Muted>}
+        ListEmptyComponent={<Muted style={{ paddingVertical: 24 }}>{view !== "mine" ? (viewItems ? `Nothing fits yet. Tell Magnus who has seen what, like “${whoName} has seen it”.` : "Loading…") : tab === "want" ? `Nothing here yet. Share from any app or say “add … to ${meta.label.toLowerCase()}”.` : tab === "doing" ? "Nothing in progress." : "Nothing finished yet."}</Muted>}
         renderItem={({ item }) => <Tile item={item} color={color} onDone={() => void markDone(item)} />}
       />
     </View>

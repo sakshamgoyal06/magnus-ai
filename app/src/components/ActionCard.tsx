@@ -8,15 +8,14 @@ import { removeCachedItem } from "../lib/db";
 import { cancelReminder } from "../lib/notify";
 import { whenLabel } from "../lib/logic";
 import { font, useTheme } from "../lib/theme";
-import type { Card } from "../lib/types";
-import { LIST_META } from "../lib/types";
+import type { Card, Item } from "../lib/types";
+import { ROLE_LABEL, TYPE_LABEL as KIND_LABEL } from "../lib/types";
+import { listLabel } from "../lib/lists";
+import { MoveSheet } from "./MoveSheet";
 import { CATEGORY_META, rupees, shortDate, spendsApi } from "../lib/spends";
 import { Muted, PillarDot, Row } from "./ui";
 
-const TYPE_LABEL: Record<string, string> = {
-  todo: "Todo", reminder: "Reminder", event: "Event", moment: "Moment", shopping: "Shopping", list_item: "List",
-  idea: "Idea", follow_up: "Follow-up", decision: "Decision", waiting_on: "Waiting on",
-};
+const TYPE_LABEL: Record<string, string> = KIND_LABEL;
 const ACTION_LABEL: Record<string, string> = {
   start: "Started", done: "Done", pause: "Paused", resume: "Resumed", drop: "Let go", reopen: "Reopened", progress: "Progress logged",
 };
@@ -27,8 +26,14 @@ const SPEND_HEADLINE: Record<Extract<Card, { kind: "spend" }>["outcome"], string
 
 function headline(c: Card): string {
   switch (c.kind) {
-    case "saved": return c.item.list ? `Added to ${LIST_META[c.item.list].label}` : `Saved as ${TYPE_LABEL[c.item.type]?.toLowerCase() ?? c.item.type}`;
-    case "duplicate": return "Already there, saved again";
+    case "saved":
+      if (c.item.needs_sort) return "Not sure where this goes";
+      if (c.newList) return `New list: ${c.newList.name}`;
+      return c.item.list ? `Added to ${listLabel(c.item.list)}` : `Saved as ${TYPE_LABEL[c.item.type]?.toLowerCase() ?? c.item.type}`;
+    case "duplicate": return c.people ? `Already on ${c.item.list ? listLabel(c.item.list) : "your list"}` : "Already there, saved again";
+    case "moved": return `Moved to ${c.item.list ? listLabel(c.item.list) : TYPE_LABEL[c.item.type]?.toLowerCase() ?? c.item.type}`;
+    case "people": return c.changes.map((x) => `${x.added ? "" : "No longer: "}${x.name} ${ROLE_LABEL[x.role]}`).join(" · ");
+    case "person": return c.created ? "New person" : "Updated person";
     case "updated": return ACTION_LABEL[c.action] ?? "Updated";
     case "mode": return `${c.mode.label} until ${c.mode.ends_on}`;
     case "moment_fallback": return "Kept as a moment";
@@ -41,7 +46,11 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
   const t = useTheme();
   const [busy, setBusy] = useState(false);
   const [answered, setAnswered] = useState(false);
-  const item = "item" in card ? card.item : null;
+  const [moving, setMoving] = useState(false);
+  const [placed, setPlaced] = useState<Item | null>(null);
+  const item = placed ?? ("item" in card ? card.item : null);
+  // A guess: filed where Magnus thought best, with the other places one tap away.
+  const guess = !!item && card.kind === "saved" && !placed && !item.needs_sort && item.confidence != null && item.confidence < 0.8;
   const edge = item?.pillar ? t.pillar[item.pillar] : card.kind === "spend" ? t.pillar.wealth : card.kind === "mode" ? t.muted : t.line;
   const when = item ? whenLabel(item, new Date()) : null;
   const [calItem, setCalItem] = useState(item);
@@ -87,14 +96,23 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
     <View style={{ backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.line, borderLeftWidth: 3, borderLeftColor: edge, padding: 12, gap: 6, opacity: undone ? 0.5 : 1 }}>
       <Row>
         <PillarDot pillar={item?.pillar} />
-        <Muted style={{ flex: 1 }}>{undone ? "Undone" : headline(card)}</Muted>
+        <Muted style={{ flex: 1 }}>{undone ? "Undone" : placed ? `Moved to ${placed.list ? listLabel(placed.list) : TYPE_LABEL[placed.type]?.toLowerCase()}` : headline(card)}</Muted>
+        {guess && !undone ? <Muted style={{ fontStyle: "italic" }}>guess</Muted> : null}
       </Row>
       {item ? (
         <Text style={{ fontFamily: font.bodySemi, fontSize: 16, color: t.ink, textDecorationLine: undone ? "line-through" : "none" }}>{item.title}</Text>
       ) : null}
       {card.kind === "spend" ? <SpendBody card={card} undone={!!undone} /> : null}
       {card.kind === "mode" ? <Muted>{card.pausedCount ? `${card.pausedCount} item${card.pausedCount > 1 ? "s" : ""} paused till then.` : "Nothing needed pausing."}</Muted> : null}
-      {card.kind === "duplicate" ? <Muted>You already have “{card.existing.title}”.</Muted> : null}
+      {card.kind === "duplicate" && !card.people ? <Muted>You already have “{card.existing.title}”.</Muted> : null}
+      {card.kind === "duplicate" && card.people?.length ? <Muted>{card.people.map((p) => `${p.name} ${ROLE_LABEL[p.role]} it`).join(" · ")}</Muted> : null}
+      {card.kind === "saved" && card.people?.length ? <Muted>{card.people.map((p) => `${ROLE_LABEL[p.role]} ${p.name}`).join(" · ")}</Muted> : null}
+      {card.kind === "person" ? (
+        <>
+          <Text style={{ fontFamily: font.bodySemi, fontSize: 16, color: t.ink }}>{card.person.name}</Text>
+          <Muted>{[card.person.relation, card.person.aliases.length ? `also ${card.person.aliases.join(", ")}` : null, card.person.tastes].filter(Boolean).join(" · ")}</Muted>
+        </>
+      ) : null}
       {item && (when || item.person || item.place) ? (
         <Muted>{[when, item.person, item.place ? `@ ${item.place}` : null].filter(Boolean).join(" · ")}</Muted>
       ) : null}
@@ -102,6 +120,8 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
       {!undone ? (
         <Row gap={16} style={{ marginTop: 2, flexWrap: "wrap" }}>
           {item ? <Link label="Edit" onPress={() => router.push(`/item/${item.id}`)} /> : null}
+          {item && (card.kind === "saved" || card.kind === "moved") ? <Link label="Move" onPress={() => setMoving(true)} /> : null}
+          {card.kind === "person" ? <Link label="Open" onPress={() => router.push(`/person/${card.person.id}`)} /> : null}
           {card.kind === "spend" && card.outcome !== "deleted" ? <Link label="Edit" onPress={() => router.push(`/spend/${card.spend.id}`)} /> : null}
           {card.kind === "spend" && card.outcome === "possible_duplicate" && card.duplicateOf && !answered ? (
             <>
@@ -110,11 +130,12 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
             </>
           ) : null}
           {item?.type === "moment" ? <Link label="See moments" onPress={() => router.push("/moments")} /> : null}
-          {card.kind === "duplicate" ? <Link label="Keep only the old one" onPress={() => void keepOriginal()} disabled={busy} /> : null}
+          {card.kind === "duplicate" && !card.people ? <Link label="Keep only the old one" onPress={() => void keepOriginal()} disabled={busy} /> : null}
           {onUndo ? <Link label={busy ? "Undoing…" : "Undo"} onPress={() => void undoOne()} disabled={busy} /> : null}
           {canCalendar ? <Link label={onCalendar ? "On Google Calendar · Remove" : "Add to Google Calendar"} onPress={() => void toggleCalendar()} disabled={busy} /> : null}
         </Row>
       ) : null}
+      {item && moving ? <MoveSheet item={item} open={moving} onClose={() => setMoving(false)} onMoved={setPlaced} /> : null}
     </View>
   );
 }

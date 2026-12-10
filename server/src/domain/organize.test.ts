@@ -7,7 +7,7 @@ import { processCapture, undoCapture, type CaptureDeps } from "./captures.js";
 import { createItem, findDuplicate, getItem, listItems } from "./items.js";
 import { recentLessons } from "./lessons.js";
 import { createList, findList, listLists, mergeList } from "./lists.js";
-import { moveItem, organizeContext, unsorted } from "./organize.js";
+import { decideCandidate, journalCandidates, moveItem, organizeContext, unsorted } from "./organize.js";
 import { listPeople, listView, peopleFor, resolvePerson, tagPerson } from "./people.js";
 import { searchItems } from "./search.js";
 
@@ -163,8 +163,13 @@ describe("capture with organize", () => {
     const r = await capture(brain, "today felt light after the run");
     expect(r.cards).toHaveLength(0);
     expect(await listItems(db)).toHaveLength(0);
-    const [row] = await db.query<{ journal_candidates: string[] }>(`select journal_candidates from captures where id = $1`, [r.captureId]);
-    expect(row!.journal_candidates).toEqual(["today felt light after the run"]);
+    const [row] = await db.query<{ journal_candidates: unknown }>(`select journal_candidates from captures where id = $1`, [r.captureId]);
+    expect(row!.journal_candidates).toEqual([{ text: "today felt light after the run", state: "pending" }]);
+    const pending = await journalCandidates(db);
+    expect(pending).toEqual([expect.objectContaining({ captureId: r.captureId, index: 0, text: "today felt light after the run" })]);
+    expect(await decideCandidate(db, r.captureId, 0, "skipped")).toBe("today felt light after the run");
+    expect(await journalCandidates(db)).toEqual([]);
+    expect(await decideCandidate(db, r.captureId, 0, "kept")).toBeNull();
   });
 });
 

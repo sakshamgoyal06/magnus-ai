@@ -6,7 +6,7 @@ import { File } from "expo-file-system";
 import { blocksQueue, failCause, failMessage, multipartBody, type MultipartPart } from "./logic";
 import type { Connection } from "./settings";
 import type {
-  ProfileNote,
+  ProfileNote, ItemPerson, ItemType, Lesson, List, ListSummary, ListTemplate, Person, PersonRole,
   CaptureResult, Goal, Item, JoyList, JoyMood, JoyPicks, ListName, Mode, ModeKind, PauseReason, Rating, ResumeTrigger, Season, Status_, Today, Week, WhatNowPick, YouTubeMix, YouTubeStatus,
 } from "./types";
 
@@ -77,6 +77,9 @@ let conn: Connection | null = null;
 export function setConnection(c: Connection | null) { conn = c; }
 export function getConnection() { return conn; }
 
+/** Tells the server what this app can show: own lists, people and the new kinds (older apps get starter lists only). */
+const FEATURES = { "x-lifeos-features": "organize" } as const;
+
 /** Called when the server says this session is no longer valid (401). The root layout sends the user to sign-in. */
 let unauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: (() => void) | null) { unauthorized = fn; }
@@ -86,7 +89,7 @@ export function reportStatus(status: number, c: Connection | null) {
 
 export async function request<T>(path: string, init: RequestInit & { json?: unknown; timeoutMs?: number } = {}, c = conn): Promise<T> {
   if (!c) throw new ApiError(0, "Not connected");
-  const headers: Record<string, string> = { accept: "application/json" };
+  const headers: Record<string, string> = { accept: "application/json", ...FEATURES };
   if (c.token) headers.authorization = `Bearer ${c.token}`;
   if (init.json !== undefined) headers["content-type"] = "application/json";
   const startedAt = Date.now();
@@ -145,7 +148,7 @@ export async function upload<T>(path: string, parts: MultipartPart[], timeoutMs:
       const res = await streamingFetch(c.serverUrl + path, {
         method: "POST",
         signal: ctrl.signal,
-        headers: { authorization: `Bearer ${c.token}`, accept: "application/json", "content-type": `multipart/form-data; boundary=${boundary}` },
+        headers: { authorization: `Bearer ${c.token}`, accept: "application/json", "content-type": `multipart/form-data; boundary=${boundary}`, ...FEATURES },
         body: body.buffer as ArrayBuffer, // multipartBody makes a fresh, exactly-sized buffer
       });
       const text = await res.text();
@@ -218,7 +221,7 @@ async function captureStream(
       res = await streamingFetch(c.serverUrl + "/v1/captures/stream", {
         method: "POST",
         signal: ctrl.signal,
-        headers: { authorization: `Bearer ${c.token}`, "content-type": "application/json", accept: "text/event-stream" },
+        headers: { authorization: `Bearer ${c.token}`, "content-type": "application/json", accept: "text/event-stream", ...FEATURES },
         body: JSON.stringify({ clientId: u.clientId, kind: u.kind, text: u.text, capturedAt: u.capturedAt }),
       });
     } catch (e) {
@@ -356,6 +359,34 @@ export const api = {
     request<JoyPicks>("/v1/joy/picks", { method: "POST", json: b, timeoutMs: 30_000 }),
   youtubeMix: (b: { mood: JoyMood; minutes?: number; title?: string }) =>
     request<YouTubeMix>("/v1/youtube/mix", { method: "POST", json: b, timeoutMs: 90_000 }),
+
+  // Organize: your own lists, people, the Unsorted tray, moving things, search, what Magnus learned.
+  lists: () => request<{ year: string; lists: ListSummary[] }>("/v1/lists"),
+  createList: (b: { name: string; description?: string | null; template?: ListTemplate | null; icon?: string | null }) =>
+    request<List>("/v1/lists", { method: "POST", json: b }),
+  updateList: (slug: string, b: { name?: string; description?: string | null; template?: ListTemplate; icon?: string | null }) =>
+    request<List>(`/v1/lists/${slug}`, { method: "PATCH", json: b }),
+  archiveList: (slug: string) => request<{ ok: boolean }>(`/v1/lists/${slug}`, { method: "DELETE" }),
+  mergeList: (slug: string, into: string) => request<{ moved: number }>(`/v1/lists/${slug}/merge`, { method: "POST", json: { into } }),
+  listView: (slug: string, view: "mine" | "together" | "recommend", person?: string | null) =>
+    request<{ items: (Item & { people: ItemPerson[] })[] }>(`/v1/lists/${slug}/view?view=${view}${person ? `&person=${person}` : ""}`),
+  unsorted: () => request<{ items: Item[] }>("/v1/unsorted"),
+  moveItem: (id: string, b: { list?: string | null; type?: ItemType; newListName?: string }) =>
+    request<{ item: Item; before: Item; newList: List | null }>(`/v1/items/${id}/move`, { method: "POST", json: b }),
+  confirmItem: (id: string) => request<Item>(`/v1/items/${id}/confirm`, { method: "POST" }),
+  itemPeople: (id: string) => request<{ people: ItemPerson[] }>(`/v1/items/${id}/people`),
+  setItemPerson: (id: string, b: { personId?: string; name?: string; role: PersonRole; remove?: boolean }) =>
+    request<{ people: ItemPerson[] }>(`/v1/items/${id}/people`, { method: "POST", json: b }),
+  people: () => request<{ people: Person[] }>("/v1/people"),
+  person: (id: string) => request<{ person: Person; items: (Item & { role: PersonRole })[] }>(`/v1/people/${id}`),
+  createPerson: (b: { name: string; aliases?: string[]; relation?: string | null; tastes?: string | null; birthday?: string | null; notes?: string | null }) =>
+    request<Person>("/v1/people", { method: "POST", json: b }),
+  updatePerson: (id: string, b: { name?: string; aliases?: string[]; relation?: string | null; tastes?: string | null; birthday?: string | null; notes?: string | null }) =>
+    request<Person>(`/v1/people/${id}`, { method: "PATCH", json: b }),
+  deletePerson: (id: string) => request<{ ok: boolean }>(`/v1/people/${id}`, { method: "DELETE" }),
+  search: (q: string) => request<{ items: Item[] }>(`/v1/search?q=${encodeURIComponent(q)}`),
+  lessons: () => request<{ lessons: Lesson[] }>("/v1/lessons"),
+  deleteLesson: (id: string) => request<{ ok: boolean }>(`/v1/lessons/${id}`, { method: "DELETE" }),
 };
 
 export interface HistoryRow {

@@ -38,6 +38,7 @@ import {
 } from "./domain/types.js";
 import { whatNow } from "./domain/whatNow.js";
 import { youtubeRoutes } from "./routes/youtube.js";
+import { decideCandidate, journalCandidates } from "./domain/organize.js";
 import { organizeRoutes } from "./routes/organize.js";
 import { tidyAfterStatus } from "./google/youtube.js";
 
@@ -642,6 +643,26 @@ export function createApp(deps: AppDeps) {
       { ...b, audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null },
     );
     res.status(view.entry.status === "failed" ? 503 : 200).json(view);
+  }));
+
+  // Feelings noticed in chat wait here for a keep-or-skip; only "keep" writes a journal entry.
+  r.get("/journal/candidates", h(async (_req, res) => {
+    res.json({ candidates: await journalCandidates(db) });
+  }));
+
+  r.post("/journal/candidates/:captureId/:index", h(async (req, res) => {
+    const b = z.object({ keep: z.boolean() }).parse(req.body);
+    const captureId = String(req.params.captureId);
+    const index = z.coerce.number().int().min(0).max(10).parse(req.params.index);
+    const [cap] = await db.query<{ created_at: string }>(`select created_at from captures where id = $1`, [captureId]);
+    const text = await decideCandidate(db, captureId, index, b.keep ? "kept" : "skipped");
+    if (!text || !cap) { res.json({ entry: null }); return; }
+    if (!b.keep) { res.json({ entry: null }); return; }
+    const view = await createEntry(
+      { db, journaler: deps.journaler, transcriber: deps.transcriber, timeZone: tz(), now: deps.now },
+      { clientId: `chat-${captureId}-${index}`, kind: "text", text, capturedAt: new Date(cap.created_at).toISOString() },
+    );
+    res.json({ entry: view.entry });
   }));
 
   r.get("/journal/entries", h(async (req, res) => {

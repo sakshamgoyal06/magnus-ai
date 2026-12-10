@@ -4,6 +4,8 @@ import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
 import { ItemRow } from "../../components/ItemRow";
 import { ReflectionCard } from "../../components/Journal";
 import { SpendsCard } from "../../components/SpendsCard";
+import { UnsortedTray } from "../../components/UnsortedTray";
+import { JournalCandidates } from "../../components/JournalCandidates";
 import { Big, Body, Button, Card, H1, H2, H3, Label, Mono, Muted, PillarDot, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { markDone } from "../../lib/actions";
@@ -79,6 +81,9 @@ export default function Today() {
       {reflection.data?.reflection ? (
         <ReflectionCard r={reflection.data.reflection} onDone={() => reflection.setData({ reflection: null })} />
       ) : null}
+
+      <UnsortedTray />
+      <JournalCandidates evening />
 
       {data.comingBack ? (
         <Card edge={t.pillar.joy}>

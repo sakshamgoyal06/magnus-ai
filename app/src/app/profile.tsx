@@ -91,6 +91,15 @@ export default function Profile() {
         <Muted>About you, and your goal, where you are and what matters for each pillar. Magnus reads this before every reply.</Muted>
       </Card>
 
+      <Card onPress={() => router.push("/people")}>
+        <Row><Feather name="users" size={18} color={t.ink} /><Body style={{ flex: 1 }}>People</Body><Feather name="chevron-right" size={18} color={t.muted} /></Row>
+        <Muted>Who Magnus knows about, what they've seen and what they want.</Muted>
+      </Card>
+      <Card onPress={() => router.push("/lessons")}>
+        <Row><Feather name="book-open" size={18} color={t.ink} /><Body style={{ flex: 1 }}>What Magnus learned</Body><Feather name="chevron-right" size={18} color={t.muted} /></Row>
+        <Muted>Where things go, learned from your moves. Forget any that were one-offs.</Muted>
+      </Card>
+
       <H2>Preferences</H2>
       <Card>
         <Field label="What Magnus calls you" value={name} onChangeText={setName} autoCapitalize="words" />

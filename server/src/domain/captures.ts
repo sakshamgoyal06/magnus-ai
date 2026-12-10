@@ -358,7 +358,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
     await tx.query(
       `update captures set status = 'processed', reply = $2, result = $3::jsonb, error = null,
          journal_candidates = $4::jsonb where id = $1`,
-      [capture.id, reply, JSON.stringify({ cards, undo, ...modelInfo }), journalCandidates.length ? JSON.stringify(journalCandidates) : null],
+      [capture.id, reply, JSON.stringify({ cards, undo, ...modelInfo }), journalCandidates.length ? JSON.stringify(journalCandidates.map((text) => ({ text, state: "pending" }))) : null],
     );
   });
 

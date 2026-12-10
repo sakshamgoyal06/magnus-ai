@@ -7,14 +7,17 @@ export type Pillar = z.infer<typeof Pillar>;
 export const ITEM_TYPES = [
   "todo", "reminder", "event", "moment", "shopping", "list_item",
   "idea", "follow_up", "decision", "waiting_on",
+  "memory", "principle", "question",
 ] as const;
 export const ItemType = z.enum(ITEM_TYPES);
 export type ItemType = z.infer<typeof ItemType>;
 
-/** The Joy lists (P0). Ideas, poetry and stories are lists too. */
+/** The starter lists everyone has. Ideas, poetry and stories are lists too. People add their own. */
 export const LISTS = ["watch", "songs", "read", "ideas", "poetry", "stories", "travel", "food", "wishlist"] as const;
-export const ListName = z.enum(LISTS);
-export type ListName = z.infer<typeof ListName>;
+export type StarterList = (typeof LISTS)[number];
+/** A list's slug: a starter list or one the person named ("gift-ideas", "goa-trip"). */
+export const ListName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
+export type ListName = string;
 
 export const STATUSES = ["active", "doing", "paused", "done", "dropped"] as const;
 export const Status = z.enum(STATUSES);
@@ -96,6 +99,10 @@ export interface Item {
   cover_url: string | null;
   fit: Fit | null;
   rating: Rating | null;
+  confidence?: number | null;
+  routed_by?: string | null;
+  alternatives?: { list: string | null; type: ItemType }[] | null;
+  needs_sort?: boolean;
   done_note: string | null;
   group_id: string | null;
   parent_id: string | null;
@@ -108,7 +115,7 @@ export interface Item {
 }
 
 /** Which pillar a list belongs to unless the capture says otherwise. */
-export const LIST_PILLAR: Record<ListName, Pillar> = {
+export const LIST_PILLAR: Record<string, Pillar | undefined> = {
   watch: "joy", songs: "joy", read: "wisdom", ideas: "wealth", poetry: "joy",
   stories: "joy", travel: "joy", food: "joy", wishlist: "joy",
 };

@@ -1,0 +1,99 @@
+/**
+ * Score the capture router on a labelled set of real captures, before a router change ships.
+ *
+ *   ANTHROPIC_API_KEY=... npx tsx src/scripts/evalRouter.ts /path/to/cases.jsonl [--smart] [--only id1,id2]
+ *
+ * The cases file holds a person's own words, so it never lives in this public repository (keep it in the
+ * private project folder). One JSON object per line:
+ *   {"id": "gift-reminder", "text": "remind me at 8 pm to close on her gifts",
+ *    "expect": [{"kind": "reminder"}, {"kind": "list_item", "list": "gift-ideas"}],
+ *    "lists": [{"slug": "gift-ideas", "name": "Gift ideas", "description": "Gifts to give"}],
+ *    "people": [{"name": "Riya", "aliases": ["wife"], "relation": "wife", "tastes": null}],
+ *    "related": [{"id": "...", "type": "list_item", "list": "watch", "status": "active", "title": "Panchayat", "text": null, "people": []}]}
+ * kind is an item type, or one of: spend, update, move, tag, person, journal, talk (nothing filed, only a reply).
+ * list is optional; when given it must match too.
+ *
+ * Prints, per case, what was expected and what the router did, then three numbers:
+ *   things right   expected things filed with the right kind (and list, when given)
+ *   cases right    cases where every expected thing was right and nothing unexpected was filed
+ *   noise          things filed that no case expected (talk turned into filing)
+ */
+import { readFileSync } from "node:fs";
+import type { BrainAction, BrainInput, OrganizeContext } from "../ai/brain.js";
+import { ClaudeBrain } from "../ai/claude.js";
+import { STARTERS } from "../domain/lists.js";
+import { LISTS } from "../domain/types.js";
+
+interface Expect { kind: string; list?: string | null }
+interface Case {
+  id: string;
+  text: string;
+  expect: Expect[];
+  lists?: OrganizeContext["lists"];
+  people?: OrganizeContext["people"];
+  related?: OrganizeContext["related"];
+  via?: "text" | "voice";
+}
+
+/** What one action amounts to, in the same words as the expectations. */
+export function actionKind(a: BrainAction): { kind: string; list: string | null } {
+  switch (a.tool) {
+    case "save_item": return { kind: a.input.type, list: a.input.list ?? (a.input.new_list ? `new:${a.input.new_list.name}` : null) };
+    case "log_spend": case "edit_spend": return { kind: "spend", list: null };
+    case "update_item": return { kind: "update", list: null };
+    case "move_item": return { kind: "move", list: a.input.list };
+    case "tag_people": return { kind: "tag", list: null };
+    case "remember_person": return { kind: "person", list: null };
+    case "journal_candidate": return { kind: "journal", list: null };
+    case "set_mode": return { kind: "mode", list: null };
+  }
+}
+
+/** Match expected things to what was done, each action used once. */
+export function score(expect: Expect[], did: { kind: string; list: string | null }[]): { right: number; extra: number; exact: boolean } {
+  const left = [...did];
+  let right = 0;
+  for (const e of expect) {
+    if (e.kind === "talk") continue;
+    const i = left.findIndex((d) => d.kind === e.kind && (e.list === undefined || d.list === e.list || d.list === `new:${e.list}`));
+    if (i >= 0) { right++; left.splice(i, 1); }
+  }
+  // Journal candidates are quiet (nothing saved), so they never count as noise.
+  const extra = left.filter((d) => d.kind !== "journal").length;
+  const wanted = expect.filter((e) => e.kind !== "talk").length;
+  return { right, extra, exact: right === wanted && extra === 0 };
+}
+
+async function main() {
+  const [file, ...flags] = process.argv.slice(2);
+  if (!file) throw new Error("Usage: evalRouter.ts cases.jsonl [--smart] [--only id1,id2]");
+  const only = flags.includes("--only") ? new Set(flags[flags.indexOf("--only") + 1]!.split(",")) : null;
+  const model = flags.includes("--smart") ? process.env.LIFEOS_MODEL_SMART ?? "claude-sonnet-5-5" : process.env.LIFEOS_MODEL_FAST ?? "claude-haiku-5-5";
+  const brain = new ClaudeBrain({ apiKey: process.env.ANTHROPIC_API_KEY, model, effort: "low" });
+  const cases = readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as Case)
+    .filter((c) => !only || only.has(c.id));
+
+  const starters = LISTS.map((slug) => ({ slug, name: STARTERS[slug].name, description: STARTERS[slug].description }));
+  let right = 0, wanted = 0, exact = 0, noise = 0;
+  for (const c of cases) {
+    const input: BrainInput = {
+      text: c.text, images: [], sharedUrl: null, sharedApp: null,
+      now: "Thursday 10 December 2026, 6:00 PM", today: "2026-12-10", timeZone: "Asia/Kolkata",
+      activeMode: null, openItems: [], poemSeeds: [], via: c.via ?? "text",
+      organize: { lists: [...starters, ...(c.lists ?? [])], canCreateLists: true, people: c.people ?? [], lessons: [], related: c.related ?? [] },
+    };
+    const out = await brain.process(input);
+    const did = out.actions.map(actionKind);
+    const s = score(c.expect, did);
+    const w = c.expect.filter((e) => e.kind !== "talk").length;
+    right += s.right; wanted += w; noise += s.extra; if (s.exact) exact++;
+    const fmt = (x: { kind: string; list?: string | null }) => x.list ? `${x.kind}@${x.list}` : x.kind;
+    console.log(`${s.exact ? "ok  " : "MISS"} ${c.id}\n     want ${c.expect.map(fmt).join(", ") || "-"}\n     did  ${did.map(fmt).join(", ") || "-"}${out.reply ? `\n     said ${out.reply.slice(0, 140).replace(/\n/g, " ")}` : ""}`);
+  }
+  const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "-");
+  console.log(`\n${model}: things right ${right}/${wanted} (${pct(right, wanted)}), cases right ${exact}/${cases.length} (${pct(exact, cases.length)}), noise ${noise}`);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((e) => { console.error(e); process.exit(1); });
+}

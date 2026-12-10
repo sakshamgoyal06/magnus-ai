@@ -48,7 +48,9 @@ export async function ensureStarterLists(db: Db): Promise<void> {
 export async function listLists(db: Db, opts: { includeArchived?: boolean } = {}): Promise<List[]> {
   await ensureStarterLists(db);
   return db.query<List>(
-    `select * from lists ${opts.includeArchived ? "" : "where archived_at is null"} order by starter desc, created_at`,
+    `select * from lists ${opts.includeArchived ? "" : "where archived_at is null"}
+     order by starter desc, array_position($1::text[], slug), created_at`,
+    [[...LISTS]],
   );
 }
 

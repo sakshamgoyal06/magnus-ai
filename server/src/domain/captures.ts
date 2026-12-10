@@ -10,7 +10,10 @@ import { chatContext } from "./chatContext.js";
 import { moneyContext } from "./money.js";
 import { editSpend, getSpend, logSpend, restoreSpend, setSpendDeleted, type Spend } from "./spends.js";
 import { describeNow, localDate } from "./time.js";
-import { LIST_PILLAR, type Item, type ListName } from "./types.js";
+import { LIST_PILLAR, LISTS, type Item, type ListName } from "./types.js";
+import { applyPeople, GUESS_BELOW, moveItem, organizeContext, placeOnList, rememberPerson, restorePlacement, SORT_BELOW, type PeopleChange } from "./organize.js";
+import { archiveList } from "./lists.js";
+import { peopleFor, tagPerson, untagPerson, type ItemPerson, type Person, type PersonRole } from "./people.js";
 
 export interface CaptureInput {
   clientId: string;
@@ -23,10 +26,16 @@ export interface CaptureInput {
   capturedAt?: string | null;
 }
 
+/** A person linked or unlinked by a capture, as the card shows it. */
+export interface CardPerson { name: string; role: PersonRole; added: boolean }
+
 /** One action card in the app. Edit opens the item; Undo reverses the whole capture. */
 export type Card =
-  | { kind: "saved"; item: Item }
-  | { kind: "duplicate"; item: Item; existing: Item }
+  | { kind: "saved"; item: Item; people?: ItemPerson[]; newList?: { slug: string; name: string } | null }
+  | { kind: "duplicate"; item: Item; existing: Item; people?: CardPerson[] }
+  | { kind: "moved"; item: Item; from: { list: string | null; type: string }; newList?: { slug: string; name: string } | null }
+  | { kind: "people"; item: Item; changes: CardPerson[] }
+  | { kind: "person"; person: Person; created: boolean }
   | { kind: "updated"; item: Item; action: string }
   | { kind: "mode"; mode: { id: string; kind: string; ends_on: string; label: string }; pausedCount: number }
   | { kind: "moment_fallback"; item: Item }
@@ -39,11 +48,15 @@ export type Card =
     };
 
 interface UndoStep {
-  op: "delete" | "restore_state" | "end_mode" | "spend_delete" | "spend_restore" | "spend_undelete";
+  op: "delete" | "restore_state" | "end_mode" | "spend_delete" | "spend_restore" | "spend_undelete"
+    | "list_archive" | "person_delete" | "person_restore" | "untag" | "retag" | "placement";
   id: string;
   state?: Partial<Item>;
   spend?: Spend;
   evidenceId?: string | null;
+  personId?: string;
+  role?: PersonRole;
+  person?: Person;
 }
 
 export interface CaptureResult {
@@ -61,6 +74,11 @@ export interface CaptureDeps {
   transcriber: Transcriber | null;
   timeZone: string;
   now?: () => Date;
+  /**
+   * The app knows your own lists, people and the new kinds (it sends x-lifeos-features: organize).
+   * Older apps get the starter lists only, so nothing they can't show is ever made for them.
+   */
+  organize?: boolean;
 }
 
 /**
@@ -116,6 +134,8 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
     `select title from items where list = 'poetry' and parent_id is null and deleted_at is null order by updated_at desc limit 40`,
   );
 
+  const organize = deps.organize ? await organizeContext(db, words, { canCreateLists: true }) : null;
+
   let actions: BrainAction[] = [];
   let reply: string | null = null;
   let modelInfo: { model: string | null; usage: unknown } = { model: null, usage: null };
@@ -135,6 +155,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
       via: input.kind,
       context: await chatContext(db, { today, timeZone: deps.timeZone, excludeCaptureId: capture.id }),
       money: await moneyContext(db, today, deps.timeZone).catch(() => null),
+      organize,
       stream: stream ?? null,
     });
     actions = out.actions;
@@ -159,21 +180,67 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
       : [],
   );
 
+  const journalCandidates: string[] = [];
+  const canCreateLists = !!organize?.canCreateLists;
+  const peopleUndo = (itemId: string, changes: PeopleChange[]) => {
+    for (const c of changes) {
+      if (c.createdPerson) undo.push({ op: "person_delete", id: c.personId });
+      else if (c.added) undo.push({ op: "untag", id: itemId, personId: c.personId, role: c.role });
+      else undo.push({ op: "retag", id: itemId, personId: c.personId, role: c.role });
+    }
+  };
+  const asCard = (changes: PeopleChange[]): CardPerson[] => changes.map((c) => ({ name: c.name, role: c.role, added: c.added }));
+
   await db.transaction(async (tx) => {
     for (const action of actions) {
       if (action.tool === "save_item") {
         const a = action.input;
-        const dup = await findDuplicate(tx, { type: a.type, list: a.list, title: a.title });
+        // Where it goes: with organize, any of their lists or one they just named; otherwise a starter list.
+        let list: ListName | null;
+        let newList: { slug: string; name: string } | null = null;
+        if (organize) {
+          const placed = await placeOnList(tx, { list: a.list ?? (a.type === "idea" ? "ideas" : null), newList: a.new_list ?? null }, { canCreateLists });
+          list = placed.slug;
+          if (placed.created) {
+            newList = { slug: placed.created.slug, name: placed.created.name };
+            undo.push({ op: "list_archive", id: placed.created.slug });
+          }
+        } else {
+          list = a.type === "idea" ? "ideas" : a.list && (LISTS as readonly string[]).includes(a.list) ? a.list : null;
+        }
+        const dup = await findDuplicate(tx, { type: a.type, list, title: a.title });
+        if (dup && organize) {
+          // Match before make: nothing new is saved; who wants or has seen it is added to the one you have.
+          const changes = a.people?.length ? await applyPeople(tx, dup, a.people) : [];
+          peopleUndo(dup.id, changes);
+          cards.push({ kind: "duplicate", item: dup, existing: dup, people: asCard(changes) });
+          continue;
+        }
         if (dup) {
-          const kept = await saveFromAction(tx, a, capture.id, source, input, groupIds, goalIds);
+          const kept = await saveFromAction(tx, a, list, capture.id, source, input, groupIds, goalIds);
           // Saved anyway but shown as a duplicate card: Undo removes it, keeping the original.
           undo.push({ op: "delete", id: kept.id });
           cards.push({ kind: "duplicate", item: kept, existing: dup });
           continue;
         }
-        const item = await saveFromAction(tx, a, capture.id, source, input, groupIds, goalIds);
+        let item = await saveFromAction(tx, a, list, capture.id, source, input, groupIds, goalIds);
         undo.push({ op: "delete", id: item.id });
-        cards.push({ kind: "saved", item });
+        if (organize) {
+          const confidence = a.confidence ?? (modelInfo.model === "code" ? 1 : 0.85);
+          const needsSort = confidence < SORT_BELOW || (a.type === "list_item" && !list);
+          const alternatives = (a.alternatives ?? []).filter((x) => x.list !== list || x.type !== a.type).slice(0, 2);
+          [item] = await tx.query<Item>(
+            `update items set confidence = $2, routed_by = $3, alternatives = $4::jsonb, needs_sort = $5 where id = $1 returning *`,
+            [item.id, Math.round(confidence * 100) / 100, modelInfo.model, alternatives.length ? JSON.stringify(alternatives) : null, needsSort],
+          );
+          const changes = a.people?.length ? await applyPeople(tx, item, a.people) : [];
+          for (const c of changes) if (c.createdPerson) undo.push({ op: "person_delete", id: c.personId });
+          const people = changes.length ? (await peopleFor(tx, [item.id])).get(item.id) ?? [] : [];
+          if (changes.length) item = (await getItem(tx, item.id)) ?? item;
+          cards.push({ kind: "saved", item, people, newList });
+        } else {
+          cards.push({ kind: "saved", item });
+        }
       } else if (action.tool === "update_item") {
         const a = action.input;
         const before = await getItem(tx, a.item_id);
@@ -234,6 +301,32 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
         if (!r) continue;
         undo.push({ op: "spend_restore", id: before.id, spend: before });
         cards.push({ kind: "spend", spend: r.spend, outcome: "edited" });
+      } else if (action.tool === "move_item" && organize) {
+        const a = action.input;
+        const r = await moveItem(tx, a.item_id, {
+          list: a.list ?? undefined, type: a.type ?? undefined, newListName: a.new_list_name ?? undefined,
+        }, { canCreateLists });
+        if (!r) continue;
+        undo.push({ op: "placement", id: r.before.id, state: r.before });
+        if (r.createdList) undo.push({ op: "list_archive", id: r.createdList.slug });
+        cards.push({
+          kind: "moved", item: r.item, from: { list: r.before.list, type: r.before.type },
+          newList: r.createdList ? { slug: r.createdList.slug, name: r.createdList.name } : null,
+        });
+      } else if (action.tool === "tag_people" && organize) {
+        const a = action.input;
+        const item = await getItem(tx, a.item_id);
+        if (!item) continue;
+        const changes = await applyPeople(tx, item, a.people);
+        if (!changes.length) continue;
+        peopleUndo(item.id, changes);
+        cards.push({ kind: "people", item: (await getItem(tx, item.id)) ?? item, changes: asCard(changes) });
+      } else if (action.tool === "remember_person" && organize) {
+        const r = await rememberPerson(tx, action.input);
+        undo.push(r.before ? { op: "person_restore", id: r.person.id, person: r.before } : { op: "person_delete", id: r.person.id });
+        cards.push({ kind: "person", person: r.person, created: !r.before });
+      } else if (action.tool === "journal_candidate") {
+        if (journalCandidates.length < 3) journalCandidates.push(action.input.text);
       } else if (action.tool === "set_mode") {
         const a = action.input;
         const r = await startMode(tx, today, a.kind, { endsOn: a.ends_on ?? undefined, place: a.place ?? undefined });
@@ -263,8 +356,9 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
     for (const c of cards) if (c.kind === "updated" && c.item.person) await resumeForPerson(tx, c.item.person);
 
     await tx.query(
-      `update captures set status = 'processed', reply = $2, result = $3::jsonb, error = null where id = $1`,
-      [capture.id, reply, JSON.stringify({ cards, undo, ...modelInfo })],
+      `update captures set status = 'processed', reply = $2, result = $3::jsonb, error = null,
+         journal_candidates = $4::jsonb where id = $1`,
+      [capture.id, reply, JSON.stringify({ cards, undo, ...modelInfo }), journalCandidates.length ? JSON.stringify(journalCandidates) : null],
     );
   });
 
@@ -274,7 +368,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
 const NO_ANSWER = "I didn't catch what to do with that. Say it another way, or start with \"note\" if you want me to keep it.";
 
 async function saveFromAction(
-  db: Db, a: SaveItem, captureId: string, source: "text" | "voice" | "photo" | "share",
+  db: Db, a: SaveItem, list: ListName | null, captureId: string, source: "text" | "voice" | "photo" | "share",
   input: CaptureInput, groupIds: Map<string, string>, goalIds: Set<string>,
 ): Promise<Item> {
   let groupId: string | null = null;
@@ -292,7 +386,6 @@ async function saveFromAction(
       type: "list_item", list: "poetry", title: a.poem_seed, pillar: "joy", source, captureId,
     })).id;
   }
-  const list = (a.type === "idea" ? "ideas" : a.list) as ListName | null;
   const fit = a.fit
     ? Object.fromEntries(Object.entries(a.fit).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length)))
     : null;
@@ -304,7 +397,7 @@ async function saveFromAction(
     title: a.title,
     list,
     originalText: a.original_text ?? input.text ?? null,
-    pillar: a.pillar ?? (list ? LIST_PILLAR[list] : null),
+    pillar: a.pillar ?? (list ? LIST_PILLAR[list] ?? null : null),
     dueDate: a.due_date,
     remindAt: a.remind_at,
     eventStart: a.event_start,
@@ -349,6 +442,18 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
         await restoreSpend(tx, step.spend, step.evidenceId);
       }
       else if (step.op === "end_mode") await endMode(tx, step.id, today);
+      else if (step.op === "list_archive") await archiveList(tx, step.id);
+      else if (step.op === "person_delete") await tx.query(`delete from people where id = $1`, [step.id]);
+      else if (step.op === "person_restore" && step.person) {
+        const p = step.person;
+        await tx.query(
+          `update people set name = $2, aliases = $3, relation = $4, birthday = $5, notes = $6, tastes = $7, updated_at = now() where id = $1`,
+          [p.id, p.name, p.aliases, p.relation, p.birthday, p.notes, p.tastes],
+        );
+      }
+      else if (step.op === "untag" && step.personId && step.role) await untagPerson(tx, step.id, step.personId, step.role);
+      else if (step.op === "retag" && step.personId && step.role) await tagPerson(tx, step.id, step.personId, step.role);
+      else if (step.op === "placement" && step.state) await restorePlacement(tx, step.state as Item);
       else if (step.op === "restore_state" && step.state) {
         const s = step.state;
         await tx.query(

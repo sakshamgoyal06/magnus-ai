@@ -38,6 +38,7 @@ import {
 } from "./domain/types.js";
 import { whatNow } from "./domain/whatNow.js";
 import { youtubeRoutes } from "./routes/youtube.js";
+import { organizeRoutes } from "./routes/organize.js";
 import { tidyAfterStatus } from "./google/youtube.js";
 
 export interface AppDeps {
@@ -124,6 +125,8 @@ export function createApp(deps: AppDeps) {
   const now = () => deps.now?.() ?? new Date();
   const today = () => localDate(now(), tz());
   const googleFor = (d: Db) => deps.google?.withDb(d) ?? null;
+  /** Apps from 0.4.0 send x-lifeos-features: organize (own lists, people, new kinds); older ones get the starter lists only. */
+  const organizeOn = (req: Request) => /\borganize\b/.test(req.get("x-lifeos-features") ?? "");
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -253,7 +256,7 @@ export function createApp(deps: AppDeps) {
     const audio = files.audio?.[0];
     const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
     const result = await processCapture(
-      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now },
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req) },
       {
         ...body,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
@@ -302,7 +305,7 @@ export function createApp(deps: AppDeps) {
     try {
       res.write(sse("start", {}));
       const result = await processCapture(
-        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now },
+        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req) },
         { ...body, audio: null, images: [] },
         {
           signal: stop.signal,
@@ -794,6 +797,7 @@ export function createApp(deps: AppDeps) {
   }));
 
   youtubeRoutes(r, h, { db, google, googleFor: () => googleFor(db), today, now, tz });
+  organizeRoutes(r, h, { db, today });
 
   // Gmail drafts: LifeOS writes, Saksham sends from Gmail. There is no send permission.
   r.post("/items/:id/draft", h(async (req, res) => {
@@ -989,7 +993,7 @@ export function createApp(deps: AppDeps) {
     const tables = [
       "captures", "items", "goals", "seasons", "modes", "day_log", "focus_sessions", "interests",
       "journal_entries", "journal_threads", "journal_mentions", "journal_reflections", "spends", "spend_evidence", "spend_rules", "ai_usage",
-      "profile_notes",
+      "profile_notes", "lists", "people", "item_people", "routing_lessons",
     ];
     const out: Record<string, unknown> = { exportedAt: new Date().toISOString(), user: await meJson() };
     for (const t of tables) out[t] = await db.query(`select * from ${t} order by 1`);

@@ -191,15 +191,48 @@ export async function restore(db: Db, id: string): Promise<void> {
 const normalise = (s: string) =>
   s.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
-/** An open item with the same kind and nearly the same title, so a capture doesn't save twice. */
+/** An open item with the same kind (or on the same list) and nearly the same title, so a capture doesn't save twice. */
 export async function findDuplicate(
   db: Db, n: { type: ItemType; list?: ListName | null; title: string },
 ): Promise<Item | null> {
-  const rows = await db.query<Item>(
-    `select * from items where deleted_at is null and status in ('active','doing','paused')
-       and type = $1 and list is not distinct from $2 order by created_at desc limit 1000`,
-    [n.type, n.list ?? null],
-  );
-  const want = normalise(n.title);
-  return rows.find((r) => normalise(r.title) === want) ?? null;
+  const rows = n.list
+    ? await db.query<Item>(
+        `select * from items where deleted_at is null and status in ('active','doing','paused') and list = $1
+         order by created_at desc limit 1000`,
+        [n.list],
+      )
+    : await db.query<Item>(
+        `select * from items where deleted_at is null and status in ('active','doing','paused')
+           and type = $1 and list is null order by created_at desc limit 1000`,
+        [n.type],
+      );
+  const want = matchKey(n.title);
+  return rows.find((r) => matchKey(r.title) === want)
+    ?? rows.find((r) => closeEnough(matchKey(r.title), want))
+    ?? null;
+}
+
+/** Title as compared: case, punctuation and a leading "the"/"a" don't matter. */
+const matchKey = (s: string) => normalise(s).replace(/^(the|a|an)\s+/, "");
+
+/** One typo in a short title, two in a long one ("Oppenhiemer", "Panchayt"). Very short titles must match exactly. */
+function closeEnough(a: string, b: string): boolean {
+  const n = Math.min(a.length, b.length);
+  if (n < 5 || Math.abs(a.length - b.length) > 2) return false;
+  return editDistance(a, b, n >= 10 ? 2 : 1) <= (n >= 10 ? 2 : 1);
+}
+
+function editDistance(a: string, b: string, max: number): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      best = Math.min(best, cur[j]!);
+    }
+    if (best > max) return best;
+    prev = cur;
+  }
+  return prev[b.length]!;
 }

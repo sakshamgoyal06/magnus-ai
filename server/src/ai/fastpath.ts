@@ -33,7 +33,7 @@ const clean = (s: string) => s.trim().replace(/^["“'‘]|["”'’]$/g, "").re
 
 function listItem(title: string, list: ListName, words: string): SaveItem {
   return {
-    type: list === "ideas" ? "idea" : "list_item", title, list, original_text: words, pillar: LIST_PILLAR[list],
+    type: list === "ideas" ? "idea" : "list_item", title, list, original_text: words, pillar: LIST_PILLAR[list] ?? null, confidence: 1,
     due_date: null, remind_at: null, event_start: null, event_end: null, person: null, place: null, notes: null,
     group: null, poem_seed: null, url: null, goal_id: null, fit: null, progress: null,
   };
@@ -43,14 +43,41 @@ function shopping(title: string, words: string, group: string | null): SaveItem 
   return {
     type: "shopping", title, list: null, original_text: words, pillar: null, due_date: null, remind_at: null,
     event_start: null, event_end: null, person: null, place: null, notes: null, group, poem_seed: null, url: null,
-    goal_id: null, fit: null, progress: null,
+    goal_id: null, fit: null, progress: null, confidence: 1,
   };
 }
 
-export function fastPath(input: Pick<BrainInput, "text" | "images" | "sharedUrl">): BrainOutput | null {
+// "add silk scarf to gifts for mom", "goa trip: try Gunpowder" for a list they made themselves.
+const ADD_TO_ANY = /^(?:please\s+)?(?:add|save|put)\s+(.{1,120}?)\s+(?:to|in|on|into)\s+(?:my\s+|the\s+)?(.{1,60}?)(?:\s+list)?[.!]?$/i;
+const PREFIX_ANY = /^([^:\n]{2,40}?)(?:\s+list)?\s*:\s*(.{1,200})$/i;
+const nameKey = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").replace(/\b(my|the|list)\b/g, " ").replace(/\s+/g, " ").trim();
+
+function customList(said: string, lists: { slug: string; name: string }[]): string | null {
+  const k = nameKey(said);
+  const hit = lists.find((l) => nameKey(l.name) === k || l.slug.replace(/-/g, " ") === k);
+  return hit && !LIST_WORDS[k] ? hit.slug : null;
+}
+
+export function fastPath(input: Pick<BrainInput, "text" | "images" | "sharedUrl" | "organize">): BrainOutput | null {
   const words = input.text?.trim();
   if (!words || input.images.length || input.sharedUrl) return null;
   if (words.includes("\n") || words.length > 160) return null;
+
+  // Lists they made themselves, by exact name. Anything about people goes to the model.
+  const own = input.organize?.lists.filter((l) => !(LIST_WORDS as Record<string, string>)[l.slug]) ?? [];
+  if (own.length) {
+    let c = words.match(ADD_TO_ANY);
+    let slug = c ? customList(c[2]!, own) : null;
+    let title = c && slug ? clean(c[1]!) : null;
+    if (!slug) {
+      c = words.match(PREFIX_ANY);
+      slug = c ? customList(c[1]!, own) : null;
+      title = c && slug ? clean(c[2]!) : null;
+    }
+    if (slug && title && !RISKY.test(title)) {
+      return { actions: [{ tool: "save_item", input: { ...listItem(title, slug, words), type: "list_item", pillar: null } }], reply: null, invalid: 0, model: "code" };
+    }
+  }
 
   let m = words.match(ADD_TO);
   if (m) {

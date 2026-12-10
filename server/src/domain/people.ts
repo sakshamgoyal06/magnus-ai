@@ -98,12 +98,19 @@ export async function resolvePerson(
     const sorted = [...found].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     return { person: sorted[0]!, created: false, ambiguous: sorted.length > 1 ? sorted.slice(1) : [] };
   }
-  const relationOnly = !!extra.relation && norm(said) === norm(extra.relation);
   const person = await createPerson(db, {
-    name: titleCase(said), relation: extra.relation ?? (relationOnly ? said : null), aliases: extra.aliases ?? [],
+    name: titleCase(said), relation: extra.relation ?? RELATION_WORDS[norm(said)] ?? null, aliases: extra.aliases ?? [],
   });
   return { person, created: true, ambiguous: [] };
 }
+
+/** Words that name a relation rather than a person: the person made from them gets that relation. */
+const RELATION_WORDS: Record<string, string> = {
+  wife: "wife", biwi: "wife", husband: "husband", pati: "husband", mom: "mother", mother: "mother", maa: "mother", mummy: "mother",
+  mumma: "mother", dad: "father", father: "father", papa: "father", brother: "brother", bhai: "brother", bhaiya: "brother",
+  sister: "sister", didi: "sister", behen: "sister", son: "son", beta: "son", daughter: "daughter", beti: "daughter",
+  girlfriend: "partner", boyfriend: "partner", partner: "partner", boss: "manager", manager: "manager",
+};
 
 const titleCase = (s: string) => s.trim().replace(/^(my|meri|mera|mere)\s+/i, "").replace(/\b\p{L}/gu, (c) => c.toUpperCase());
 

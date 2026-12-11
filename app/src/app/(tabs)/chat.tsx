@@ -189,7 +189,7 @@ export default function Chat() {
             : (
               <TurnView
                 turn={item} last={item.key === lastTurnKey}
-                onMenuMine={() => mineMenu(item)} onMenuReply={() => replyMenu(item)}
+                onMenuMine={() => mineMenu(item)} onMenuReply={() => replyMenu(item)} onEdit={() => edit(item)}
                 onPhoto={(uris, start) => setViewer({ uris, start })}
                 onCopy={copy} onRate={rate} onRetry={() => retry(item)}
                 onVersion={(i) => item.head && setPicks((p) => ({ ...p, [item.head!.id]: i }))}
@@ -268,16 +268,16 @@ function Empty() {
   );
 }
 
-function TurnView({ turn, last, onMenuMine, onMenuReply, onPhoto, onCopy, onRate, onRetry, onVersion }: {
+function TurnView({ turn, last, onMenuMine, onMenuReply, onEdit, onPhoto, onCopy, onRate, onRetry, onVersion }: {
   turn: Turn; last: boolean;
-  onMenuMine: () => void; onMenuReply: () => void; onPhoto: (uris: string[], start: number) => void;
+  onMenuMine: () => void; onMenuReply: () => void; onEdit: () => void; onPhoto: (uris: string[], start: number) => void;
   onCopy: (text: string) => void; onRate: (row: ChatRow, r: "up" | "down") => void; onRetry: () => void; onVersion: (i: number) => void;
 }) {
   const { me, reply } = turn;
   const waiting = !!me && !reply && (me.state === "sending");
   return (
     <Animated.View entering={fresh(me) || fresh(reply) ? FadeInDown.duration(180) : undefined} style={{ gap: 10 }}>
-      {me ? <Mine row={me} onLongPress={onMenuMine} onPhoto={onPhoto} /> : null}
+      {me ? <Mine row={me} onLongPress={onMenuMine} onEdit={onEdit} onPhoto={onPhoto} /> : null}
       {turn.versions.length > 1 ? <Versions index={turn.index} count={turn.versions.length} onPick={onVersion} /> : null}
       {waiting ? <Pending id={me!.id} /> : null}
       {reply ? (
@@ -311,8 +311,10 @@ function Versions({ index, count, onPick }: { index: number; count: number; onPi
   );
 }
 
-function Mine({ row, onLongPress, onPhoto }: { row: ChatRow; onLongPress: () => void; onPhoto: (uris: string[], start: number) => void }) {
+function Mine({ row, onLongPress, onEdit, onPhoto }: { row: ChatRow; onLongPress: () => void; onEdit: () => void; onPhoto: (uris: string[], start: number) => void }) {
   const t = useTheme();
+  // Still waiting or refused: fix the words right here (it's also under long-press).
+  const canEdit = (row.state === "queued" || row.state === "failed") && row.kind !== "share" && !!resendable(row);
   const status = row.state === "sending" ? null : row.state === "queued" ? "Saved on phone · sends on its own" : row.state === "failed" ? "Didn't go through" : null;
   return (
     <View style={{ alignItems: "flex-end", gap: 4 }}>
@@ -346,6 +348,9 @@ function Mine({ row, onLongPress, onPhoto }: { row: ChatRow; onLongPress: () => 
           ) : null}
           {row.state === "queued" ? (
             <Pressable onPress={() => void sendQueuedNow()} hitSlop={8} accessibilityRole="button"><Text style={{ fontFamily: font.bodySemi, fontSize: 13, color: t.ink }}>Try now</Text></Pressable>
+          ) : null}
+          {canEdit ? (
+            <Pressable onPress={onEdit} hitSlop={8} accessibilityRole="button"><Text style={{ fontFamily: font.bodySemi, fontSize: 13, color: t.ink }}>Edit</Text></Pressable>
           ) : null}
         </Row>
       ) : null}

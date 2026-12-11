@@ -95,6 +95,9 @@ export function moodColor(m: number | null, line: string) {
 
 // ---------- server calls ----------
 export const journalApi = {
+  candidates: () => request<{ candidates: { captureId: string; index: number; text: string; at: string }[] }>("/v1/journal/candidates"),
+  decideCandidate: (captureId: string, index: number, keep: boolean) =>
+    request<{ entry: JournalEntry | null }>(`/v1/journal/candidates/${captureId}/${index}`, { method: "POST", json: { keep } }),
   entries: (before?: string) =>
     request<{ entries: JournalEntry[] }>(`/v1/journal/entries${before ? `?before=${encodeURIComponent(before)}` : ""}`),
   entry: (id: string) => request<{ entry: JournalEntry; threads: { id: string; title: string; status: string; quote: string | null }[] }>(`/v1/journal/entries/${id}`),

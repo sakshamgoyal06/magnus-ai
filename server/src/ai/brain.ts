@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ChatContext } from "../domain/chatContext.js";
-import { ITEM_TYPES, LISTS, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.js";
+import { ITEM_TYPES, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.js";
+import { PERSON_ROLES } from "../domain/people.js";
 
 /**
  * What Magnus can do with one capture. Claude returns these as tool calls; they are validated
@@ -10,7 +11,8 @@ import { ITEM_TYPES, LISTS, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain
 export const SaveItem = z.object({
   type: z.enum(ITEM_TYPES),
   title: z.string().min(1).max(300),
-  list: z.enum(LISTS).nullable(),
+  /** A list's slug from the known lists, or null. */
+  list: z.string().max(60).nullable(),
   original_text: z.string().nullable(),
   pillar: z.enum(PILLARS).nullable(),
   due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
@@ -38,8 +40,51 @@ export const SaveItem = z.object({
     unit: z.string().nullable(),
     stage: z.string().nullable(),
   }).nullable(),
+  // ---- organize (optional; older callers and the fast path leave them out) ----
+  /** A new list to make and file this on, when they named one that doesn't exist. */
+  new_list: z.object({
+    name: z.string().min(1).max(60),
+    description: z.string().max(200).nullable().optional(),
+    template: z.enum(["media", "place", "shopping", "checklist", "notes"]).nullable().optional(),
+  }).nullable().optional(),
+  /** 0..1: how sure this is the right kind and place. */
+  confidence: z.number().min(0).max(1).nullable().optional(),
+  /** Up to two other places it could go. */
+  alternatives: z.array(z.object({ type: z.enum(ITEM_TYPES), list: z.string().max(60).nullable() })).max(2).nullable().optional(),
+  /** People this thing is with, for, about, owed by, seen or wanted by. */
+  people: z.array(z.object({ name: z.string().min(1).max(80), role: z.enum(PERSON_ROLES) })).max(6).nullable().optional(),
 });
 export type SaveItem = z.infer<typeof SaveItem>;
+
+/** "No, that's for the together list", "that was a book": move something already filed. */
+export const MoveItem = z.object({
+  item_id: z.string(),
+  list: z.string().max(60).nullable(),
+  type: z.enum(ITEM_TYPES).nullable(),
+  new_list_name: z.string().max(60).nullable(),
+});
+export type MoveItem = z.infer<typeof MoveItem>;
+
+/** "We watched Panchayat, she loved it", "she wants Past Lives too": who has seen or wants what. */
+export const TagPeople = z.object({
+  item_id: z.string(),
+  people: z.array(z.object({ name: z.string().min(1).max(80), role: z.enum(PERSON_ROLES), remove: z.boolean().nullable().optional() })).min(1).max(6),
+});
+export type TagPeople = z.infer<typeof TagPeople>;
+
+/** A person and what to call them: "my wife is Riya, I call her Ri", "Mom's birthday is 3 March". */
+export const RememberPerson = z.object({
+  name: z.string().min(1).max(80),
+  aliases: z.array(z.string().max(60)).max(10).nullable(),
+  relation: z.string().max(60).nullable(),
+  birthday: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  tastes: z.string().max(300).nullable(),
+});
+export type RememberPerson = z.infer<typeof RememberPerson>;
+
+/** A feeling or reflection said in chat that could go in the journal. Nothing is saved now; the evening shutdown offers it. */
+export const JournalCandidate = z.object({ text: z.string().min(1).max(1000) });
+export type JournalCandidate = z.infer<typeof JournalCandidate>;
 
 export const UpdateItem = z.object({
   item_id: z.string(),
@@ -104,7 +149,11 @@ export type BrainAction =
   | { tool: "update_item"; input: UpdateItem }
   | { tool: "set_mode"; input: SetMode }
   | { tool: "log_spend"; input: LogSpend }
-  | { tool: "edit_spend"; input: EditSpend };
+  | { tool: "edit_spend"; input: EditSpend }
+  | { tool: "move_item"; input: MoveItem }
+  | { tool: "tag_people"; input: TagPeople }
+  | { tool: "remember_person"; input: RememberPerson }
+  | { tool: "journal_candidate"; input: JournalCandidate };
 
 export interface BrainInput {
   text: string | null;
@@ -125,8 +174,25 @@ export interface BrainInput {
   money?: string | null;
   /** Recent chat turns, journal, what's on his mind, what's coming up, goals: so Magnus can talk, not just file. */
   context?: ChatContext | null;
+  /**
+   * Organize: the person's lists, people, recent fixes and stored things that match these words.
+   * Present only when the app knows custom lists and the new kinds (older apps get starter lists only).
+   */
+  organize?: OrganizeContext | null;
   /** Live reply text for the app's streaming chat. Leave out for a plain request. */
   stream?: BrainStream | null;
+}
+
+export interface OrganizeContext {
+  /** Every list they have: slug, name, what belongs there. */
+  lists: { slug: string; name: string; description: string | null }[];
+  /** May Magnus make a new list when they name one? (false for older apps) */
+  canCreateLists: boolean;
+  people: { name: string; aliases: string[]; relation: string | null; tastes: string | null }[];
+  /** Recent fixes, one line each, newest first. */
+  lessons: string[];
+  /** Stored things that share words with this message, any status: for answering "where/what was..." and for not saving twice. */
+  related: { id: string; type: string; list: string | null; status: string; title: string; text: string | null; people: string[] }[];
 }
 
 /**
@@ -157,12 +223,15 @@ export interface Brain {
 }
 
 export function parseToolCall(name: string, input: unknown): BrainAction | null {
-  const schemas: Record<string, z.ZodTypeAny> = { save_item: SaveItem, update_item: UpdateItem, set_mode: SetMode, log_spend: LogSpend, edit_spend: EditSpend };
+  const schemas: Record<string, z.ZodTypeAny> = {
+    save_item: SaveItem, update_item: UpdateItem, set_mode: SetMode, log_spend: LogSpend, edit_spend: EditSpend,
+    move_item: MoveItem, tag_people: TagPeople, remember_person: RememberPerson, journal_candidate: JournalCandidate,
+  };
   const schema = schemas[name];
   if (!schema) return null;
   const parsed = schema.safeParse(
     name === "save_item" ? fillNulls(input, SAVE_ITEM_NESTED)
-      : name === "log_spend" || name === "edit_spend" ? fillShape(input, (schema as z.ZodObject<z.ZodRawShape>).shape) : input,
+      : name === "log_spend" || name === "edit_spend" || name === "move_item" || name === "remember_person" ? fillShape(input, (schema as z.ZodObject<z.ZodRawShape>).shape) : input,
   );
   if (!parsed.success) return null;
   return { tool: name, input: parsed.data } as BrainAction;
@@ -176,6 +245,7 @@ function fillShape(input: unknown, shape: Record<string, unknown>): unknown {
   return out;
 }
 
+const OPTIONAL_KEYS = new Set(["new_list", "confidence", "alternatives", "people"]);
 const SAVE_ITEM_NESTED = { fit: ["minutes", "energy", "where", "with", "cost"], progress: ["current", "total", "unit", "stage"] };
 
 /**
@@ -185,7 +255,7 @@ const SAVE_ITEM_NESTED = { fit: ["minutes", "energy", "where", "with", "cost"], 
 function fillNulls(input: unknown, nested: Record<string, string[]>): unknown {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   const out: Record<string, unknown> = { ...(input as Record<string, unknown>) };
-  for (const key of Object.keys(SaveItem.shape)) if (out[key] === undefined) out[key] = null;
+  for (const key of Object.keys(SaveItem.shape)) if (out[key] === undefined && !OPTIONAL_KEYS.has(key)) out[key] = null;
   for (const [key, fields] of Object.entries(nested)) {
     const v = out[key];
     if (v && typeof v === "object" && !Array.isArray(v)) {

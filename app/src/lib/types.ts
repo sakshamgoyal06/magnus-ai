@@ -2,10 +2,13 @@ import type { Spend } from "./spends";
 import type { Pillar } from "./theme";
 export type { Pillar };
 
+/** The starter lists everyone has. People add their own, so a list is any slug ("gift-ideas"). */
 export const LISTS = ["watch", "songs", "read", "ideas", "poetry", "stories", "travel", "food", "wishlist"] as const;
-export type ListName = (typeof LISTS)[number];
+export type StarterList = (typeof LISTS)[number];
+export type ListName = string;
 export type Status = "active" | "doing" | "paused" | "done" | "dropped";
-export type ItemType = "todo" | "reminder" | "event" | "moment" | "shopping" | "list_item" | "idea" | "follow_up" | "decision" | "waiting_on";
+export type ItemType = "todo" | "reminder" | "event" | "moment" | "shopping" | "list_item" | "idea" | "follow_up" | "decision" | "waiting_on"
+  | "memory" | "principle" | "question";
 export type ModeKind = "mvd" | "sick" | "crunch" | "away" | "low_mood";
 export type PauseReason = "no_time" | "waiting_on_someone" | "not_the_season" | "lost_interest" | "blocked" | "mode" | "other";
 export type Rating = "loved" | "fine" | "not_for_me";
@@ -25,11 +28,35 @@ export interface Item {
   deleted_at: string | null; created_at: string; updated_at: string;
   google_event_id?: string | null; google_event_link?: string | null;
   youtube_video_id?: string | null; youtube_playlist_item_id?: string | null;
+  /** How sure Magnus was about where this went (0..1), who placed it, and where else it could go. */
+  confidence?: number | null; routed_by?: string | null;
+  alternatives?: { list: string | null; type: ItemType }[] | null;
+  /** Magnus couldn't tell: waiting in the Unsorted tray on Today. */
+  needs_sort?: boolean;
 }
 
+export type ListTemplate = "media" | "place" | "shopping" | "checklist" | "notes";
+export interface List {
+  id: string; slug: string; name: string; description: string | null; template: ListTemplate; icon: string | null;
+  pillar: Pillar | null; starter: boolean; archived_at: string | null;
+}
+export interface ListSummary extends List { want: number; doing: number; done_this_year: number }
+
+export type PersonRole = "with" | "for" | "about" | "owed_by" | "seen" | "wants";
+export interface Person {
+  id: string; name: string; aliases: string[]; relation: string | null; birthday: string | null; notes: string | null; tastes: string | null;
+  created_at: string; updated_at: string;
+}
+export interface ItemPerson { item_id: string; person_id: string; role: PersonRole; name: string }
+export interface CardPerson { name: string; role: PersonRole; added: boolean }
+export interface Lesson { id: string; words: string; from_type: string | null; from_list: string | null; to_type: string | null; to_list: string | null; created_at: string }
+
 export type Card =
-  | { kind: "saved"; item: Item }
-  | { kind: "duplicate"; item: Item; existing: Item }
+  | { kind: "saved"; item: Item; people?: ItemPerson[]; newList?: { slug: string; name: string } | null }
+  | { kind: "duplicate"; item: Item; existing: Item; people?: CardPerson[] }
+  | { kind: "moved"; item: Item; from: { list: string | null; type: string }; newList?: { slug: string; name: string } | null }
+  | { kind: "people"; item: Item; changes: CardPerson[] }
+  | { kind: "person"; person: Person; created: boolean }
   | { kind: "updated"; item: Item; action: string }
   | { kind: "mode"; mode: { id: string; kind: ModeKind; ends_on: string; label: string }; pausedCount: number }
   | { kind: "moment_fallback"; item: Item }
@@ -75,7 +102,7 @@ export interface Week {
 
 export interface Status_ { ok: boolean; today: string; timeZone: string; items: number; imported: number; lists: number; goals: number; setupDone: boolean; speechToText: boolean }
 
-export const LIST_META: Record<ListName, { label: string; pillar: Pillar; verb: string; unit?: string }> = {
+export const LIST_META: Record<StarterList, { label: string; pillar: Pillar; verb: string; unit?: string }> = {
   watch: { label: "Watch", pillar: "joy", verb: "Watching" },
   songs: { label: "Songs", pillar: "joy", verb: "On repeat" },
   read: { label: "Read", pillar: "wisdom", verb: "Reading", unit: "pages" },
@@ -111,3 +138,14 @@ export interface JoyPicks {
 export interface YouTubePlaylistLink { id: string; url: string; musicUrl: string }
 export interface YouTubeStatus { connected: boolean; playlists: { watch: YouTubePlaylistLink | null; songs: YouTubePlaylistLink | null } }
 export interface YouTubeMix { playlistId: string; title: string; url: string; musicUrl: string; items: Item[]; missed: string[] }
+
+/** What the app calls each kind of thing. */
+export const TYPE_LABEL: Record<ItemType, string> = {
+  todo: "Todo", reminder: "Reminder", event: "Event", moment: "Moment", shopping: "Shopping", list_item: "List entry",
+  idea: "Idea", follow_up: "Follow-up", decision: "Decision", waiting_on: "Waiting on",
+  memory: "Memory", principle: "Principle", question: "Open question",
+};
+
+export const ROLE_LABEL: Record<PersonRole, string> = {
+  with: "with", for: "for", about: "about", owed_by: "owed by", seen: "has seen", wants: "wants",
+};

@@ -4,14 +4,14 @@ import { Pressable, Text, View } from "react-native";
 import { whenLabel } from "../lib/logic";
 import { font, useTheme } from "../lib/theme";
 import type { Item } from "../lib/types";
-import { LIST_META } from "../lib/types";
+import { listLabel } from "../lib/lists";
 import { Muted, PillarDot, Row } from "./ui";
 
 export function itemSubtitle(i: Item, now = new Date()): string {
   const bits: string[] = [];
   const when = whenLabel(i, now);
   if (when) bits.push(when);
-  if (i.list) bits.push(LIST_META[i.list].label);
+  if (i.list) bits.push(listLabel(i.list));
   if (i.person) bits.push(i.person);
   if (i.place) bits.push(`@ ${i.place}`);
   if (i.progress?.total) bits.push(`${i.progress.current ?? 0}/${i.progress.total}${i.progress.unit ? " " + i.progress.unit : ""}`);

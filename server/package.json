@@ -11,7 +11,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "export:notion": "tsx src/scripts/exportNotion.ts",
-    "import:notion": "tsx src/scripts/importNotion.ts"
+    "import:notion": "tsx src/scripts/importNotion.ts",
+    "eval": "tsx src/scripts/evalRouter.ts"
   },
   "engines": {
     "node": ">=22"

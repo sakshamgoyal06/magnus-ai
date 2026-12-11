@@ -1,27 +1,34 @@
 import { router } from "expo-router";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
 import { ItemRow } from "../../components/ItemRow";
-import { Body, Button, Chip, H1, H3, Muted, Row, Screen, Sheet } from "../../components/ui";
+import { Body, Button, Chip, Field, H1, H3, Muted, Row, Screen, Sheet } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { api } from "../../lib/api";
 import { useTopic } from "../../lib/bus";
 import { cachedItems } from "../../lib/db";
 import { useCached } from "../../lib/hooks";
 import { font, useTheme } from "../../lib/theme";
-import { LIST_META, LISTS, type Item, type ListName } from "../../lib/types";
+import { listMeta, rememberLists } from "../../lib/lists";
+import { emit } from "../../lib/bus";
+import { LISTS, type Item, type ListTemplate } from "../../lib/types";
 
-type Summary = Awaited<ReturnType<typeof api.listsSummary>>;
-const ICON: Record<ListName, string> = { watch: "🎬", songs: "🎵", read: "📚", ideas: "💡", poetry: "🪶", stories: "📖", travel: "🧭", food: "🍜", wishlist: "🎁" };
+type Summary = Awaited<ReturnType<typeof api.lists>>;
+const TEMPLATES: [ListTemplate, string][] = [["media", "Things to watch, read or hear"], ["place", "Places to go"], ["shopping", "Things to buy"], ["checklist", "Steps to tick off"], ["notes", "Anything else"]];
 
 export default function Lists() {
   const t = useTheme();
-  const { data, loading, refresh } = useCached<Summary>("lists.summary", () => api.listsSummary(), ["items"]);
+  const { data, loading, refresh } = useCached<Summary>("lists.all", () => api.lists(), ["items", "lists"]);
   useTopic("items");
+  useTopic("lists");
+  useEffect(() => { if (data?.lists) rememberLists(data.lists); }, [data]);
   const [freeOpen, setFreeOpen] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
   const local = cachedItems();
-  const counts = (l: ListName) => {
-    const s = data?.lists.find((x) => x.list === l);
+  // Before the first fetch (or offline on an old cache) show the starter lists.
+  const slugs = data?.lists ? data.lists.filter((l) => !l.archived_at).map((l) => l.slug) : [...LISTS];
+  const counts = (l: string) => {
+    const s = data?.lists.find((x) => x.slug === l);
     if (s) return s;
     const mine = local.filter((i) => i.list === l && !i.parent_id);
     return { want: mine.filter((i) => i.status === "active").length, doing: mine.filter((i) => i.status === "doing").length, done_this_year: 0 };
@@ -35,7 +42,13 @@ export default function Lists() {
         <ProfileButton />
       </Row>
       <Row gap={8}><Button small kind="secondary" title="For the tank" onPress={() => router.push("/joy")} /><Button small title="Free time?" onPress={() => setFreeOpen(true)} /></Row>
-      <Muted>Everything you want to watch, read, hear, try and make. Say “add … to watch” or share it from any app.</Muted>
+      <Muted>Everything you want to watch, read, hear, try and make. Say “add … to watch” or share it from any app. Name a new list and Magnus makes it.</Muted>
+      <Row gap={8} style={{ flexWrap: "wrap" }}>
+        <Chip label="People" onPress={() => router.push("/people")} />
+        <Chip label="Memories" onPress={() => router.push("/kind/memory")} />
+        <Chip label="Principles" onPress={() => router.push("/kind/principle")} />
+        <Chip label="Open questions" onPress={() => router.push("/kind/question")} />
+      </Row>
 
       {doingNow.length ? (
         <View style={{ gap: 4 }}>
@@ -45,24 +58,56 @@ export default function Lists() {
       ) : null}
 
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-        {LISTS.map((l) => {
+        {slugs.map((l) => {
           const c = counts(l);
-          const color = t.pillar[LIST_META[l].pillar];
+          const meta = listMeta(l);
+          const color = t.pillar[meta.pillar];
           return (
-            <Pressable key={l} onPress={() => router.push(`/list/${l}`)} accessibilityRole="button" accessibilityLabel={`${LIST_META[l].label} list`}
+            <Pressable key={l} onPress={() => router.push(`/list/${l}`)} accessibilityRole="button" accessibilityLabel={`${meta.label} list`}
               style={({ pressed }) => ({ width: "48%", flexGrow: 1, backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.line, padding: 14, gap: 6, opacity: pressed ? 0.8 : 1 })}>
               <Row style={{ justifyContent: "space-between" }}>
-                <Text style={{ fontSize: 22 }}>{ICON[l]}</Text>
+                <Text style={{ fontSize: 22 }}>{meta.icon}</Text>
                 {c.doing ? <Text style={{ fontFamily: font.bodySemi, fontSize: 12, color }}>{c.doing} on</Text> : null}
               </Row>
-              <H3>{LIST_META[l].label}</H3>
+              <H3>{meta.label}</H3>
               <Muted>{c.want} waiting{c.done_this_year ? ` · ${c.done_this_year} done in ${data?.year ?? "this year"}` : ""}</Muted>
             </Pressable>
           );
         })}
+        <Pressable onPress={() => setNewOpen(true)} accessibilityRole="button" accessibilityLabel="New list"
+          style={({ pressed }) => ({ width: "48%", flexGrow: 1, borderRadius: 16, borderWidth: 1, borderStyle: "dashed", borderColor: t.line, padding: 14, gap: 6, justifyContent: "center", opacity: pressed ? 0.8 : 1 })}>
+          <H3>+ New list</H3>
+          <Muted>Gifts for Maa, Goa trip, books for later…</Muted>
+        </Pressable>
       </View>
       <FreeTime open={freeOpen} onClose={() => setFreeOpen(false)} />
+      <NewList open={newOpen} onClose={() => setNewOpen(false)} onMade={() => void refresh()} />
     </Screen>
+  );
+}
+
+function NewList({ open, onClose, onMade }: { open: boolean; onClose: () => void; onMade: () => void }) {
+  const [name, setName] = useState("");
+  const [about, setAbout] = useState("");
+  const [template, setTemplate] = useState<ListTemplate>("notes");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function make() {
+    setBusy(true); setErr(null);
+    try {
+      const l = await api.createList({ name: name.trim(), description: about.trim() || null, template });
+      setName(""); setAbout(""); onClose(); onMade(); emit("lists");
+      router.push(`/list/${l.slug}`);
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+  return (
+    <Sheet visible={open} onClose={onClose} title="New list">
+      <Field label="Name" value={name} onChangeText={setName} placeholder="Gifts for Maa" autoFocus />
+      <Field label="What goes on it (helps Magnus file things here)" value={about} onChangeText={setAbout} placeholder="Gift ideas for her birthday and Diwali" />
+      <Row style={{ flexWrap: "wrap" }} gap={8}>{TEMPLATES.map(([k, l]) => <Chip key={k} label={l} selected={template === k} onPress={() => setTemplate(k)} />)}</Row>
+      {err ? <Muted>{err}</Muted> : null}
+      <Button title="Make it" onPress={() => void make()} disabled={!name.trim()} busy={busy} />
+    </Sheet>
   );
 }
 

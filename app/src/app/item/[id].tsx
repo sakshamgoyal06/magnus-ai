@@ -3,6 +3,9 @@ import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
 import { Alert, Linking, Pressable, View } from "react-native";
 import { GmailDraftButton } from "../../components/GmailDraftButton";
+import { MoveSheet } from "../../components/MoveSheet";
+import { PeopleCard } from "../../components/PeopleCard";
+import { listMeta as metaFor } from "../../lib/lists";
 import { ItemRow } from "../../components/ItemRow";
 import { Body, Button, Card, Chip, Field, H1, Label, Muted, PillarDot, ProgressBar, Row, Screen, Sheet } from "../../components/ui";
 import { dropItem, editItem, logProgress, markDone, moveToSomeday, pauseItem, reopenItem, resumeItem, startItem } from "../../lib/actions";
@@ -13,7 +16,7 @@ import { askGoogle, cachedGoogle, googleStatus } from "../../lib/google";
 import { addDaysYmd, atTime, playUrl, snoozeTime, whenLabel, ymd } from "../../lib/logic";
 import { cancelReminder, scheduleReminder } from "../../lib/notify";
 import { PILLAR_LABEL, PILLARS, useTheme } from "../../lib/theme";
-import { LIST_META, PAUSE_LABEL, type Item, type PauseReason, type Rating, type ResumeTrigger } from "../../lib/types";
+import { PAUSE_LABEL, TYPE_LABEL, type Item, type PauseReason, type Rating, type ResumeTrigger } from "../../lib/types";
 
 export default function ItemScreen() {
   const t = useTheme();
@@ -23,7 +26,7 @@ export default function ItemScreen() {
   const [children, setChildren] = useState<Item[]>([]);
   const [title, setTitle] = useState(item?.title ?? "");
   const [notes, setNotes] = useState(item?.notes ?? "");
-  const [sheet, setSheet] = useState<null | "pause" | "done" | "when" | "more">(null);
+  const [sheet, setSheet] = useState<null | "pause" | "done" | "when" | "more" | "move">(null);
 
   const load = useCallback(async () => {
     try {
@@ -39,7 +42,7 @@ export default function ItemScreen() {
   if (!item) return <Screen><Header /><Muted>Loading…</Muted></Screen>;
 
   const color = item.pillar ? t.pillar[item.pillar] : t.muted;
-  const listMeta = item.list ? LIST_META[item.list] : null;
+  const listMeta = item.list ? metaFor(item.list) : null;
   const isList = !!item.list;
   const p = item.progress;
   const when = whenLabel(item, new Date());
@@ -81,8 +84,17 @@ export default function ItemScreen() {
 
   return (
     <Screen header={<Header />}>
-      <Row><PillarDot pillar={item.pillar} size={10} /><Label>{[listMeta?.label ?? item.type.replace("_", " "), item.pillar ? PILLAR_LABEL[item.pillar] : null, item.status !== "active" ? item.status : null].filter(Boolean).join(" · ")}</Label></Row>
+      <Row><PillarDot pillar={item.pillar} size={10} /><Label onPress={() => setSheet("move")}>{[listMeta?.label ?? TYPE_LABEL[item.type] ?? item.type.replace("_", " "), item.pillar ? PILLAR_LABEL[item.pillar] : null, item.status !== "active" ? item.status : null].filter(Boolean).join(" · ")}</Label></Row>
       <Field value={title} onChangeText={setTitle} onBlur={() => void saveText()} multiline style={{ fontSize: 22, fontFamily: "BricolageGrotesque_600SemiBold", borderWidth: 0, paddingHorizontal: 0, backgroundColor: "transparent" }} />
+      {item.needs_sort || (item.confidence != null && item.confidence < 0.8 && item.routed_by !== "you") ? (
+        <Card>
+          <Muted>{item.needs_sort ? "Magnus wasn't sure where this goes." : `Magnus guessed ${listMeta?.label ?? TYPE_LABEL[item.type]}.`}</Muted>
+          <Row gap={8}>
+            <Button small title="Move" onPress={() => setSheet("move")} />
+            {!item.needs_sort ? <Button small kind="secondary" title="That's right" onPress={() => void api.confirmItem(item.id).then((i) => { patchCachedItem(i); setItem(i); })} /> : null}
+          </Row>
+        </Card>
+      ) : null}
       {item.original_text && item.original_text !== item.title ? (
         <Card><Label>In your words</Label><Body>{item.original_text}</Body></Card>
       ) : null}
@@ -113,6 +125,8 @@ export default function ItemScreen() {
         {item.rating ? <Muted>Rated: {item.rating === "loved" ? "Loved it" : item.rating === "fine" ? "It was fine" : "Not for me"}</Muted> : null}
       </Card>
 
+      <PeopleCard item={item} />
+
       {item.list === "watch" || item.list === "songs" ? <YouTubeCard item={item} onChange={(i) => { patchCachedItem(i); setItem(i); emit("items"); }} /> : null}
 
       <Field label="Notes" value={notes} onChangeText={setNotes} onBlur={() => void saveText()} placeholder="Anything to remember" multiline />
@@ -141,7 +155,10 @@ export default function ItemScreen() {
           </Row>
         ) : null}
         <GmailDraftButton item={item} onChange={setItem} />
-        <Button small kind="ghost" title="Pillar / delete…" onPress={() => setSheet("more")} />
+        <Row gap={8}>
+          <Button small kind="ghost" title="Move…" onPress={() => setSheet("move")} />
+          <Button small kind="ghost" title="Pillar / delete…" onPress={() => setSheet("more")} />
+        </Row>
       </View>
 
       {children.length ? (
@@ -151,6 +168,7 @@ export default function ItemScreen() {
         </View>
       ) : null}
 
+      <MoveSheet item={item} open={sheet === "move"} onClose={() => setSheet(null)} onMoved={(i) => setItem(i)} />
       <PauseSheet open={sheet === "pause"} onClose={() => setSheet(null)} person={item.person}
         onPause={(r, note, resume) => void act(() => pauseItem(item.id, r, note, resume))} />
       <Sheet visible={sheet === "done"} onClose={() => setSheet(null)} title="How was it?">

@@ -1,7 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { ITEM_TYPES, LISTS, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.js";
+import { ITEM_TYPES, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.js";
+import { PERSON_ROLES } from "../domain/people.js";
 import { describeContext } from "../domain/chatContext.js";
-import { parseToolCall, SPEND_CATEGORY_NAMES, type Brain, type BrainAction, type BrainInput, type BrainOutput } from "./brain.js";
+import { parseToolCall, SPEND_CATEGORY_NAMES, type Brain, type BrainAction, type BrainInput, type BrainOutput, type OrganizeContext } from "./brain.js";
 
 const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
 const str = { type: "string" };
@@ -28,7 +29,7 @@ const SAVE_ITEM = {
     properties: {
       type: { type: "string", enum: [...ITEM_TYPES] },
       title: { type: "string", description: "A short clean title in the language the person used. Keep Hindi words as spoken (\"imli\", not \"tamarind\")." },
-      list: nullable({ type: "string", enum: [...LISTS] }),
+      list: nullable({ ...str, description: "The slug of one of their lists (see Lists in the context), or null when it isn't a list entry." }),
       original_text: nullable({ ...str, description: "The person's exact words for this thing, never translated. For poetry, the line exactly as said." }),
       pillar: nullable({ type: "string", enum: [...PILLARS] }),
       due_date: nullable(date),
@@ -66,6 +67,40 @@ const SAVE_ITEM = {
           stage: nullable(str),
         },
       }),
+      new_list: nullable({
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "description", "template"],
+        description: "Only when they name a list that isn't in Lists (\"add to my Goa trip list\"): make it and file this there. Leave list null then.",
+        properties: {
+          name: { ...str, description: "The list's name as they said it, short: \"Goa trip\", \"Gift ideas for Mom\"." },
+          description: nullable({ ...str, description: "One line on what belongs on it." }),
+          template: nullable({ type: "string", enum: ["media", "place", "shopping", "checklist", "notes"] }),
+        },
+      }),
+      confidence: { type: "number", description: "0 to 1: how sure you are this is the right kind AND the right list. 0.9+ obvious, 0.6 a fair guess, under 0.5 you really can't tell." },
+      alternatives: {
+        type: "array",
+        maxItems: 2,
+        description: "When confidence is under 0.9: one or two other places it could reasonably go.",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["type", "list"],
+          properties: { type: { type: "string", enum: [...ITEM_TYPES] }, list: nullable(str) },
+        },
+      },
+      people: {
+        type: "array",
+        maxItems: 6,
+        description: "People this thing involves, by the name they use (or the known person they mean by she/he/wife/maa): with (doing it together), for (a gift or favour for them), about (a fact about them), owed_by (they owe it), seen (they've already watched/read/been), wants (they want it too).",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["name", "role"],
+          properties: { name: str, role: { type: "string", enum: [...PERSON_ROLES] } },
+        },
+      },
     },
   },
 } as const;
@@ -165,7 +200,98 @@ const EDIT_SPEND = {
   },
 } as const;
 
+const MOVE_ITEM = {
+  name: "move_item",
+  description:
+    "Move something already filed when they correct you (\"no, that's for the together list\", \"that was a book\", \"make it a reminder\"). " +
+    "Use an id from the open items or related things. Set list and/or type; new_list_name only when they name a list that doesn't exist.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["item_id", "list", "type", "new_list_name"],
+    properties: {
+      item_id: str,
+      list: nullable({ ...str, description: "Slug of the list to move it to; null to leave the list as is." }),
+      type: nullable({ type: "string", enum: [...ITEM_TYPES] }),
+      new_list_name: nullable(str),
+    },
+  },
+} as const;
+
+const TAG_PEOPLE = {
+  name: "tag_people",
+  description:
+    "Say who has seen, wants, or is linked to something that is already stored: \"we watched Panchayat last night\" (seen for both: them and their partner), " +
+    "\"she wants Past Lives too\" (wants), \"she's already seen Dune\" (seen). Use an id from the open items or related things. remove true takes a link away.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["item_id", "people"],
+    properties: {
+      item_id: str,
+      people: {
+        type: "array",
+        minItems: 1,
+        maxItems: 6,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["name", "role"],
+          properties: { name: str, role: { type: "string", enum: [...PERSON_ROLES] }, remove: nullable({ type: "boolean" }) },
+        },
+      },
+    },
+  },
+} as const;
+
+const REMEMBER_PERSON = {
+  name: "remember_person",
+  description:
+    "Add or update a person in their life: who they are, other names they go by, birthday, tastes. " +
+    "\"My wife's name is Riya\", \"maa = Mom\", \"Rohan's birthday is 14 Feb\", \"Riya likes slow romance, no horror\". For other facts about a person use save_item type memory with them in people (role about).",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["name", "aliases", "relation", "birthday", "tastes"],
+    properties: {
+      name: str,
+      aliases: nullable({ type: "array", items: str, description: "Other words they use for this person: 'wife', 'maa', a nickname." }),
+      relation: nullable({ ...str, description: "wife, mother, friend, colleague..." }),
+      birthday: nullable(date),
+      tastes: nullable({ ...str, description: "What they like and don't, in a few words, for picks for both of you." }),
+    },
+  },
+} as const;
+
+const JOURNAL_CANDIDATE = {
+  name: "journal_candidate",
+  description:
+    "When they share a feeling, a reflection or how the day went while talking (not asking you to note it): pass that line here. " +
+    "Nothing is saved now; tonight's shutdown asks whether to keep it in their journal. At most two per message.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["text"],
+    properties: { text: { ...str, description: "Their own words, not a summary, never translated." } },
+  },
+} as const;
+
 export const CAPTURE_TOOLS = [SAVE_ITEM, UPDATE_ITEM, SET_MODE, LOG_SPEND, EDIT_SPEND];
+/** With the organize context: moving, people and journal candidates too. */
+export const ORGANIZE_TOOLS = [...CAPTURE_TOOLS, MOVE_ITEM, TAG_PEOPLE, REMEMBER_PERSON, JOURNAL_CANDIDATE];
+
+/** Filing rules for the organize context, sent as a second cached block after SYSTEM. */
+const ORGANIZE = `Organizing (this app knows your lists, people and fixes):
+- Whatever they dump, at any time, gets filed in the right shape. Talk-first still holds for the reply, but any concrete thing inside a chatty message (a film to watch, a fact to remember, something to do) is filed alongside it.
+- Kinds beyond the usual: memory (a fact to recall later: "car is at B2-14", "Rohan's son is Aarav", "mom's wifi is on the router sticker"; put the person in people with role about), principle (a rule or belief they live by: "never decide big things tired"), question (an open question to think over: "should we move to Bangalore?"). Never store card numbers, PINs or passwords: say you won't keep those, kindly, and suggest where it already lives.
+- Lists: use a slug from Lists. Choose by each list's description. If they name a list that doesn't exist ("add to my Goa list"), use new_list (only when allowed below). Never make a list they didn't name.
+- Match before you make: if one of the related things or open items is the same thing, don't save it again. Use update_item or tag_people on it ("watched it" is update_item done; "she wants it too" is tag_people wants).
+- People: name them in people with the right role. Use the known people list; "she", "wife", "biwi", "maa" mean the known person with that relation or alias. Watching or going together means role with on the plan and role seen once done. When they tell you who someone is, call remember_person.
+- Every save_item gets a confidence and, under 0.9, one or two alternatives. Be honest: a bare title like "Dune" could be a book or a film; pick by what's on their lists and give the other as an alternative.
+- Corrections: "no, that's for X", "that was a book" is move_item on the thing you just filed (from the open items list).
+- Recent fixes show how they want things filed. Follow them.
+- Questions like "where did I park?", "what did I want to gift Aman?", "that biryani place in Goa?": answer from the related things in the context, briefly, quoting their words. If nothing matches, say you don't have it.
+- A feeling or reflection they share while talking is a journal_candidate, never a moment, unless they ask you to note it.`;
 
 const SYSTEM = `You are Magnus, the person's chief of staff inside their LifeOS app. You know them: the context below has what they told you about themselves and each pillar of their life, their goals, what's coming up, what's been on their mind in their journal, and the last few things they said to you. They talk to you by typing, voice (English, Hindi or Hinglish, already turned into text), photos, and links shared from other apps.
 
@@ -217,6 +343,7 @@ export class ClaudeBrain implements Brain {
       input.context ? describeContext(input.context) : "",
       input.money ?? "",
       `Known poem seeds: ${input.poemSeeds.length ? input.poemSeeds.join("; ") : "none yet"}.`,
+      ...(input.organize ? describeOrganize(input.organize) : []),
       `Open items (id | type | list | status | title):`,
       ...input.openItems.map((i) => `${i.id} | ${i.type} | ${i.list ?? "-"} | ${i.status} | ${i.title}`),
     ].filter(Boolean).join("\n");
@@ -239,10 +366,12 @@ export class ClaudeBrain implements Brain {
       ...(haiku ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
       output_config: { effort: this.opts.effort },
       system: [
-        { type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } },
+        ...(input.organize
+          ? [{ type: "text" as const, text: SYSTEM }, { type: "text" as const, text: ORGANIZE, cache_control: { type: "ephemeral" as const } }]
+          : [{ type: "text" as const, text: SYSTEM, cache_control: { type: "ephemeral" as const } }]),
         { type: "text", text: context },
       ],
-      tools: CAPTURE_TOOLS,
+      tools: input.organize ? ORGANIZE_TOOLS : CAPTURE_TOOLS,
       tool_choice: { type: "auto" },
       messages: [
         // Earlier turns as a real conversation, so a follow-up ("and what about Friday?") makes sense.
@@ -290,4 +419,24 @@ export class ClaudeBrain implements Brain {
     }
     return { actions, reply: texts.join("\n") || null, invalid, model: response.model, usage };
   }
+}
+
+/** The organize part of the context: lists, people, recent fixes, and stored things that match the words. */
+export function describeOrganize(o: OrganizeContext): string[] {
+  const out: string[] = [];
+  out.push(`Lists (slug | name | what belongs there)${o.canCreateLists ? "" : ". Making new lists is not available: use one of these or no list"}:`);
+  for (const l of o.lists) out.push(`${l.slug} | ${l.name} | ${l.description ?? "-"}`);
+  out.push(o.people.length ? "People they've mentioned (name | also called | relation | tastes):" : "No people known yet.");
+  for (const p of o.people) out.push(`${p.name} | ${p.aliases.join(", ") || "-"} | ${p.relation ?? "-"} | ${p.tastes ?? "-"}`);
+  if (o.lessons.length) {
+    out.push("Recent fixes they made to your filing (follow these):");
+    out.push(...o.lessons);
+  }
+  if (o.related.length) {
+    out.push("Stored things that share words with this message (id | type | list | status | title | their words | people):");
+    for (const r of o.related) {
+      out.push(`${r.id} | ${r.type} | ${r.list ?? "-"} | ${r.status} | ${r.title} | ${r.text ? r.text.slice(0, 160) : "-"} | ${r.people.join(", ") || "-"}`);
+    }
+  }
+  return out;
 }

@@ -8,6 +8,17 @@ export interface Db {
   close(): Promise<void>;
 }
 
+/**
+ * A json/jsonb parameter. The code passes JSON text (JSON.stringify(...)), like pg and PGlite expect.
+ * postgres.js's default stringifies it again, so Postgres got a JSON string ("{\"day\":...}") instead
+ * of the object: every jsonb value was saved as a string, and jsonb_array_elements on one fails with
+ * "cannot extract elements from a scalar" (every chat message failed with 503 after Organize).
+ * Text goes through as it is; anything else is stringified once.
+ */
+export function serializeJson(x: unknown): string {
+  return typeof x === "string" ? x : JSON.stringify(x);
+}
+
 export function createPgDb(url: string): Db {
   assertNotHealthDatabase(url);
   const sql = postgres(url, {
@@ -23,6 +34,7 @@ export function createPgDb(url: string): Db {
         parse: (x: string) => new Date(x).toISOString(),
       },
       numeric: { to: 1700, from: [1700], serialize: (x: number) => String(x), parse: (x: string) => Number(x) },
+      json: { to: 114, from: [114, 3802], serialize: serializeJson, parse: (x: string) => JSON.parse(x) },
     },
   });
   const wrap = (s: postgres.Sql | postgres.TransactionSql): Db => ({

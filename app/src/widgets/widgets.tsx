@@ -1,13 +1,9 @@
 import React from "react";
 import { FlexWidget, TextWidget } from "react-native-android-widget";
 import { palettes } from "../lib/theme";
+import type { WidgetData } from "../lib/logic";
 
-export interface WidgetData {
-  next: { title: string; why: string; pillar: string | null } | null;
-  due: { title: string; when: string | null }[];
-  queued: number;
-  updatedAt: string;
-}
+export type { WidgetData };
 
 type Hex = `#${string}`;
 type Palette = { [K in "bg" | "surface" | "ink" | "muted" | "line" | "action" | "actionInk" | "critical" | "sunk"]: Hex } & { pillar: Record<string, Hex> };
@@ -58,7 +54,11 @@ function TodayBody({ d, p }: { d: WidgetData | null; p: Palette }) {
         <TextWidget text={d?.next?.title ?? "Open LifeOS to plan your day"} maxLines={1} truncate="END"
           style={{ fontSize: 16, color: p.ink, fontFamily: FONT }} />
       </FlexWidget>
-      {(d?.due ?? []).slice(0, 3).map((x, i) => (
+      {d?.event ? (
+        <TextWidget text={`${d.event.when}  ${d.event.title}`} maxLines={1} truncate="END"
+          style={{ fontSize: 13, color: p.ink, fontFamily: FONT }} />
+      ) : null}
+      {(d?.due ?? []).slice(0, d?.event ? 2 : 3).map((x, i) => (
         <TextWidget key={i} text={`${x.when ? x.when + "  " : "• "}${x.title}`} maxLines={1} truncate="END"
           style={{ fontSize: 13, color: p.muted, fontFamily: FONT }} />
       ))}
@@ -71,6 +71,13 @@ function TodayBody({ d, p }: { d: WidgetData | null; p: Palette }) {
           style={{ backgroundColor: p.sunk, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6 }}>
           <TextWidget text="🎙 Talk" style={{ fontSize: 13, color: p.ink, fontFamily: FONT }} />
         </FlexWidget>
+        {d?.unsorted ? (
+          // The Unsorted tray lives on Today: things Magnus wasn't sure where to file.
+          <FlexWidget clickAction="OPEN_URI" clickActionData={{ uri: "lifeos://today" }}
+            style={{ backgroundColor: p.sunk, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6 }}>
+            <TextWidget text={`${d.unsorted} to sort`} style={{ fontSize: 13, color: p.action, fontFamily: FONT }} />
+          </FlexWidget>
+        ) : null}
       </FlexWidget>
     </FlexWidget>
   );

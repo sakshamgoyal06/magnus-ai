@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { View } from "react-native";
 import { api } from "../lib/api";
 import { emit } from "../lib/bus";
@@ -6,6 +6,7 @@ import { patchCachedItem } from "../lib/db";
 import { useCached } from "../lib/hooks";
 import { listLabel } from "../lib/lists";
 import { TYPE_LABEL, type Item, type ItemType } from "../lib/types";
+import { updateTodayWidget } from "../widgets/update";
 import { MoveSheet } from "./MoveSheet";
 import { Button, Card, H3, Muted, Row } from "./ui";
 
@@ -17,6 +18,8 @@ export function UnsortedTray() {
   const { data, setData } = useCached<{ items: Item[] }>("unsorted", () => api.unsorted(), ["items", "today"]);
   const [moving, setMoving] = useState<Item | null>(null);
   const items = data?.items ?? [];
+  // Keep the home-screen widget's "to sort" count in step with the tray.
+  useEffect(() => { void updateTodayWidget(); }, [items.length]);
   if (!items.length) return null;
 
   const drop = (id: string) => setData({ items: items.filter((i) => i.id !== id) });

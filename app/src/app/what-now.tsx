@@ -6,10 +6,10 @@ import { itemSubtitle } from "../components/ItemRow";
 import { Body, Button, Chip, H1, Label, Muted, PillarDot, Row } from "../components/ui";
 import { markDone, startItem } from "../lib/actions";
 import { api, isOffline } from "../lib/api";
-import { getKv, setKv } from "../lib/db";
+import { getKv } from "../lib/db";
 import { PILLAR_LABEL, useTheme } from "../lib/theme";
-import type { Today, WhatNowPick } from "../lib/types";
-import { updateTodayWidget } from "../widgets/update";
+import type { WhatNowPick } from "../lib/types";
+import { rememberPick, updateTodayWidget } from "../widgets/update";
 
 /** One answer, not a list. "Not now" twice and it gets lighter. */
 export default function WhatNow() {
@@ -28,8 +28,8 @@ export default function WhatNow() {
     api.whatNow({ minutesFree: minutes, notNow }).then((r) => {
       if (!live) return;
       setPick(r.pick); setOffline(false);
-      setKv("whatNow.last", r.pick);
-      void updateTodayWidget(getKv<Today>("today"), r.pick);
+      rememberPick(r.pick);
+      void updateTodayWidget();
     }).catch((e) => { if (live) { setOffline(isOffline(e)); setPick(getKv<WhatNowPick>("whatNow.last")); } });
     return () => { live = false; };
   }, [minutes, notNow]);

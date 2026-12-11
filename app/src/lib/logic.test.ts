@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backoffMs, blocksQueue, failCause, failMessage, multipartBody, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId } from "./logic.ts";
+import { backoffMs, blocksQueue, failCause, failMessage, multipartBody, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId, nextEvent, widgetData } from "./logic.ts";
 
 test("pomodoro: short breaks, long break after 4 focus rounds", () => {
   assert.deepEqual(nextRound("focus", 1), { kind: "short_break", minutes: 5 });
@@ -99,4 +99,33 @@ test("multipart body is what a server parses", async () => {
   assert.equal(img.name, "photo-0.jpg");
   assert.equal(img.type, "image/jpeg");
   assert.deepEqual([...new Uint8Array(await img.arrayBuffer())], [0xff, 0xd8, 0x00, 0xff]);
+});
+
+test("widget: next calendar event skips all-day and finished ones", () => {
+  const at = (h: number, m = 0) => new Date(2026, 11, 11, h, m);
+  const now = at(10, 15);
+  const events = [
+    { id: "a", title: "Holiday", start: at(0), end: at(23, 59), allDay: true },
+    { id: "b", title: "Gym", start: at(7), end: at(8) },
+    { id: "c", title: "Lunch", start: at(13), end: at(14) },
+    { id: "d", title: "Standup", start: at(10), end: at(10, 30) },
+  ];
+  assert.equal(nextEvent(events, now)?.title, "Standup");
+  assert.equal(nextEvent(events, at(15)), null);
+  const w = widgetData({ today: null, pick: null, events, unsorted: 2, queued: 0, now });
+  assert.deepEqual(w.event, { title: "Standup", when: "Now" });
+  assert.deepEqual(widgetData({ today: null, pick: null, events, unsorted: 0, queued: 0, now: at(11) }).event, { title: "Lunch", when: "13:00" });
+  assert.equal(w.unsorted, 2);
+  assert.equal(w.next, null);
+});
+
+test("widget: a today pick beats the first focus item", () => {
+  const now = new Date(2026, 11, 11, 9);
+  const item = (title: string) => ({ title, pillar: "joy", due_date: "2026-12-11", remind_at: null, event_start: null });
+  const today = { focusItems: [item("Write")], due: [item("A"), item("B"), item("C"), item("D")] };
+  const base = { today, events: [], unsorted: 0, queued: 1, now };
+  assert.deepEqual(widgetData({ ...base, pick: null }).next, { title: "Write", why: "focus", pillar: "joy" });
+  assert.deepEqual(widgetData({ ...base, pick: { item: { title: "Call mom", pillar: null }, why: "10 min free" } }).next,
+    { title: "Call mom", why: "10 min free", pillar: null });
+  assert.deepEqual(widgetData({ ...base, pick: null }).due.map((d) => d.when), ["Today", "Today", "Today"]);
 });

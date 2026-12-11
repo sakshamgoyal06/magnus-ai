@@ -300,7 +300,7 @@ function Done({ status, user }: { status: Status_ | null; user: User | null }) {
       </Card>
       <Card>
         <H3>Add the widget</H3>
-        <Muted>Long-press your home screen → Widgets → LifeOS. The capture widget opens straight to the mic.</Muted>
+        <Muted>Long-press your home screen → Widgets → LifeOS. Talk, type or snap from the home screen without opening the app.</Muted>
       </Card>
       <Button title="Open Today" onPress={() => void finish()} />
     </View>

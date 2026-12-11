@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backoffMs, blocksQueue, failCause, failMessage, multipartBody, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId, nextEvent, widgetData } from "./logic.ts";
+import { backoffMs, blocksQueue, failCause, failMessage, multipartBody, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId, nextEvent, widgetData, widgetFlash, parseQuick } from "./logic.ts";
 
 test("pomodoro: short breaks, long break after 4 focus rounds", () => {
   assert.deepEqual(nextRound("focus", 1), { kind: "short_break", minutes: 5 });
@@ -128,4 +128,22 @@ test("widget: a today pick beats the first focus item", () => {
   assert.deepEqual(widgetData({ ...base, pick: { item: { title: "Call mom", pillar: null }, why: "10 min free" } }).next,
     { title: "Call mom", why: "10 min free", pillar: null });
   assert.deepEqual(widgetData({ ...base, pick: null }).due.map((d) => d.when), ["Today", "Today", "Today"]);
+});
+
+test("widget capture: what comes back from the sheet or camera", () => {
+  assert.deepEqual(parseQuick({ kind: "voice", text: "  kal 6 baje mummy ko call  " }), { kind: "voice", text: "kal 6 baje mummy ko call", imageUri: null });
+  assert.deepEqual(parseQuick({ kind: "photo", imageUri: "file:///data/user/0/x/cache/quick/p.jpg" }), { kind: "photo", text: null, imageUri: "file:///data/user/0/x/cache/quick/p.jpg" });
+  assert.equal(parseQuick({ kind: "text", text: "   " }), null);
+  assert.equal(parseQuick({ kind: "photo", imageUri: "content://evil/x" }), null);
+  assert.equal(parseQuick({ kind: "share", text: "hi" }), null);
+  assert.equal(parseQuick(undefined), null);
+});
+
+test("widget capture: what the widget shows for 5 seconds", () => {
+  const item = { title: "Past Lives" };
+  assert.equal(widgetFlash("x", { state: "sent", reply: null }, { reply: "Added to Watch.", cards: [] }).reply, "Added to Watch.");
+  assert.equal(widgetFlash("x", { state: "sent", reply: null }, { reply: null, cards: [{ kind: "saved", item }] }).reply, "Filed: Past Lives");
+  assert.equal(widgetFlash("x", { state: "queued", reply: "offline" }, null).state, "queued");
+  assert.deepEqual(widgetFlash("x", { state: "failed", reply: "Too big" }, null), { state: "failed", said: "x", reply: "Too big" });
+  assert.match(widgetFlash("x", { state: "sending", reply: null }, null).reply, /in Chat/);
 });

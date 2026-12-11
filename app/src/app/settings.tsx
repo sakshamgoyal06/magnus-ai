@@ -160,7 +160,7 @@ export default function Settings() {
         <Body>LifeOS {Constants.expoConfig?.version ?? ""}</Body>
         <Pressable onPress={() => void Linking.openSettings()}><Muted style={{ textDecorationLine: "underline" }}>Android app settings and permissions</Muted></Pressable>
         <Label>Widgets</Label>
-        <Muted>Long-press the home screen → Widgets → LifeOS: a capture bar and a Today card.</Muted>
+        <Muted>Long-press the home screen → Widgets → LifeOS: a capture bar, a Talk to Magnus button and a Today card. Talking, typing or a photo from a widget goes straight to Magnus without opening the app.</Muted>
       </Card>
     </Screen>
   );

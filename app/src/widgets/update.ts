@@ -1,11 +1,16 @@
-import { requestWidgetUpdate } from "react-native-android-widget";
+import { requestWidgetUpdate, type WidgetInfo } from "react-native-android-widget";
 import { api, getConnection, setConnection } from "../lib/api";
 import { todaysEvents } from "../lib/calendar";
 import { getKv, outboxCount, setKv } from "../lib/db";
 import { widgetData, ymd, type WidgetData } from "../lib/logic";
 import { loadConnection } from "../lib/settings";
 import type { Item, Today, WhatNowPick } from "../lib/types";
-import { TodayWidget } from "./widgets";
+import { TodayWidget, type Place, type WidgetName } from "./widgets";
+
+/** Where a widget sits, for its capture links: name, id and the voice language picked in the app. */
+export function place(info: Pick<WidgetInfo, "widgetName" | "widgetId" | "height">): Place {
+  return { name: info.widgetName as WidgetName, id: info.widgetId, height: info.height, lang: getKv<string>("voice.lang") ?? "en-IN" };
+}
 
 /** The last What now? pick, only if it was made today (yesterday's pick is stale on the home screen). */
 export function todaysPick(now = new Date()): WhatNowPick | null {
@@ -24,7 +29,7 @@ async function build(today: Today | null, unsorted: { items: Item[] } | null, no
 async function render(data: WidgetData) {
   setKv("widget", data);
   try {
-    await requestWidgetUpdate({ widgetName: "Today", renderWidget: () => TodayWidget(data) });
+    await requestWidgetUpdate({ widgetName: "Today", renderWidget: (info) => TodayWidget(data, place(info)) });
   } catch { /* no widget placed */ }
 }
 
@@ -34,8 +39,9 @@ export async function updateTodayWidget(today: Today | null = getKv<Today>("toda
 }
 
 /**
- * Runs with the app closed (widget added, resized, or the 30-minute refresh): fetch Today and the Unsorted
- * tray from the server, fall back to the cache when offline, and read the phone calendar for the next event.
+ * Runs with the app closed (widget added, resized, the 30-minute refresh, after a widget capture): fetch
+ * Today and the Unsorted tray from the server, fall back to the cache when offline, and read the phone
+ * calendar for the next event.
  */
 export async function fetchTodayWidget(): Promise<WidgetData> {
   if (!getConnection()) setConnection(await loadConnection());
@@ -51,4 +57,9 @@ export async function fetchTodayWidget(): Promise<WidgetData> {
   const data = await build(today, unsorted, now);
   setKv("widget", data);
   return data;
+}
+
+/** Redraw every Today widget with fresh data (after a capture from any widget changed the day). */
+export async function refreshTodayWidgets() {
+  await render(await fetchTodayWidget());
 }

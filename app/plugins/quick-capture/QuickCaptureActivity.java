@@ -63,11 +63,13 @@ public class QuickCaptureActivity extends Activity {
     private SpeechRecognizer recognizer;
     private final StringBuilder finals = new StringBuilder();
     private String partial = "";
-    private boolean listening = false, sending = false;
+    private boolean listening = false, sending = false, editing = false;
     private long startedAt;
     private final Handler main = new Handler(Looper.getMainLooper());
 
-    private TextView title, words;
+    private TextView title;
+    /** Voice: the words heard so far. Tap them to stop listening and fix them before sending. */
+    private EditText words;
     private EditText input;
 
     @Override
@@ -112,7 +114,7 @@ public class QuickCaptureActivity extends Activity {
         boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
         if (code == ASK_MIC) {
             if (ok) startListening();
-            else title.setText("LifeOS needs the microphone. Allow it in Settings, or type instead.");
+            else { startEditing(); title.setText("No microphone access. Type it instead, or allow the mic in Settings."); }
         } else if (code == ASK_CAMERA) {
             if (ok) startPhoto(); else finish();
         }
@@ -197,14 +199,32 @@ public class QuickCaptureActivity extends Activity {
 
         if (mode.equals("voice")) {
             title.setText("Starting the mic…");
-            words = new TextView(this);
+            words = new EditText(this);
             words.setTextSize(19);
             words.setTextColor(INK);
             words.setMinHeight(dp(64));
             words.setPadding(0, dp(10), 0, dp(14));
+            words.setBackground(null);
             words.setHint("Say it in English, Hindi or both");
             words.setHintTextColor(MUTED);
+            words.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            words.setMaxLines(8);
+            // Touching the words stops the mic and opens the keyboard to fix them (Google mishears names).
+            words.setOnTouchListener((v, e) -> {
+                if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) startEditing();
+                return false;
+            });
             card.addView(words);
+            TextView hint = new TextView(this);
+            hint.setText("Tap the words to edit them");
+            hint.setTextSize(12);
+            hint.setTextColor(MUTED);
+            hint.setPadding(0, 0, 0, dp(10));
+            card.addView(hint);
+            // Hold focus on the card so the keyboard stays down until the words are tapped.
+            card.setFocusableInTouchMode(true);
+            card.requestFocus();
+            getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         } else {
             title.setText("Tell Magnus");
             input = new EditText(this);
@@ -263,6 +283,7 @@ public class QuickCaptureActivity extends Activity {
             deliver("text", text, null);
             return;
         }
+        if (editing) { sendVoice(); return; }
         // Voice: stop, let the recognizer hand over the last words, then send. Don't wait more than 1.5 s.
         if (sending) return;
         sending = true;
@@ -277,7 +298,7 @@ public class QuickCaptureActivity extends Activity {
 
     private void sendVoice() {
         if (delivered) return;
-        String text = said();
+        String text = editing ? words.getText().toString().trim() : said();
         stopRecognizer();
         if (text.isEmpty()) { finish(); return; }
         deliver("voice", text, null);
@@ -291,7 +312,8 @@ public class QuickCaptureActivity extends Activity {
     // ---------- voice ----------
     private void startListening() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            title.setText("Speech recognition isn't available on this phone. Type instead.");
+            startEditing();
+            title.setText("Speech recognition isn't available on this phone. Type it instead.");
             return;
         }
         if (recognizer == null) {
@@ -313,6 +335,24 @@ public class QuickCaptureActivity extends Activity {
         recognizer.startListening(i);
     }
 
+    /** Stop listening and let the words be fixed by hand. Send sends what's in the box. */
+    private void startEditing() {
+        if (editing || sending) return;
+        editing = true;
+        commitPartial();
+        stopRecognizer();
+        String text = said();
+        words.setText(text);
+        words.setSelection(text.length());
+        title.setText("Fix the words, then tap Send");
+        title.setTextColor(MUTED);
+        words.requestFocus();
+        main.postDelayed(() -> {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(words, InputMethodManager.SHOW_IMPLICIT);
+        }, 100);
+    }
+
     /** Android stops listening after a pause. Until Send or Cancel, start again and keep the words. */
     private void keepListening() {
         listening = false;
@@ -321,7 +361,7 @@ public class QuickCaptureActivity extends Activity {
             title.setText("Tap Send, or Cancel");
             return;
         }
-        main.postDelayed(() -> { if (!sending && !isFinishing()) startListening(); }, 150);
+        main.postDelayed(() -> { if (!sending && !editing && !isFinishing()) startListening(); }, 150);
     }
 
     private void commitPartial() {
@@ -332,7 +372,7 @@ public class QuickCaptureActivity extends Activity {
 
     private final RecognitionListener listener = new RecognitionListener() {
         @Override public void onReadyForSpeech(Bundle params) {
-            if (sending) return;
+            if (sending || editing) return;
             title.setText("● Listening… tap Send when you're done");
             title.setTextColor(LIVE);
         }
@@ -343,12 +383,14 @@ public class QuickCaptureActivity extends Activity {
         @Override public void onEvent(int eventType, Bundle params) { }
 
         @Override public void onPartialResults(Bundle b) {
+            if (editing) return;
             ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
             if (r != null && !r.isEmpty() && !r.get(0).trim().isEmpty()) partial = r.get(0);
             words.setText(said());
         }
 
         @Override public void onResults(Bundle b) {
+            if (editing) return;
             ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
             // Google sometimes sends an empty final for words it already showed as partial: keep the partial.
             if (r != null && !r.isEmpty() && !r.get(0).trim().isEmpty()) partial = r.get(0);
@@ -358,6 +400,7 @@ public class QuickCaptureActivity extends Activity {
         }
 
         @Override public void onError(int error) {
+            if (editing) return;
             commitPartial();
             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                 listening = false;

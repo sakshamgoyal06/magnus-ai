@@ -20,6 +20,8 @@ export interface Flash {
   state: "sending" | "reply" | "queued" | "failed";
   said: string | null;
   reply: string | null;
+  /** The one thing Magnus filed, for the Edit button. */
+  itemId?: string | null;
 }
 
 /** Capture without opening LifeOS: QuickCaptureActivity (plugins/quick-capture) shows a small sheet or the camera. */
@@ -38,17 +40,29 @@ function Chip({ label, uri, p }: { label: string; uri: string; p: Palette }) {
   );
 }
 
-/** What the widget shows while a capture goes out and when Magnus answers. Tapping it opens Chat. */
+/**
+ * What the widget shows while a capture goes out and when Magnus answers. Edit opens what he filed (or Chat,
+ * where every card has Edit, Move and Undo); tapping the rest opens Chat.
+ */
 function FlashBody({ f, p, lines, padding = 14 }: { f: Flash; p: Palette; lines: number; padding?: number }) {
   const head = f.state === "sending" ? "Sending to Magnus…" : f.state === "queued" ? "Saved on the phone" : f.state === "failed" ? "Didn't go through" : "Magnus";
   const body = f.state === "sending" ? f.said ?? "" : f.reply ?? "";
+  const edit = f.state === "sending" ? null : f.itemId ? `lifeos://item/${f.itemId}` : "lifeos://chat";
   return (
     <FlexWidget
       clickAction="OPEN_URI" clickActionData={{ uri: "lifeos://chat" }}
-      style={{ height: "match_parent", width: "match_parent", padding, backgroundColor: p.surface, borderRadius: 22, flexDirection: "column", justifyContent: "center", flexGap: 2 }}
+      style={{ height: "match_parent", width: "match_parent", padding, backgroundColor: p.surface, borderRadius: 22, flexDirection: "row", alignItems: "center", flexGap: 8 }}
     >
-      <TextWidget text={head} maxLines={1} style={{ fontSize: 11, color: f.state === "failed" ? p.critical : p.action, fontFamily: FONT, letterSpacing: 0.06 }} />
-      <TextWidget text={body} maxLines={Math.max(1, lines)} truncate="END" style={{ fontSize: 14, color: f.state === "sending" ? p.muted : p.ink, fontFamily: FONT }} />
+      <FlexWidget style={{ flex: 1, height: "match_parent", flexDirection: "column", justifyContent: "center", flexGap: 2 }}>
+        <TextWidget text={head} maxLines={1} style={{ fontSize: 11, color: f.state === "failed" ? p.critical : p.action, fontFamily: FONT, letterSpacing: 0.06 }} />
+        <TextWidget text={body} maxLines={Math.max(1, lines)} truncate="END" style={{ fontSize: 14, color: f.state === "sending" ? p.muted : p.ink, fontFamily: FONT }} />
+      </FlexWidget>
+      {edit ? (
+        <FlexWidget clickAction="OPEN_URI" clickActionData={{ uri: edit }}
+          style={{ backgroundColor: p.sunk, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6 }}>
+          <TextWidget text="Edit" style={{ fontSize: 13, color: p.ink, fontFamily: FONT }} />
+        </FlexWidget>
+      ) : null}
     </FlexWidget>
   );
 }

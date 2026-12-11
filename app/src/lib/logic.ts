@@ -276,12 +276,13 @@ export function widgetData(input: {
 export function widgetFlash(
   said: string | null,
   me: { state: string; reply: string | null } | null,
-  answer: { reply: string | null; cards: { kind: string; item?: { title: string } }[] } | null,
-): { state: "reply" | "queued" | "failed"; said: string | null; reply: string } {
+  answer: { reply: string | null; cards: { kind: string; item?: { id: string; title: string } }[] } | null,
+): { state: "reply" | "queued" | "failed"; said: string | null; reply: string; itemId?: string | null } {
   if (answer) {
-    const filed = answer.cards.flatMap((c) => (c.item && (c.kind === "saved" || c.kind === "moved" || c.kind === "updated") ? [c.item.title] : []));
-    const reply = answer.reply?.trim() || (filed.length ? `Filed: ${filed.join(", ")}` : "Got it.");
-    return { state: "reply", said, reply };
+    const filed = answer.cards.flatMap((c) => (c.item && (c.kind === "saved" || c.kind === "moved" || c.kind === "updated") ? [c.item] : []));
+    const reply = answer.reply?.trim() || (filed.length ? `Filed: ${filed.map((i) => i.title).join(", ")}` : "Got it.");
+    // One thing filed: the widget's Edit opens it. Several: Edit opens Chat, where each has its card.
+    return { state: "reply", said, reply, itemId: filed.length === 1 ? filed[0].id : null };
   }
   if (me?.state === "failed") return { state: "failed", said, reply: me.reply ?? "Open LifeOS to see why." };
   if (me?.state === "queued") return { state: "queued", said, reply: "It sends when you're back online. It's in Chat." };

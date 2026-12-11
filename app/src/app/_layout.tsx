@@ -11,7 +11,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { getConnection, setConnection, setUnauthorizedHandler } from "../lib/api";
 import { account, cachedUser, onUnauthorized } from "../lib/auth";
-import { onboardingDone } from "../lib/onboarding";
+import { markOnboardingDone, onboardingDone } from "../lib/onboarding";
 import { handleReminderAction } from "../lib/background";
 import { pullGoalChecks, registerGoalCheckTask } from "../lib/goalChecks";
 import { emit, on } from "../lib/bus";
@@ -75,7 +75,7 @@ function App() {
   }, []);
 
   // First screen: sign-in until there is an account on this phone, then the new-user setup until it's done.
-  // An owner-token connection (the hidden override) has no cached user and counts as set up.
+  // An owner-token connection (the hidden override) has no cached user: the local flag decides.
   const startChecked = useRef(false);
   useEffect(() => {
     if (!ready) return;
@@ -83,7 +83,11 @@ function App() {
     startChecked.current = true;
     const u = cachedUser();
     if (!connected && !first && router.canDismiss()) router.dismissAll(); // signed out from a pushed screen like Settings
-    if (!connected || (first && (!onboardingDone() || (u && !u.onboarded)))) router.replace("/onboarding");
+    // A Google account that finished setup (on this phone or another) is set up: the server's word wins, so a
+    // missing local flag (an update, cleared storage, a cold start from a widget) doesn't drop you into setup.
+    const needsSetup = u ? !u.onboarded : !onboardingDone();
+    if (u?.onboarded && !onboardingDone()) markOnboardingDone();
+    if (!connected || (first && needsSetup)) router.replace("/onboarding");
   }, [ready, connected]);
 
   // Back online or back in the app: send what's queued, pull what changed.

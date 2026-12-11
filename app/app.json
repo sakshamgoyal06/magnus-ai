@@ -115,7 +115,7 @@
             {
               "name": "Capture",
               "label": "LifeOS capture",
-              "description": "Type, talk or snap a photo into LifeOS",
+              "description": "Type, talk or snap a photo into LifeOS without opening it",
               "minWidth": "250dp",
               "minHeight": "50dp",
               "targetCellWidth": 4,
@@ -135,6 +135,18 @@
               "resizeMode": "horizontal|vertical",
               "previewImage": "./assets/widget-preview.png",
               "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "Mic",
+              "label": "Talk to Magnus",
+              "description": "One tap to talk. Magnus's answer shows here for a few seconds",
+              "minWidth": "110dp",
+              "minHeight": "50dp",
+              "targetCellWidth": 2,
+              "targetCellHeight": 1,
+              "resizeMode": "horizontal|vertical",
+              "previewImage": "./assets/widget-preview.png",
+              "updatePeriodMillis": 0
             }
           ]
         }
@@ -149,7 +161,8 @@
           ]
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "./plugins/withQuickCapture"
     ],
     "experiments": {
       "typedRoutes": false

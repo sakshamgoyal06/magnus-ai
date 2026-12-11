@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Photos taken from the home-screen widget, before LifeOS copies them into its outbox. -->
+<paths>
+    <cache-path name="quick" path="quick/" />
+</paths>

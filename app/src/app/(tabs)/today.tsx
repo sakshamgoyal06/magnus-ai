@@ -11,7 +11,6 @@ import { ProfileButton } from "../../components/ProfileButton";
 import { markDone } from "../../lib/actions";
 import { api } from "../../lib/api";
 import { todaysEvents, type CalEvent } from "../../lib/calendar";
-import { getKv } from "../../lib/db";
 import { journalApi, type Reflection } from "../../lib/journal";
 import { useCached, useNow } from "../../lib/hooks";
 import { conflicts, dayModeCopy, greeting, hhmm, minutesFree } from "../../lib/logic";
@@ -29,7 +28,7 @@ export default function Today() {
   const reflection = useCached<{ reflection: Reflection | null }>("journal.reflection", () => journalApi.reflection(), ["journal"]);
 
   useEffect(() => { void todaysEvents(now).then(setEvents).catch(() => setEvents([])); }, [now.getHours(), data?.today]);
-  useEffect(() => { if (data) void updateTodayWidget(data, getKv("whatNow.last")); }, [data]);
+  useEffect(() => { if (data) void updateTodayWidget(data); }, [data]);
 
   const day = season.data?.season?.day ?? { workEnd: "19:00", shutdown: "21:30" };
   const dayEnd = new Date(now); const [eh, em] = (day.shutdown ?? "21:30").split(":").map(Number); dayEnd.setHours(eh ?? 21, em ?? 30, 0, 0);

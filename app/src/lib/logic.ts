@@ -230,3 +230,73 @@ export function multipartBody(parts: MultipartPart[], boundary: string): Uint8Ar
   for (const c of chunks) { out.set(c, at); at += c.length; }
   return out;
 }
+
+/** The calendar event happening now, or the next one today. All-day events are skipped: they'd always win. */
+export function nextEvent<T extends Span>(events: T[], now: Date): T | null {
+  return events.filter((e) => !e.allDay && e.end > now).sort((a, b) => a.start.getTime() - b.start.getTime())[0] ?? null;
+}
+
+/** What the home-screen Today widget shows. Built from the phone's cache plus whatever was fetched fresh. */
+export interface WidgetData {
+  next: { title: string; why: string; pillar: string | null } | null;
+  due: { title: string; when: string | null }[];
+  /** The calendar event on now or next today, e.g. { when: "Now", title: "Standup" }. Missing on data from 0.4.0. */
+  event?: { title: string; when: string } | null;
+  /** Things waiting in the Unsorted tray. Missing on data from 0.4.0. */
+  unsorted?: number;
+  queued: number;
+  updatedAt: string;
+}
+
+type WidgetItem = { title: string; pillar: string | null; due_date: string | null; remind_at: string | null; event_start: string | null };
+export function widgetData(input: {
+  today: { focusItems: WidgetItem[]; due: WidgetItem[] } | null;
+  /** The last "What now?" pick, only if it was made today. */
+  pick: { item: { title: string; pillar: string | null }; why: string } | null;
+  events: Span[]; unsorted: number; queued: number; now: Date;
+}): WidgetData {
+  const { today, pick, now } = input;
+  const focus = today?.focusItems[0];
+  const ev = nextEvent(input.events, now);
+  return {
+    next: pick ? { title: pick.item.title, why: pick.why, pillar: pick.item.pillar }
+      : focus ? { title: focus.title, why: "focus", pillar: focus.pillar } : null,
+    due: (today?.due ?? []).slice(0, 3).map((i) => ({ title: i.title, when: whenLabel(i, now) })),
+    event: ev ? { title: ev.title, when: ev.start <= now ? "Now" : hhmm(ev.start) } : null,
+    unsorted: input.unsorted,
+    queued: input.queued,
+    updatedAt: now.toISOString(),
+  };
+}
+
+/**
+ * What a home-screen widget shows once a capture made from it has gone (or not): Magnus's reply, else what
+ * he filed, else why it's waiting. `me` is the person's chat row, `answer` Magnus's reply row.
+ */
+export function widgetFlash(
+  said: string | null,
+  me: { state: string; reply: string | null } | null,
+  answer: { reply: string | null; cards: { kind: string; item?: { title: string } }[] } | null,
+): { state: "reply" | "queued" | "failed"; said: string | null; reply: string } {
+  if (answer) {
+    const filed = answer.cards.flatMap((c) => (c.item && (c.kind === "saved" || c.kind === "moved" || c.kind === "updated") ? [c.item.title] : []));
+    const reply = answer.reply?.trim() || (filed.length ? `Filed: ${filed.join(", ")}` : "Got it.");
+    return { state: "reply", said, reply };
+  }
+  if (me?.state === "failed") return { state: "failed", said, reply: me.reply ?? "Open LifeOS to see why." };
+  if (me?.state === "queued") return { state: "queued", said, reply: "It sends when you're back online. It's in Chat." };
+  return { state: "reply", said, reply: "Sent. Magnus's answer will be in Chat." };
+}
+
+/** What QuickCaptureActivity hands back to the widget (app/plugins/quick-capture/QuickCaptureActivity.java). */
+export interface QuickCapture { kind: "voice" | "text" | "photo"; text?: string | null; imageUri?: string | null }
+
+export function parseQuick(data: Record<string, unknown> | undefined): QuickCapture | null {
+  const kind = data?.kind;
+  if (kind !== "voice" && kind !== "text" && kind !== "photo") return null;
+  const text = typeof data?.text === "string" && data.text.trim() ? data.text.trim() : null;
+  const imageUri = typeof data?.imageUri === "string" && data.imageUri.startsWith("file://") ? data.imageUri : null;
+  if (!text && !imageUri) return null;
+  return { kind, text, imageUri };
+}
+

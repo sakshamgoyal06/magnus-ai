@@ -5,7 +5,7 @@ import { deleteLesson, recentLessons } from "../domain/lessons.js";
 import { archiveList, createList, LIST_TEMPLATES, listSummaries, mergeList, updateList } from "../domain/lists.js";
 import { moveItem, unsorted } from "../domain/organize.js";
 import {
-  createPerson, deletePerson, getPerson, listPeople, listView, peopleFor, PERSON_ROLES, resolvePerson, tagPerson, untagPerson, updatePerson,
+  createPerson, deletePerson, getPerson, mergePeople, listPeople, listView, peopleFor, PERSON_ROLES, resolvePerson, tagPerson, untagPerson, updatePerson,
 } from "../domain/people.js";
 import { searchItems } from "../domain/search.js";
 import { getItem } from "../domain/items.js";
@@ -129,6 +129,14 @@ export function organizeRoutes(r: Router, h: Handler, { db, today }: OrganizeRou
   }));
 
   r.delete("/people/:id", h(async (req, res) => { res.json({ ok: await deletePerson(db, String(req.params.id)) }); }));
+
+  // "Same person as...": this one folds into the other and becomes one of their nicknames.
+  r.post("/people/:id/merge", h(async (req, res) => {
+    const b = z.object({ into: z.string().uuid() }).parse(req.body);
+    const p = await mergePeople(db, String(req.params.id), b.into);
+    if (!p) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(p);
+  }));
 
   // ---------- search, and what Magnus learned ----------
   r.get("/search", h(async (req, res) => {

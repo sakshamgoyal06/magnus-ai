@@ -1,7 +1,10 @@
 /**
  * Score the capture router on a labelled set of real captures, before a router change ships.
  *
- *   ANTHROPIC_API_KEY=... npx tsx src/scripts/evalRouter.ts /path/to/cases.jsonl [--smart] [--only id1,id2]
+ *   ANTHROPIC_API_KEY=... npx tsx src/scripts/evalRouter.ts /path/to/cases.jsonl [--smart] [--only id1,id2] [--quiet] [--min 90]
+ *
+ * --quiet prints no case ids, words or replies (for CI logs, which are public on a public repository).
+ * --min N exits with an error when "things right" is below N percent.
  *
  * The cases file holds a person's own words, so it never lives in this public repository (keep it in the
  * private project folder). One JSON object per line:
@@ -67,6 +70,8 @@ export function score(expect: Expect[], did: { kind: string; list: string | null
 async function main() {
   const [file, ...flags] = process.argv.slice(2);
   if (!file) throw new Error("Usage: evalRouter.ts cases.jsonl [--smart] [--only id1,id2]");
+  const quiet = flags.includes("--quiet");
+  const min = flags.includes("--min") ? Number(flags[flags.indexOf("--min") + 1]) : null;
   const only = flags.includes("--only") ? new Set(flags[flags.indexOf("--only") + 1]!.split(",")) : null;
   const model = flags.includes("--smart") ? process.env.LIFEOS_MODEL_SMART ?? "claude-sonnet-5-5" : process.env.LIFEOS_MODEL_FAST ?? "claude-haiku-5-5";
   const brain = new ClaudeBrain({ apiKey: process.env.ANTHROPIC_API_KEY, model, effort: "low" });
@@ -75,7 +80,9 @@ async function main() {
 
   const starters = LISTS.map((slug) => ({ slug, name: STARTERS[slug].name, description: STARTERS[slug].description }));
   let right = 0, wanted = 0, exact = 0, noise = 0;
+  let k = 0;
   for (const c of cases) {
+    k++;
     const input: BrainInput = {
       text: c.text, images: [], sharedUrl: null, sharedApp: null,
       now: "Thursday 10 December 2026, 6:00 PM", today: "2026-12-10", timeZone: "Asia/Kolkata",
@@ -88,9 +95,17 @@ async function main() {
     const w = c.expect.filter((e) => e.kind !== "talk").length;
     right += s.right; wanted += w; noise += s.extra; if (s.exact) exact++;
     const fmt = (x: { kind: string; list?: string | null }) => x.list ? `${x.kind}@${x.list}` : x.kind;
+    // Kinds only: list names are the person's own words too.
+    if (quiet) { console.log(`${s.exact ? "ok  " : "MISS"} case ${k}: want ${c.expect.map((x) => x.kind).join(", ") || "-"} | did ${did.map((x) => x.kind).join(", ") || "-"}`); continue; }
     console.log(`${s.exact ? "ok  " : "MISS"} ${c.id}\n     want ${c.expect.map(fmt).join(", ") || "-"}\n     did  ${did.map(fmt).join(", ") || "-"}${out.reply ? `\n     said ${out.reply.slice(0, 140).replace(/\n/g, " ")}` : ""}`);
   }
   const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "-");
+  const thingsPct = wanted ? (right / wanted) * 100 : 100;
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    const { appendFileSync } = await import("node:fs");
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Router eval (${model})\n\n| things right | cases right | noise |\n| --- | --- | --- |\n| ${right}/${wanted} (${pct(right, wanted)}) | ${exact}/${cases.length} (${pct(exact, cases.length)}) | ${noise} |\n`);
+  }
+  if (min != null && thingsPct < min) process.exitCode = 1;
   console.log(`\n${model}: things right ${right}/${wanted} (${pct(right, wanted)}), cases right ${exact}/${cases.length} (${pct(exact, cases.length)}), noise ${noise}`);
 }
 

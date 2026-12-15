@@ -1,0 +1,44 @@
+name: router-eval
+
+# Scores the capture router on the private labelled set (stored as the ROUTER_EVAL_CASES secret,
+# never in this public repository). Logs show only counts and kinds, no words.
+on:
+  workflow_dispatch:
+    inputs:
+      smart:
+        description: "Score the smart model (Sonnet) instead of Haiku"
+        type: boolean
+        default: false
+  pull_request:
+    paths: ["server/src/ai/**", "server/src/domain/organize.ts", "server/src/domain/captures.ts", "server/src/scripts/evalRouter.ts"]
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    # Forks never get the secrets; skip there instead of failing.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    defaults:
+      run:
+        working-directory: server
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ROUTER_EVAL_CASES: ${{ secrets.ROUTER_EVAL_CASES }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - name: Write cases
+        run: |
+          if [ -z "$ROUTER_EVAL_CASES" ] || [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "ROUTER_EVAL_CASES or ANTHROPIC_API_KEY secret not set; skipping." >> "$GITHUB_STEP_SUMMARY"
+            echo "skip=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          printf '%s' "$ROUTER_EVAL_CASES" | base64 -d > "$RUNNER_TEMP/cases.jsonl"
+      - name: Score
+        if: env.skip != '1'
+        run: npx tsx src/scripts/evalRouter.ts "$RUNNER_TEMP/cases.jsonl" --quiet --min 75 ${{ inputs.smart && '--smart' || '' }}

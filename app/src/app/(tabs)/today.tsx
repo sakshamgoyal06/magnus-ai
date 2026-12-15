@@ -1,3 +1,4 @@
+import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
@@ -64,7 +65,11 @@ export default function Today() {
 
   const modeCopy = dayModeCopy(data.dayMode);
   const nonNeg = season.data?.season?.non_negotiables ?? [];
-  const due = mvd ? data.due.slice(0, 3) : data.due;
+  // What slipped lives on Catch up, so Today only shows today (older servers send no overdue list).
+  const slipped = data.overdue ?? [];
+  const slippedIds = new Set(slipped.map((i) => i.id));
+  const todayDue = data.due.filter((i) => !slippedIds.has(i.id));
+  const due = mvd ? todayDue.slice(0, 3) : todayDue;
 
   return (
     <Screen inTabs refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
@@ -185,6 +190,15 @@ export default function Today() {
           }) : <Muted>Nothing else on the calendar today.</Muted>}
         </Card>
       </View>
+
+      {slipped.length ? (
+        <Card onPress={() => router.push("/catch-up")}>
+          <Row>
+            <Body style={{ flex: 1 }}>{slipped.length === 1 ? "1 thing slipped" : `${slipped.length} things slipped`}. Catch up in a minute.</Body>
+            <Feather name="chevron-right" size={18} color={t.ink} />
+          </Row>
+        </Card>
+      ) : null}
 
       <View style={{ gap: 6 }}>
         <H2>Due and reminders</H2>

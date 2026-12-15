@@ -383,6 +383,7 @@ export const api = {
     request<Person>("/v1/people", { method: "POST", json: b }),
   updatePerson: (id: string, b: { name?: string; aliases?: string[]; relation?: string | null; tastes?: string | null; birthday?: string | null; notes?: string | null }) =>
     request<Person>(`/v1/people/${id}`, { method: "PATCH", json: b }),
+  mergePerson: (id: string, into: string) => request<Person>(`/v1/people/${id}/merge`, { method: "POST", json: { into } }),
   deletePerson: (id: string) => request<{ ok: boolean }>(`/v1/people/${id}`, { method: "DELETE" }),
   search: (q: string) => request<{ items: Item[] }>(`/v1/search?q=${encodeURIComponent(q)}`),
   lessons: () => request<{ lessons: Lesson[] }>("/v1/lessons"),

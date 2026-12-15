@@ -2,9 +2,9 @@ import { requestWidgetUpdate, type WidgetInfo } from "react-native-android-widge
 import { api, getConnection, setConnection } from "../lib/api";
 import { todaysEvents } from "../lib/calendar";
 import { getKv, outboxCount, setKv } from "../lib/db";
-import { widgetData, ymd, type WidgetData } from "../lib/logic";
+import { pickIsStale, widgetData, widgetMinutesFree, ymd, type WidgetData } from "../lib/logic";
 import { loadConnection } from "../lib/settings";
-import type { Item, Today, WhatNowPick } from "../lib/types";
+import type { Item, Today, WhatNowPick, WhatNowResult } from "../lib/types";
 import { TodayWidget, type Place, type WidgetName } from "./widgets";
 
 /** Where a widget sits, for its capture links: name, id and the voice language picked in the app. */
@@ -16,14 +16,22 @@ export function place(info: Pick<WidgetInfo, "widgetName" | "widgetId" | "height
 export function todaysPick(now = new Date()): WhatNowPick | null {
   return getKv<string>("whatNow.day") === ymd(now) ? getKv<WhatNowPick>("whatNow.last") : null;
 }
-export function rememberPick(pick: WhatNowPick | null) {
-  setKv("whatNow.last", pick);
+/** Keep a pick for the widget, with its log row (so Do it / Not now on the widget teach What now too). */
+export function rememberPick(pick: WhatNowPick | null, logId: string | null = null, firstStep: string | null = null) {
+  setKv("whatNow.last", pick ? { ...pick, firstStep: firstStep ?? pick.firstStep ?? null } : null);
+  setKv("whatNow.logId", pick ? logId : null);
   setKv("whatNow.day", ymd(new Date()));
+  setKv("whatNow.at", new Date().toISOString());
 }
+const keep = (r: WhatNowResult) => rememberPick(r.pick, r.logId ?? null, r.firstStep ?? null);
 
-async function build(today: Today | null, unsorted: { items: Item[] } | null, now: Date): Promise<WidgetData> {
-  const events = await todaysEvents(now).catch(() => []);
-  return widgetData({ today, pick: todaysPick(now), events, unsorted: unsorted?.items.length ?? 0, queued: outboxCount(), now });
+async function build(today: Today | null, unsorted: { items: Item[] } | null, now: Date, events?: Awaited<ReturnType<typeof todaysEvents>>): Promise<WidgetData> {
+  const evs = events ?? (await todaysEvents(now).catch(() => []));
+  const pick = todaysPick(now);
+  return widgetData({
+    today, pick, logId: pick ? getKv<string>("whatNow.logId") : null,
+    events: evs, unsorted: unsorted?.items.length ?? 0, queued: outboxCount(), now,
+  });
 }
 
 async function render(data: WidgetData) {
@@ -54,9 +62,31 @@ export async function fetchTodayWidget(): Promise<WidgetData> {
       ? api.unsorted().then((u) => { setKv("unsorted", u); return u; }).catch(() => getKv<{ items: Item[] }>("unsorted"))
       : getKv<{ items: Item[] }>("unsorted"),
   ]);
-  const data = await build(today, unsorted, now);
+  const events = await todaysEvents(now).catch(() => []);
+  // A fresh pick only when there's none from today or it's over 3 hours old: the widget shouldn't reshuffle.
+  if (getConnection() && pickIsStale(getKv<string>("whatNow.day") === ymd(now) ? getKv<string>("whatNow.at") : null, now)) {
+    await api.whatNow({ minutesFree: widgetMinutesFree(events, now), notNow: [] }).then(keep).catch(() => {});
+  }
+  const data = await build(today, unsorted, now, events);
   setKv("widget", data);
   return data;
+}
+
+/**
+ * Not now, tapped on the widget (runs headless): tell What now, so the item rests for 3 hours and the
+ * skip is learned, then put the next pick on the widget.
+ */
+export async function notNowFromWidget(logId: string | null, itemId: string | null): Promise<WidgetData> {
+  if (!getConnection()) setConnection(await loadConnection());
+  const now = new Date();
+  if (getConnection()) {
+    if (logId) await api.whatNowAct(logId, "not_now").catch(() => {});
+    const events = await todaysEvents(now).catch(() => []);
+    await api.whatNow({ minutesFree: widgetMinutesFree(events, now), notNow: itemId ? [itemId] : [] })
+      .then(keep)
+      .catch(() => rememberPick(null));
+  }
+  return fetchTodayWidget();
 }
 
 /** Redraw every Today widget with fresh data (after a capture from any widget changed the day). */

@@ -2,7 +2,7 @@ import type { WidgetTaskHandlerProps } from "react-native-android-widget";
 import { getKv } from "../lib/db";
 import type { WidgetData } from "../lib/logic";
 import { parseQuick, sendQuick } from "./quick";
-import { fetchTodayWidget, place, refreshTodayWidgets } from "./update";
+import { fetchTodayWidget, notNowFromWidget, place, refreshTodayWidgets } from "./update";
 import { CaptureWidget, MicWidget, TodayWidget, type Flash } from "./widgets";
 
 /** How long Magnus's answer stays on the widget before it goes back to normal. */
@@ -22,6 +22,17 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
     else if (at.name === "Mic") props.renderWidget(MicWidget(at, flash));
     else if (at.name === "Today") props.renderWidget(TodayWidget(getKv<WidgetData>("widget"), at, flash));
   };
+
+  if (widgetAction === "WIDGET_CLICK" && props.clickAction === "NOT_NOW") {
+    // Not now on the One thing widget: rest that item, learn the skip, show the next pick.
+    const data = (props.clickActionData ?? {}) as { logId?: string | null; itemId?: string | null };
+    const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+    try {
+      const fresh = await notNowFromWidget(str(data.logId), str(data.itemId));
+      props.renderWidget(TodayWidget(fresh, at));
+    } catch { draw(null); }
+    return;
+  }
 
   if (widgetAction === "WIDGET_CLICK") {
     const q = props.clickAction === "QUICK_CAPTURE" ? parseQuick(props.clickActionData) : null;

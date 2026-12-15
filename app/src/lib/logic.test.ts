@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backoffMs, blocksQueue, failCause, failMessage, multipartBody, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId, nextEvent, widgetData, widgetFlash, parseQuick, pushToDay } from "./logic.ts";
+import { pickIsStale, catchUpCount, widgetMinutesFree, backoffMs, blocksQueue, failCause, failMessage, multipartBody, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId, nextEvent, widgetData, widgetFlash, parseQuick, pushToDay } from "./logic.ts";
 
 test("pomodoro: short breaks, long break after 4 focus rounds", () => {
   assert.deepEqual(nextRound("focus", 1), { kind: "short_break", minutes: 5 });
@@ -124,10 +124,39 @@ test("widget: a today pick beats the first focus item", () => {
   const item = (title: string) => ({ title, pillar: "joy", due_date: "2026-12-11", remind_at: null, event_start: null });
   const today = { focusItems: [item("Write")], due: [item("A"), item("B"), item("C"), item("D")] };
   const base = { today, events: [], unsorted: 0, queued: 1, now };
-  assert.deepEqual(widgetData({ ...base, pick: null }).next, { title: "Write", why: "focus", pillar: "joy" });
-  assert.deepEqual(widgetData({ ...base, pick: { item: { title: "Call mom", pillar: null }, why: "10 min free" } }).next,
-    { title: "Call mom", why: "10 min free", pillar: null });
+  assert.deepEqual(widgetData({ ...base, pick: null }).next, { title: "Write", why: "focus", pillar: "joy", firstStep: null, itemId: null, logId: null });
+  assert.deepEqual(widgetData({ ...base, pick: { item: { id: "i9", title: "Call mom", pillar: null }, why: "10 min free", firstStep: "Find her number" }, logId: "L1" }).next,
+    { title: "Call mom", why: "10 min free", pillar: null, firstStep: "Find her number", itemId: "i9", logId: "L1" });
   assert.deepEqual(widgetData({ ...base, pick: null }).due.map((d) => d.when), ["Today", "Today", "Today"]);
+});
+
+test("one thing widget: catch up count and overdue", () => {
+  const now = new Date(2026, 11, 15, 9);
+  const w = widgetData({ today: { focusItems: [], due: [], overdue: [{}, {}, {}] }, pick: null, events: [], unsorted: 2, queued: 0, now });
+  assert.equal(w.overdue, 3);
+  assert.equal(catchUpCount(w), 5);
+  assert.equal(catchUpCount({ unsorted: 1 }), 1);
+  assert.equal(catchUpCount(null), 0);
+});
+
+test("one thing widget: a pick stays put for 3 hours, never past today", () => {
+  const now = new Date(2026, 11, 15, 14);
+  assert.equal(pickIsStale(null, now), true);
+  assert.equal(pickIsStale("nonsense", now), true);
+  assert.equal(pickIsStale(new Date(2026, 11, 15, 12).toISOString(), now), false);
+  assert.equal(pickIsStale(new Date(2026, 11, 15, 10, 30).toISOString(), now), true);
+  assert.equal(pickIsStale(new Date(2026, 11, 14, 13).toISOString(), now), true);
+  assert.equal(pickIsStale(new Date(2026, 11, 16, 13).toISOString(), now), true);
+});
+
+test("one thing widget: free time until the next event", () => {
+  const now = new Date(2026, 11, 15, 9);
+  const ev = (h: number, m = 0) => ({ id: String(h), title: "x", start: new Date(2026, 11, 15, h, m), end: new Date(2026, 11, 15, h + 1, m) });
+  assert.equal(widgetMinutesFree([ev(10)], now), 60);
+  assert.equal(widgetMinutesFree([ev(9, 5)], now), 10);
+  assert.equal(widgetMinutesFree([ev(8, 30)], now), 10);
+  assert.equal(widgetMinutesFree([], now), null);
+  assert.equal(widgetMinutesFree([], new Date(2026, 11, 15, 23)), 60);
 });
 
 test("widget capture: what comes back from the sheet or camera", () => {

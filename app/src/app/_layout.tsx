@@ -141,6 +141,7 @@ function App() {
         <Stack.Screen name="item/[id]" />
         <Stack.Screen name="list/[list]" />
         <Stack.Screen name="focus" options={{ presentation: "fullScreenModal" }} />
+        <Stack.Screen name="start" options={{ animation: "none" }} />
         <Stack.Screen name="what-now" options={{ presentation: "transparentModal", animation: "fade" }} />
         <Stack.Screen name="joy" options={{ presentation: "transparentModal", animation: "fade" }} />
         <Stack.Screen name="review" options={{ animation: "none" }} />

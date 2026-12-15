@@ -3,56 +3,51 @@ import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
 import { ItemRow } from "../../components/ItemRow";
-import { ReflectionCard } from "../../components/Journal";
-import { SpendsCard } from "../../components/SpendsCard";
-import { UnsortedTray } from "../../components/UnsortedTray";
-import { JournalCandidates } from "../../components/JournalCandidates";
-import { Big, Body, Button, Card, H1, H2, H3, Label, Mono, Muted, PillarDot, Row, Screen } from "../../components/ui";
+import { Body, Button, Card, H1, H2, H3, Label, Mono, Muted, PillarDot, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { markDone } from "../../lib/actions";
 import { api } from "../../lib/api";
-import { todaysEvents, type CalEvent } from "../../lib/calendar";
-import { journalApi, type Reflection } from "../../lib/journal";
+import { eventsBetween, type CalEvent } from "../../lib/calendar";
 import { useCached, useNow } from "../../lib/hooks";
-import { conflicts, dayModeCopy, greeting, hhmm, minutesFree } from "../../lib/logic";
+import { addDaysYmd, conflicts, dayModeCopy, greeting, hhmm, minutesFree, ymd } from "../../lib/logic";
 import { call } from "../../lib/sync";
 import { font, PILLAR_LABEL, useTheme } from "../../lib/theme";
-import type { Season, Today as TodayT } from "../../lib/types";
+import type { Item, Season, Today as TodayT, Week } from "../../lib/types";
 import { updateTodayWidget } from "../../widgets/update";
 
+/** After this hour the evening link reads "Close the day" instead of sitting quietly at the bottom. */
+const EVENING = 20;
+
+/** When an item happens today, for ordering it among calendar events. Untimed items sort last. */
+function itemAt(i: Item): Date | null {
+  const s = i.event_start ?? i.remind_at;
+  return s ? new Date(s) : null;
+}
+
+type Row_ = { key: string; at: Date | null; event?: CalEvent; item?: Item; clash?: boolean };
+
+/**
+ * Today, in at most five blocks and in the order you need them: what slipped (only if anything did),
+ * now and next (calendar and due things in one timeline), focus, coming up this week, then a short
+ * row of tools. Everything else lives one tap away.
+ */
 export default function Today() {
   const t = useTheme();
   const now = useNow(60_000);
   const { data, loading, offline, refresh, setData } = useCached<TodayT>("today", () => api.today(), ["today"]);
   const season = useCached<{ season: Season | null }>("seasonWrap", () => api.season());
+  const week = useCached<Week>("week", () => api.week(), ["items", "week"]);
+  const unsorted = useCached<{ items: Item[] }>("unsorted", () => api.unsorted(), ["items", "today"]);
   const [events, setEvents] = useState<CalEvent[]>([]);
-  const reflection = useCached<{ reflection: Reflection | null }>("journal.reflection", () => journalApi.reflection(), ["journal"]);
+  const [showWeek, setShowWeek] = useState(false);
 
-  useEffect(() => { void todaysEvents(now).then(setEvents).catch(() => setEvents([])); }, [now.getHours(), data?.today]);
+  // Today plus the next six days in one read; Today's timeline takes today's part.
+  useEffect(() => {
+    const s = new Date(now); s.setHours(0, 0, 0, 0);
+    const e = new Date(s); e.setDate(e.getDate() + 7);
+    void eventsBetween(s, e).then(setEvents).catch(() => setEvents([]));
+  }, [now.getHours(), data?.today]);
   useEffect(() => { if (data) void updateTodayWidget(data); }, [data]);
-
-  const day = season.data?.season?.day ?? { workEnd: "19:00", shutdown: "21:30" };
-  const dayEnd = new Date(now); const [eh, em] = (day.shutdown ?? "21:30").split(":").map(Number); dayEnd.setHours(eh ?? 21, em ?? 30, 0, 0);
-  const free = minutesFree(events, now, dayEnd);
-  const clashes = conflicts(events);
-  const upcoming = events.filter((e) => e.allDay || e.end > now);
-  const mvd = data?.mode?.kind === "mvd";
-  const evening = now.getHours() >= 20;
-  const sunday = now.getDay() === 0;
-
-  async function tapScore(tap: "good" | "okay" | "low") {
-    const score = { good: 80, okay: 62, low: 40 }[tap];
-    const mode = score >= 75 ? "push" : score >= 50 ? "steady" : "recover";
-    if (data) setData({ ...data, healthScore: score, dayMode: mode });
-    await call({ method: "POST", path: "/v1/day/score", json: { tap } });
-    void refresh();
-  }
-
-  async function endMode() {
-    if (!data?.mode) return;
-    await call({ method: "POST", path: `/v1/modes/${data.mode.id}/end` });
-    void refresh();
-  }
 
   if (!data) {
     return (
@@ -63,36 +58,88 @@ export default function Today() {
     );
   }
 
-  const modeCopy = dayModeCopy(data.dayMode);
+  const today = ymd(now);
+  const day = season.data?.season?.day ?? { workEnd: "19:00", shutdown: "21:30" };
+  const dayEnd = new Date(now); const [eh, em] = (day.shutdown ?? "21:30").split(":").map(Number); dayEnd.setHours(eh ?? 21, em ?? 30, 0, 0);
+  const todays = events.filter((e) => ymd(e.start) === today);
+  const free = minutesFree(todays, now, dayEnd);
+  const clashes = conflicts(todays);
+  const mvd = data.mode?.kind === "mvd";
+  const evening = now.getHours() >= EVENING;
   const nonNeg = season.data?.season?.non_negotiables ?? [];
-  // What slipped lives on Catch up, so Today only shows today (older servers send no overdue list).
+  const modeCopy = dayModeCopy(data.dayMode);
+
+  // 1. What slipped: overdue things, things Magnus wasn't sure where to file, and the welcome-back note.
   const slipped = data.overdue ?? [];
   const slippedIds = new Set(slipped.map((i) => i.id));
+  const unsure = unsorted.data?.items.length ?? 0;
+  const toClose = slipped.length + unsure;
+  const closeLine = [
+    data.comingBack ? `You were away ${data.daysAway} days. Only today counts.` : null,
+    [slipped.length && data.comingBack ? `${slipped.length} slipped` : null, unsure && (slipped.length || data.comingBack) ? `${unsure} to sort` : null].filter(Boolean).join(" · ") || null,
+    toClose ? "One tap each." : null,
+  ].filter(Boolean).join(" ");
+
+  // 2. Now and next: today's events and due things in one list, by time.
   const todayDue = data.due.filter((i) => !slippedIds.has(i.id));
-  const due = mvd ? todayDue.slice(0, 3) : todayDue;
+  const due = [...(mvd ? todayDue.slice(0, 3) : todayDue), ...data.resumed.filter((i) => !slippedIds.has(i.id))];
+  const rows: Row_[] = [
+    ...todays.filter((e) => e.allDay || e.end > now).map((e): Row_ => ({
+      key: `e${e.id}`, at: e.allDay ? null : e.start, event: e, clash: clashes.some(([a, b]) => a.id === e.id || b.id === e.id),
+    })),
+    ...due.map((i): Row_ => ({ key: `i${i.id}`, at: itemAt(i), item: i })),
+  ].sort((a, b) => {
+    if (!!a.event?.allDay !== !!b.event?.allDay) return a.event?.allDay ? -1 : 1;
+    if (!a.at || !b.at) return a.at ? -1 : b.at ? 1 : 0;
+    return a.at.getTime() - b.at.getTime();
+  });
+  const next = todays.find((e) => !e.allDay && e.start > now);
+
+  // 4. Coming up: the next six days, folded to one line each.
+  const itemDay = (i: Item) => (i.event_start ? ymd(new Date(i.event_start)) : i.remind_at ? ymd(new Date(i.remind_at)) : i.due_date);
+  const days = Array.from({ length: 6 }, (_, n) => addDaysYmd(today, n + 1)).map((d) => ({
+    d,
+    evs: events.filter((e) => ymd(e.start) === d),
+    its: (week.data?.coming ?? []).filter((i) => itemDay(i) === d),
+  }));
+  const busyDays = days.filter((x) => x.evs.length || x.its.length);
+  const waiting = week.data?.waiting ?? [];
+  const dayName = (d: string) => {
+    if (d === addDaysYmd(today, 1)) return "Tomorrow";
+    const [y, m, dd] = d.split("-").map(Number);
+    return new Date(y!, m! - 1, dd!).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+  };
+
+  async function endMode() {
+    if (!data?.mode) return;
+    await call({ method: "POST", path: `/v1/modes/${data.mode.id}/end` });
+    void refresh();
+  }
 
   return (
     <Screen inTabs refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
       <Row style={{ justifyContent: "space-between", marginTop: 8 }}>
         <View style={{ flex: 1 }}>
-          <Muted>{now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}{offline ? " · offline" : ""}</Muted>
+          <Muted>
+            {now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}
+            {data.healthScore != null && modeCopy ? ` · ${modeCopy.label} day` : ""}
+            {offline ? " · offline" : ""}
+          </Muted>
           <H1>{greeting(now)}</H1>
         </View>
         <ProfileButton />
       </Row>
-      {data.northStar ? <Body style={{ color: t.muted, fontStyle: "italic" }}>“{data.northStar}”</Body> : null}
 
-      {reflection.data?.reflection ? (
-        <ReflectionCard r={reflection.data.reflection} onDone={() => reflection.setData({ reflection: null })} />
-      ) : null}
-
-      <UnsortedTray />
-      <JournalCandidates evening />
-
-      {data.comingBack ? (
-        <Card edge={t.pillar.joy}>
-          <H3>Welcome back</H3>
-          <Muted>You were away {data.daysAway} days. Only today counts. Older todos moved to Someday for Sunday.</Muted>
+      {/* 1. Catch up: only when something needs you. */}
+      {toClose || data.comingBack ? (
+        <Card edge={t.action} onPress={() => router.push("/catch-up")}>
+          <Row>
+            <View style={{ flex: 1, gap: 2 }}>
+              <H3>{data.comingBack ? `Welcome back` : slipped.length ? `${slipped.length === 1 ? "1 thing" : `${slipped.length} things`} slipped` : `${unsure} to sort`}</H3>
+              <Muted>{closeLine}</Muted>
+            </View>
+            <Feather name="chevron-right" size={18} color={t.ink} />
+          </Row>
         </Card>
       ) : null}
 
@@ -108,123 +155,141 @@ export default function Today() {
         </Card>
       ) : null}
 
-      {data.healthScore == null ? (
+      {/* 2. Now and next. */}
+      <View style={{ gap: 6 }}>
+        <Row style={{ justifyContent: "space-between" }}>
+          <H2>Now and next</H2>
+          <Muted>
+            {clashes.length ? <Text style={{ fontFamily: font.bodySemi, color: t.critical }}>{clashes.length} clash{clashes.length > 1 ? "es" : ""} · </Text> : null}
+            {free > 0 ? `${free >= 120 ? `${Math.floor(free / 60)}h` : `${free} min`} free${next ? ` till ${hhmm(next.start)}` : ""}` : "In an event"}
+          </Muted>
+        </Row>
         <Card>
-          <Label>How's the body today?</Label>
-          <Muted>No score from the health app yet. One tap sets the day's pace.</Muted>
-          <Row gap={8}>
-            <Button title="Good" kind="secondary" style={{ flex: 1 }} onPress={() => void tapScore("good")} />
-            <Button title="Okay" kind="secondary" style={{ flex: 1 }} onPress={() => void tapScore("okay")} />
-            <Button title="Low" kind="secondary" style={{ flex: 1 }} onPress={() => void tapScore("low")} />
-          </Row>
+          {rows.length ? rows.map((r) => r.event ? (
+            <Row key={r.key} gap={12} style={{ paddingVertical: 6 }}>
+              <Mono style={{ width: 48 }}>{r.event.allDay ? "all day" : hhmm(r.event.start)}</Mono>
+              <View style={{ width: 3, alignSelf: "stretch", borderRadius: 2, backgroundColor: r.clash ? t.critical : r.event.color }} />
+              <View style={{ flex: 1 }}>
+                <Body numberOfLines={1}>{r.event.title}</Body>
+                {r.event.location || r.clash ? <Muted numberOfLines={1}>{[r.clash ? "Overlaps another event" : null, r.event.location].filter(Boolean).join(" · ")}</Muted> : null}
+              </View>
+            </Row>
+          ) : <ItemRow key={r.key} item={r.item!} onCheck={() => void markDone(r.item!)} />)
+            : <Muted>Nothing else today. Say anything into the bar below and it's handled.</Muted>}
         </Card>
-      ) : (
-        <Card edge={t.pillar.health}>
-          <Row gap={16}>
-            <Big color={t.pillar.health}>{data.healthScore}</Big>
-            <View style={{ flex: 1 }}>
-              <Label>{modeCopy?.label ?? "Health"} day</Label>
-              <Body>{modeCopy?.line}</Body>
-            </View>
-          </Row>
-        </Card>
-      )}
+      </View>
 
-      <SpendsCard />
-
-      <Row gap={8}>
-        <Button title="What now?" icon="→" onPress={() => router.push({ pathname: "/what-now", params: { free: String(free) } })} style={{ flex: 2 }} />
-        <Button title="Pomodoro" kind="secondary" onPress={() => router.push("/focus")} style={{ flex: 1 }} />
-      </Row>
-      <Muted>{free > 0 ? `${free >= 120 ? `${Math.floor(free / 60)}h` : `${free} min`} free${upcoming.find((e) => !e.allDay && e.start > now) ? ` until ${upcoming.find((e) => !e.allDay && e.start > now)!.title}` : ""}` : "In an event right now"}</Muted>
-
+      {/* 3. Focus (non-negotiables on a minimum viable day). */}
       {mvd && nonNeg.length ? (
         <Card>
           <Label>Non-negotiables</Label>
           {nonNeg.map((n, i) => <Row key={i}><PillarDot pillar={n.pillar ?? null} /><Body>{n.title}</Body></Row>)}
         </Card>
-      ) : null}
-
-      {!mvd && (data.focus.length || data.focusItems.length) ? (
+      ) : data.focus.length ? (
         <View style={{ gap: 6 }}>
-          <H2>Focus</H2>
+          <Row style={{ justifyContent: "space-between" }}>
+            <H2>Focus</H2>
+            <Pressable onPress={() => router.push("/goals")} hitSlop={10}><Muted>Goals</Muted></Pressable>
+          </Row>
           <Card>
             {data.focus.map((g) => {
               const item = data.focusItems.find((i) => i.goal_id === g.id);
-              return (
-                <View key={g.id} style={{ gap: 2, paddingVertical: 4 }}>
-                  <Row><PillarDot pillar={g.pillar} /><Label>{PILLAR_LABEL[g.pillar]} · {g.title}</Label></Row>
-                  {item ? <ItemRow item={item} onCheck={() => void markDone(item)} /> : <Muted style={{ paddingLeft: 16 }}>No next step yet. Say one into the bar below.</Muted>}
-                </View>
+              return item ? <ItemRow key={g.id} item={item} onCheck={() => void markDone(item)} right={<PillarDot pillar={g.pillar} />} /> : (
+                <Row key={g.id} gap={12} style={{ paddingVertical: 10 }}>
+                  <PillarDot pillar={g.pillar} />
+                  <View style={{ flex: 1 }}>
+                    <Body numberOfLines={1}>{g.title}</Body>
+                    <Muted>{PILLAR_LABEL[g.pillar]} · no next step yet</Muted>
+                  </View>
+                </Row>
               );
             })}
           </Card>
         </View>
-      ) : null}
-
-      {!data.focus.length && !data.setupDone ? (
+      ) : !data.setupDone ? (
         <Card onPress={() => router.push("/goals")}>
           <H3>Set your season</H3>
           <Muted>Seven quick steps: north star, pillar order, one focus each. Makes What now? much smarter.</Muted>
         </Card>
       ) : null}
 
-      <View style={{ gap: 6 }}>
-        <Row style={{ justifyContent: "space-between" }}>
-          <H2>Calendar</H2>
-          {clashes.length ? <Text style={{ fontFamily: font.bodySemi, color: t.critical }}>{clashes.length} clash{clashes.length > 1 ? "es" : ""}</Text> : null}
-        </Row>
-        <Card>
-          {upcoming.length ? upcoming.map((e) => {
-            const clash = clashes.some(([a, b]) => a.id === e.id || b.id === e.id);
-            return (
-              <Row key={e.id} gap={12} style={{ paddingVertical: 4 }}>
-                <Mono style={{ width: 48 }}>{e.allDay ? "all day" : hhmm(e.start)}</Mono>
-                <View style={{ width: 3, alignSelf: "stretch", borderRadius: 2, backgroundColor: clash ? t.critical : e.color }} />
-                <View style={{ flex: 1 }}>
-                  <Body numberOfLines={1}>{e.title}</Body>
-                  {e.location || clash ? <Muted numberOfLines={1}>{[clash ? "Overlaps another event" : null, e.location].filter(Boolean).join(" · ")}</Muted> : null}
-                </View>
-              </Row>
-            );
-          }) : <Muted>Nothing else on the calendar today.</Muted>}
-        </Card>
-      </View>
-
-      {slipped.length ? (
-        <Card onPress={() => router.push("/catch-up")}>
-          <Row>
-            <Body style={{ flex: 1 }}>{slipped.length === 1 ? "1 thing slipped" : `${slipped.length} things slipped`}. Catch up in a minute.</Body>
-            <Feather name="chevron-right" size={18} color={t.ink} />
-          </Row>
-        </Card>
-      ) : null}
-
-      <View style={{ gap: 6 }}>
-        <H2>Due and reminders</H2>
-        <Card>
-          {due.length ? due.map((i) => <ItemRow key={i.id} item={i} onCheck={() => void markDone(i)} />) : <Muted>Nothing due. Nice.</Muted>}
-        </Card>
-      </View>
-
-      {data.resumed.length ? (
+      {/* 4. Coming up: the rest of the week, folded. */}
+      {busyDays.length || waiting.length ? (
         <View style={{ gap: 6 }}>
-          <H2>Back from a pause</H2>
-          <Card>{data.resumed.map((i) => <ItemRow key={i.id} item={i} onCheck={() => void markDone(i)} />)}</Card>
+          <Pressable onPress={() => setShowWeek(!showWeek)} accessibilityRole="button" accessibilityState={{ expanded: showWeek }}>
+            <Row style={{ justifyContent: "space-between" }}>
+              <H2>Coming up</H2>
+              <Feather name={showWeek ? "chevron-up" : "chevron-down"} size={20} color={t.muted} />
+            </Row>
+          </Pressable>
+          <Card>
+            {showWeek ? (
+              <>
+                {busyDays.map((x) => (
+                  <View key={x.d} style={{ gap: 2, paddingVertical: 4 }}>
+                    <Label>{dayName(x.d)}</Label>
+                    {x.evs.map((e) => (
+                      <Row key={e.id} gap={12} style={{ paddingVertical: 2 }}>
+                        <Mono style={{ width: 48 }}>{e.allDay ? "all day" : hhmm(e.start)}</Mono>
+                        <View style={{ width: 3, height: 18, borderRadius: 2, backgroundColor: e.color }} />
+                        <Body style={{ flex: 1 }} numberOfLines={1}>{e.title}</Body>
+                      </Row>
+                    ))}
+                    {x.its.map((i) => <ItemRow key={i.id} item={i} onCheck={() => void markDone(i)} />)}
+                  </View>
+                ))}
+                {waiting.length ? (
+                  <View style={{ gap: 2, paddingVertical: 4 }}>
+                    <Label>Waiting on</Label>
+                    {waiting.map((i) => <ItemRow key={i.id} item={i} />)}
+                  </View>
+                ) : null}
+              </>
+            ) : (
+              <Pressable onPress={() => setShowWeek(true)}>
+                {busyDays.slice(0, 3).map((x) => (
+                  <Row key={x.d} gap={12} style={{ paddingVertical: 3 }}>
+                    <Mono style={{ width: 92 }}>{dayName(x.d)}</Mono>
+                    <Body style={{ flex: 1 }} numberOfLines={1}>{[...x.evs.map((e) => e.title), ...x.its.map((i) => i.title)].join(" · ")}</Body>
+                  </Row>
+                ))}
+                {busyDays.length > 3 || waiting.length ? (
+                  <Muted>{[busyDays.length > 3 ? `${busyDays.length - 3} more day${busyDays.length - 3 > 1 ? "s" : ""}` : null, waiting.length ? `${waiting.length} waiting on` : null].filter(Boolean).join(" · ")}</Muted>
+                ) : null}
+              </Pressable>
+            )}
+          </Card>
         </View>
       ) : null}
 
-      <Row gap={8} style={{ flexWrap: "wrap" }}>
-        {evening ? <Button small title="2-minute shutdown" onPress={() => router.push("/shutdown")} /> : null}
-        {sunday ? <Button small title="Sunday review" onPress={() => router.push("/review")} /> : null}
-        <Button small kind="secondary" title={data.mode ? "Change mode" : "Rough day? Pick a mode"} onPress={() => router.push("/modes")} />
-        {!data.planApprovedAt && now.getHours() < 14 ? (
-          <Button small kind="ghost" title="Plan looks right" onPress={() => void call({ method: "POST", path: "/v1/day/approve", json: {} }).then(() => refresh())} />
-        ) : null}
-        <Button small kind="ghost" title="Brain dump" onPress={() => router.push({ pathname: "/chat", params: { dump: "1" } })} />
+      {/* 5. Tools: one short row. */}
+      <Row gap={8}>
+        <Tool icon="compass" label="What now?" primary onPress={() => router.push({ pathname: "/what-now", params: { free: String(free) } })} />
+        <Tool icon="clock" label="Pomodoro" onPress={() => router.push("/focus")} />
       </Row>
-      {loading && !data ? <Muted>Refreshing…</Muted> : null}
+      <Row gap={8}>
+        <Tool icon="cloud-drizzle" label={data.mode ? "Change mode" : "Rough day?"} quiet onPress={() => router.push("/modes")} />
+        <Tool icon="moon" label="Close the day" quiet={!evening} onPress={() => router.push("/catch-up")} />
+      </Row>
       {offline ? <Pressable onPress={() => Alert.alert("Offline", "Showing your last saved day. Captures are kept and sent when you're back online.")}><Muted>Showing saved copy</Muted></Pressable> : null}
     </Screen>
+  );
+}
+
+/** A square-ish button with a clear icon over its name. */
+function Tool({ icon, label, onPress, primary, quiet }: {
+  icon: React.ComponentProps<typeof Feather>["name"]; label: string; onPress: () => void; primary?: boolean; quiet?: boolean;
+}) {
+  const t = useTheme();
+  const fg = primary ? t.actionInk : quiet ? t.muted : t.ink;
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
+      style={({ pressed }) => ({
+        flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: quiet ? 40 : 52, borderRadius: 14,
+        backgroundColor: primary ? t.action : quiet ? "transparent" : t.sunk, borderWidth: quiet ? 1 : 0, borderColor: t.line, opacity: pressed ? 0.8 : 1,
+      })}>
+      <Feather name={icon} size={quiet ? 16 : 20} color={fg} />
+      <Text style={{ fontFamily: font.bodySemi, fontSize: quiet ? 14 : 15, color: fg }}>{label}</Text>
+    </Pressable>
   );
 }

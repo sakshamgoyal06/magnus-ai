@@ -19,7 +19,7 @@ export async function setupNotifications() {
     await Notifications.setNotificationChannelAsync(CH.reminders, {
       name: "Reminders", importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 200, 120, 200], lightColor: "#1F9D6B",
     });
-    await Notifications.setNotificationChannelAsync(CH.rhythm, { name: "Morning brief and shutdown", importance: Notifications.AndroidImportance.DEFAULT });
+    await Notifications.setNotificationChannelAsync(CH.rhythm, { name: "Morning brief and Close the day", importance: Notifications.AndroidImportance.DEFAULT });
     await Notifications.setNotificationChannelAsync(CH.focus, { name: "Pomodoro", importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 400, 200, 400] });
   }
   await Notifications.setNotificationCategoryAsync(CAT_REMINDER, [
@@ -79,7 +79,7 @@ export async function snoozeReminder(itemId: string, title: string, choice: "hou
   return at;
 }
 
-/** Morning brief, 2-minute shutdown and Sunday review, from the season's day times. */
+/** Morning brief and Close the day, from the season's day times. The old Sunday review is cancelled: Sundays live inside Close the day. */
 export async function scheduleRhythm(season: Pick<Season, "day"> | null) {
   const day = season?.day ?? { brief: "07:30", shutdown: "21:30", wake: "06:30", workStart: "10:00", workEnd: "19:00" };
   for (const id of ["rhythm:brief", "rhythm:shutdown", "rhythm:review"]) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
@@ -92,14 +92,8 @@ export async function scheduleRhythm(season: Pick<Season, "day"> | null) {
   });
   await Notifications.scheduleNotificationAsync({
     identifier: "rhythm:shutdown",
-    content: { title: "2-minute shutdown", body: "Close loops, pick tomorrow's first thing, and stop.", data: { url: "lifeos://shutdown" } },
+    content: { title: "Close the day", body: "A minute to clear what's open, then stop.", data: { url: "lifeos://catch-up" } },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: sh ?? 21, minute: sm ?? 30, channelId: CH.rhythm },
-  });
-  await Notifications.scheduleNotificationAsync({
-    identifier: "rhythm:review",
-    content: { title: "Sunday review", body: "Ten cards, five minutes. Keep, move or let go.", data: { url: "lifeos://review" } },
-    // weekday: 1 = Sunday
-    trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday: 1, hour: 18, minute: 0, channelId: CH.rhythm },
   });
 }
 
@@ -121,4 +115,10 @@ export async function cancelFocusBell() {
 
 export async function notifyNow(title: string, body: string, url?: string) {
   await Notifications.scheduleNotificationAsync({ content: { title, body, data: url ? { url } : {} }, trigger: null });
+}
+
+/** Phones set up before Close the day still have the old Sunday review and shutdown schedule: swap it once. */
+export async function upgradeRhythm(season: Pick<Season, "day"> | null) {
+  const all = await Notifications.getAllScheduledNotificationsAsync();
+  if (all.some((n) => n.identifier === "rhythm:review")) await scheduleRhythm(season);
 }

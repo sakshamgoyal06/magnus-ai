@@ -1,16 +1,21 @@
 import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams, usePathname } from "expo-router";
 import { BottomTabBar, Tabs } from "expo-router/js-tabs";
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CaptureBar, type CaptureBarHandle } from "../../components/CaptureBar";
+import { CaptureReceipt } from "../../components/CaptureReceipt";
 import { OfflineBanner } from "../../components/OfflineBanner";
 import { font, useTheme } from "../../lib/theme";
 
-/** Today · Chat · Journal · Lists · Week, with the capture bar sitting on top of the tab bar on every tab. */
+/**
+ * Today · Chat · Lists, with the capture bar on top of the tab bar. Journal and Week are still routes
+ * (widgets and old links open them) but not tabs: journal entries live under Lists, the week under
+ * Today's Coming up.
+ */
 export default function TabsLayout() {
   const t = useTheme();
   const bar = useRef<CaptureBarHandle>(null);
@@ -18,6 +23,10 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ capture?: string }>();
   const path = usePathname();
+  // After a send from Today or Lists, a receipt shows what Magnus filed; you stay where you were.
+  const [receipt, setReceipt] = useState<string | null>(null);
+  const closeReceipt = useCallback(() => setReceipt(null), []);
+  useEffect(() => { if (path.startsWith("/chat")) setReceipt(null); }, [path]);
   // The chat box rides the keyboard frame by frame, like Claude's: when the keyboard is up, the box sits
   // right on top of it and the tab bar slips behind it. Padding (not a transform) so the screen above
   // shrinks too and the newest message stays in view.
@@ -56,7 +65,8 @@ export default function TabsLayout() {
           <View>
             <OfflineBanner />
             {/* The Journal tab has its own composer; the capture bar files things, the journal keeps feelings. */}
-            {path.startsWith("/journal") ? null : <CaptureBar ref={bar} onSent={() => { if (!path.startsWith("/chat")) router.navigate("/chat"); }}
+            {receipt && !path.startsWith("/chat") && !path.startsWith("/journal") ? <CaptureReceipt key={receipt} clientId={receipt} onClose={closeReceipt} /> : null}
+            {path.startsWith("/journal") ? null : <CaptureBar ref={bar} onSent={(id) => { if (!path.startsWith("/chat") && id) setReceipt(id); }}
               onJournal={() => { if (!path.startsWith("/journal")) router.navigate("/journal"); }} />}
             <BottomTabBar {...props} />
           </View>
@@ -65,9 +75,9 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="today" options={{ title: "Today", tabBarIcon: icon("sun") }} />
       <Tabs.Screen name="chat" options={{ title: "Chat", tabBarIcon: icon("message-circle") }} />
-      <Tabs.Screen name="journal" options={{ title: "Journal", tabBarIcon: icon("feather") }} />
       <Tabs.Screen name="lists" options={{ title: "Lists", tabBarIcon: icon("bookmark") }} />
-      <Tabs.Screen name="week" options={{ title: "Week", tabBarIcon: icon("calendar") }} />
+      <Tabs.Screen name="journal" options={{ title: "Journal", href: null }} />
+      <Tabs.Screen name="week" options={{ title: "Week", href: null }} />
     </Tabs>
   );
 }

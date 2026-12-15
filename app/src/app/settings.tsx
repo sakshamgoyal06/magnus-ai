@@ -76,9 +76,9 @@ export default function Settings() {
         </Row>
       </Card>
 
-      <H2>Season and goals</H2>
-      <Card onPress={() => router.push("/goals")}><Body>North star, pillar order, focus goals, day times</Body></Card>
-      <Button small kind="secondary" title="Reschedule brief and shutdown" onPress={() => void scheduleRhythm(getKv<Season>("season")).then(() => Alert.alert("Done", "Morning brief, shutdown and Sunday review are scheduled."))} />
+      <H2>Morning brief and Close the day</H2>
+      <Muted>Times come from your season (You → Goals and season).</Muted>
+      <Button small kind="secondary" title="Reschedule brief and Close the day" onPress={() => void scheduleRhythm(getKv<Season>("season")).then(() => Alert.alert("Done", "Morning brief and Close the day are set."))} />
 
       <H2>Calendars</H2>
       <Card>

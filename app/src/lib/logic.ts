@@ -81,6 +81,18 @@ export function addDaysYmd(day: string, n: number): string {
   return ymd(dt);
 }
 
+/**
+ * Push something that slipped to another day: the due day moves, and a reminder keeps its time of
+ * day on the new day (a 9 am reminder from last Tuesday becomes 9 am tomorrow).
+ */
+export function pushToDay(item: { due_date: string | null; remind_at: string | null }, day: string): { dueDate: string; remindAt?: string } {
+  if (!item.remind_at) return { dueDate: day };
+  const was = new Date(item.remind_at);
+  const [y, m, d] = day.split("-").map(Number);
+  const at = new Date(y!, m! - 1, d!, was.getHours(), was.getMinutes(), 0, 0);
+  return { dueDate: day, remindAt: at.toISOString() };
+}
+
 /** Snooze choices on a reminder: 1 hour, tonight (20:00, or +1h if it's already evening), tomorrow at the brief time. */
 export function snoozeTime(choice: "hour" | "tonight" | "tomorrow", now: Date, briefTime = "08:00"): Date {
   if (choice === "hour") return new Date(now.getTime() + 60 * 60_000);

@@ -125,6 +125,28 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
   }
 
   const words = [input.text, transcript].filter(Boolean).join("\n") || null;
+
+  // The same words sent again a few minutes later (a send that looked stuck, then sent again) file
+  // nothing new: the earlier capture's things come back as "already saved". Photos and links always go through.
+  const again = !input.images?.length && !input.sharedUrl ? await recentSame(db, capture.id, words) : null;
+  if (again) {
+    const cards: Card[] = [];
+    for (const id of again.itemIds) {
+      const item = await getItem(db, id);
+      if (item && !item.deleted_at) cards.push({ kind: "duplicate", item, existing: item });
+    }
+    if (cards.length) {
+      const reply = cards.length === 1
+        ? "Already saved that a moment ago, so I didn't add it again."
+        : `Already saved those ${cards.length} a moment ago, so I didn't add them again.`;
+      await db.query(
+        `update captures set status = 'processed', reply = $2, result = $3::jsonb, error = null where id = $1`,
+        [capture.id, reply, JSON.stringify({ cards, undo: [], model: "code", usage: null, repeatOf: again.id })],
+      );
+      return { captureId: capture.id, status: "processed", transcript, reply, cards };
+    }
+  }
+
   const mode = await activeMode(db, today);
   const openItems = await db.query<{ id: string; title: string; type: string; list: string | null; status: string }>(
     `select id, title, type, list, status from items where deleted_at is null and status in ('active','doing','paused')
@@ -363,6 +385,34 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
   });
 
   return { captureId: capture.id, status: "processed", transcript, reply, cards };
+}
+
+/** Minutes within which the same words count as a re-send. */
+export const REPEAT_WITHIN_MIN = 10;
+
+const sameWords = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * An earlier capture, in the last few minutes, with the same words that filed something. Short
+ * messages ("ok", "done") are left alone: saying them twice is normal.
+ */
+async function recentSame(db: Db, captureId: string, words: string | null): Promise<{ id: string; itemIds: string[] } | null> {
+  if (!words) return null;
+  const key = sameWords(words);
+  if (key.length < 12) return null;
+  const rows = await db.query<{ id: string; text: string | null; transcript: string | null; result: { cards?: Card[] } | null }>(
+    `select id, text, transcript, result from captures
+     where id <> $1 and status = 'processed' and created_at > now() - make_interval(mins => $2)
+     order by created_at desc limit 20`,
+    [captureId, REPEAT_WITHIN_MIN],
+  );
+  for (const r of rows) {
+    const theirs = [r.text, r.transcript].filter(Boolean).join("\n");
+    if (!theirs || sameWords(theirs) !== key) continue;
+    const itemIds = (r.result?.cards ?? []).flatMap((c) => ("item" in c && c.item ? [c.item.id] : []));
+    if (itemIds.length) return { id: r.id, itemIds: [...new Set(itemIds)] };
+  }
+  return null;
 }
 
 const NO_ANSWER = "I didn't catch what to do with that. Say it another way, or start with \"note\" if you want me to keep it.";

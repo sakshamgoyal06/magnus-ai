@@ -142,6 +142,7 @@ function App() {
         <Stack.Screen name="joy" options={{ presentation: "transparentModal", animation: "fade" }} />
         <Stack.Screen name="review" />
         <Stack.Screen name="shutdown" />
+        <Stack.Screen name="catch-up" />
         <Stack.Screen name="modes" />
         <Stack.Screen name="goals" />
         <Stack.Screen name="settings" />

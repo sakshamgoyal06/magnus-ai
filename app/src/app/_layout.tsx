@@ -16,7 +16,9 @@ import { handleReminderAction } from "../lib/background";
 import { pullGoalChecks, registerGoalCheckTask } from "../lib/goalChecks";
 import { emit, on } from "../lib/bus";
 import { extractUrl, sharedAppFromUrl } from "../lib/logic";
-import { setupNotifications } from "../lib/notify";
+import { setupNotifications, upgradeRhythm } from "../lib/notify";
+import { getKv } from "../lib/db";
+import type { Season } from "../lib/types";
 import { loadConnection } from "../lib/settings";
 import { capture, flush, refreshItems } from "../lib/sync";
 import { useTheme } from "../lib/theme";
@@ -56,6 +58,7 @@ function App() {
       setConnection(c);
       setConnected(!!c);
       await setupNotifications().catch(() => {});
+      void upgradeRhythm(getKv<Season>("season")).catch(() => {});
       setReady(true);
       await SplashScreen.hideAsync();
       if (c) {
@@ -140,8 +143,9 @@ function App() {
         <Stack.Screen name="focus" options={{ presentation: "fullScreenModal" }} />
         <Stack.Screen name="what-now" options={{ presentation: "transparentModal", animation: "fade" }} />
         <Stack.Screen name="joy" options={{ presentation: "transparentModal", animation: "fade" }} />
-        <Stack.Screen name="review" />
-        <Stack.Screen name="shutdown" />
+        <Stack.Screen name="review" options={{ animation: "none" }} />
+        <Stack.Screen name="shutdown" options={{ animation: "none" }} />
+        <Stack.Screen name="catch-up" />
         <Stack.Screen name="modes" />
         <Stack.Screen name="goals" />
         <Stack.Screen name="board/index" />

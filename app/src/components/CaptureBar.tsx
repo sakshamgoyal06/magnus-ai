@@ -40,7 +40,7 @@ const BTN = 44;
  *   before sending so they upload fast on mobile data.
  * - Everything goes through the outbox, so it works offline; the draft survives leaving the tab.
  */
-export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; onJournal?: () => void; placeholder?: string }>(function CaptureBar({ onSent, onJournal, placeholder }, ref) {
+export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: string) => void; onJournal?: () => void; placeholder?: string }>(function CaptureBar({ onSent, onJournal, placeholder }, ref) {
   const t = useTheme();
   const [text, setTextState] = useState(() => getKv<string>(DRAFT_KEY) ?? "");
   const [photos, setPhotos] = useState<Photo[]>([]);
@@ -160,8 +160,8 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: () => void; on
     const diary = !imgs.length ? journalPrefix(words) : null;
     clearComposer();
     if (diary) { await journal({ kind, text: diary }); onJournal?.(); return; }
-    await capture({ kind: imgs.length && kind === "text" ? "photo" : kind, text: words || null, imageUris: imgs });
-    onSent?.();
+    const clientId = await capture({ kind: imgs.length && kind === "text" ? "photo" : kind, text: words || null, imageUris: imgs });
+    onSent?.(clientId);
   }
 
   // ---------- voice ----------

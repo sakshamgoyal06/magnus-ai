@@ -66,6 +66,14 @@ export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata
      order by coalesce(remind_at, due_date::timestamptz)`,
     [today, timeZone],
   );
+  // Slipped: past their day and still open. Reminders whose time was an earlier day count too
+  // (they used to drop off Today once the day passed). Shown on Catch up, never as a pile on Today.
+  const overdue = await db.query<Item>(
+    `select * from items where deleted_at is null and status in ('active','doing') and not someday and type <> 'event'
+       and coalesce(due_date, (remind_at at time zone $2)::date) < $1::date
+     order by coalesce(due_date, (remind_at at time zone $2)::date) limit 100`,
+    [today, timeZone],
+  );
   const focusItems = await db.query<Item>(
     `select * from items where deleted_at is null and status in ('active','doing') and not someday
        and goal_id = any($1) order by status desc, created_at limit 12`,
@@ -90,6 +98,8 @@ export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata
     // Max 4 on screen: one per pillar.
     focusItems: pickOnePerPillar(focusItems),
     due: comingBack ? dueToday.filter((i) => i.due_date === today || i.remind_at) : dueToday,
+    // After 3+ days away these were just moved to Someday, so there's nothing to catch up on.
+    overdue: comingBack ? [] : overdue,
     // Items back from a pause show once, at most 3 at a time.
     resumed: resumedItems.slice(0, 3),
     setupDone: !!season,

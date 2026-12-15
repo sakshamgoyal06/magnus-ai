@@ -81,6 +81,35 @@ export async function updatePerson(db: Db, id: string, p: PersonPatch): Promise<
   return row ?? null;
 }
 
+/**
+ * Two rows that are one person ("Chiku" and "Chitrakshi"): everything linked to `from` moves to
+ * `into`, from's name and nicknames become nicknames of into, and blanks on into are filled from
+ * from. `from` is soft-deleted, so it can be brought back.
+ */
+export async function mergePeople(db: Db, fromId: string, intoId: string): Promise<Person | null> {
+  if (fromId === intoId) return getPerson(db, intoId);
+  const from = await getPerson(db, fromId);
+  const into = await getPerson(db, intoId);
+  if (!from || !into) return null;
+  return db.transaction(async (tx) => {
+    await tx.query(
+      `insert into item_people (item_id, person_id, role)
+       select item_id, $2, role from item_people where person_id = $1 on conflict do nothing`,
+      [from.id, into.id],
+    );
+    await tx.query(`delete from item_people where person_id = $1`, [from.id]);
+    await tx.query(`update people set deleted_at = now(), updated_at = now() where id = $1`, [from.id]);
+    const merged = await updatePerson(tx, into.id, {
+      aliases: [...into.aliases, from.name, ...from.aliases],
+      relation: into.relation ?? from.relation,
+      birthday: into.birthday ?? from.birthday,
+      notes: [into.notes, from.notes].filter(Boolean).join("\n") || null,
+      tastes: [into.tastes, from.tastes].filter(Boolean).join("; ") || null,
+    });
+    return merged;
+  });
+}
+
 export async function deletePerson(db: Db, id: string): Promise<boolean> {
   const rows = await db.query(`update people set deleted_at = now(), updated_at = now() where id = $1 and deleted_at is null returning id`, [id]);
   return rows.length > 0;

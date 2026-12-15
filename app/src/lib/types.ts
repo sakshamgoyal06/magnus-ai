@@ -91,6 +91,8 @@ export interface Today {
   today: string; comingBack: boolean; daysAway: number; healthScore: number | null; dayMode: "push" | "steady" | "recover" | null;
   planApprovedAt: string | null; mode: Mode | null; mvdStreak: number; northStar: string | null; pillarOrder: Pillar[];
   focus: Goal[]; focusItems: Item[]; due: Item[]; resumed: Item[]; setupDone: boolean;
+  /** Past their day and still open (servers from 15 Dec 2026). */
+  overdue?: Item[];
 }
 
 export interface WhatNowPick { item: Item; why: string; kind: "task" | "joy"; lighter: boolean; minutes: number }

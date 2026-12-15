@@ -43,13 +43,11 @@ export default function JournalTab() {
   return (
     <Screen inTabs refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void pull()} />}>
       <Row style={{ justifyContent: "space-between", paddingTop: 8 }}>
-        <H1>Journal</H1>
-        <Row gap={18}>
-          <Pressable onPress={() => router.push("/moments")} hitSlop={10} accessibilityLabel="Moments"><Feather name="star" size={22} color={t.ink} /></Pressable>
-          <Pressable onPress={() => router.push("/threads")} hitSlop={10} accessibilityLabel="Threads"><Feather name="git-commit" size={22} color={t.ink} /></Pressable>
-          <Pressable onPress={() => router.push("/patterns")} hitSlop={10} accessibilityLabel="Patterns"><Feather name="bar-chart-2" size={22} color={t.ink} /></Pressable>
-          <ProfileButton />
+        <Row gap={12}>
+          <Pressable onPress={() => router.navigate("/lists")} hitSlop={12} accessibilityLabel="Back to Lists"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
+          <H1>Journal</H1>
         </Row>
+        <ProfileButton />
       </Row>
 
       <JournalComposer ref={composer} />

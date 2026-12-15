@@ -40,6 +40,10 @@ import { whatNow } from "./domain/whatNow.js";
 import { youtubeRoutes } from "./routes/youtube.js";
 import { decideCandidate, journalCandidates } from "./domain/organize.js";
 import { organizeRoutes } from "./routes/organize.js";
+import { boardRoutes } from "./routes/board.js";
+import { removeAllPictures } from "./domain/board.js";
+import type { PhotoStore } from "./domain/boardPhotos.js";
+import type { BoardCoach } from "./ai/board.js";
 import { tidyAfterStatus } from "./google/youtube.js";
 
 export interface AppDeps {
@@ -61,6 +65,10 @@ export interface AppDeps {
   /** Goal check (every reviewEveryDays days): null when not set up. */
   reviewer?: Reviewer | null;
   reviewEveryDays?: number;
+  /** The Board's private picture bucket: null when the Supabase storage variables aren't set. */
+  photos?: PhotoStore | null;
+  /** Haiku: tap options for a new Board card's two questions. */
+  boardCoach?: BoardCoach | null;
   /** Fallback time zone; each user has their own. */
   timeZone: string;
   now?: () => Date;
@@ -819,6 +827,7 @@ export function createApp(deps: AppDeps) {
 
   youtubeRoutes(r, h, { db, google, googleFor: () => googleFor(db), today, now, tz });
   organizeRoutes(r, h, { db, today });
+  boardRoutes(r, h, { db, photos: deps.photos ?? null, coach: deps.boardCoach ?? null, today, userId: () => me().id, limit: () => limit("captures") });
 
   // Gmail drafts: LifeOS writes, Saksham sends from Gmail. There is no send permission.
   r.post("/items/:id/draft", h(async (req, res) => {
@@ -1026,6 +1035,7 @@ export function createApp(deps: AppDeps) {
     const u = me();
     if (u.isOwner) throw new AuthError("disabled", "The owner account can't be deleted from the app.", 409);
     await googleFor(db)?.disconnect().catch(() => {});
+    await removeAllPictures(db, deps.photos ?? null).catch((e) => console.error("board pictures not removed", e));
     await sys((d) => deleteAccount(d, u.id));
     res.json({ ok: true });
   }));

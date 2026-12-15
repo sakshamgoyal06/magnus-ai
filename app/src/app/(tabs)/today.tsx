@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
 import { ItemRow } from "../../components/ItemRow";
+import { BoardTodayCard } from "../../components/BoardTodayCard";
 import { Body, Button, Card, H1, H2, H3, Label, Mono, Muted, PillarDot, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { markDone } from "../../lib/actions";
@@ -206,7 +207,11 @@ export default function Today() {
             })}
           </Card>
         </View>
-      ) : !data.setupDone ? (
+      ) : null}
+
+      {!mvd ? <BoardTodayCard /> : null}
+
+      {!data.focus.length && !data.setupDone ? (
         <Card onPress={() => router.push("/goals")}>
           <H3>Set your season</H3>
           <Muted>Seven quick steps: north star, pillar order, one focus each. Makes What now? much smarter.</Muted>

@@ -27,6 +27,9 @@ const schema = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   LIFEOS_PUBLIC_URL: z.string().url().optional(),
   LIFEOS_TOKEN_KEY: z.string().optional(),
+  // The Board's pictures: the LifeOS Supabase project's URL and service role key (Storage, private "board" bucket).
+  LIFEOS_SUPABASE_URL: z.string().url().optional(),
+  LIFEOS_SUPABASE_SERVICE_KEY: z.string().optional(),
   PORT: z.coerce.number().default(8080),
 });
 
@@ -45,5 +48,6 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const cleaned = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== undefined && v.trim() !== ""));
   const env = schema.parse(cleaned);
   assertNotHealthDatabase(env.LIFEOS_DATABASE_URL);
+  if (env.LIFEOS_SUPABASE_URL) assertNotHealthDatabase(env.LIFEOS_SUPABASE_URL);
   return env;
 }

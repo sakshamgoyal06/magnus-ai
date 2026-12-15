@@ -9,6 +9,8 @@ import { Google } from "./google/google.js";
 import { ClaudeMail } from "./ai/gmail.js";
 import { runAllJobs } from "./jobs.js";
 import { ClaudeReviewer, RoutedReviewer } from "./ai/review.js";
+import { ClaudeBoardCoach } from "./ai/board.js";
+import { SupabasePhotoStore } from "./domain/boardPhotos.js";
 
 const env = loadEnv();
 const db = createPgDb(env.LIFEOS_DATABASE_URL);
@@ -30,7 +32,14 @@ const reviewer = new RoutedReviewer({
   fast: new ClaudeReviewer({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: "medium" }),
   smart: new ClaudeReviewer({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_SMART, effort: "low" }),
 });
+// The Board: pictures in the LifeOS project's private bucket; Haiku writes the tap options.
+const photos = env.LIFEOS_SUPABASE_URL && env.LIFEOS_SUPABASE_SERVICE_KEY
+  ? new SupabasePhotoStore(env.LIFEOS_SUPABASE_URL, env.LIFEOS_SUPABASE_SERVICE_KEY)
+  : null;
+const boardCoach = new ClaudeBoardCoach({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST });
 const app = createApp({
+  photos,
+  boardCoach,
   mail,
   reviewer,
   reviewEveryDays: env.LIFEOS_REVIEW_EVERY_DAYS,

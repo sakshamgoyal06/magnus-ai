@@ -14,7 +14,8 @@ import type {
 export interface NetFail { startedAt: number; timedOut: boolean; detail?: string }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public net?: NetFail) { super(message); }
+  /** body: the server's JSON answer, when it sent one (the Board's "pillar full" carries the cards to swap). */
+  constructor(public status: number, message: string, public net?: NetFail, public body?: any) { super(message); }
 }
 
 // Android cuts open connections when LifeOS goes to the background (switching apps, the camera, the
@@ -117,7 +118,7 @@ export async function request<T>(path: string, init: RequestInit & { json?: unkn
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
   if (!res.ok) {
     reportStatus(res.status, c);
-    throw new ApiError(res.status, body?.error ?? `Server error ${res.status}`);
+    throw new ApiError(res.status, body?.error ?? `Server error ${res.status}`, undefined, body);
   }
   return body as T;
 }
@@ -156,7 +157,7 @@ export async function upload<T>(path: string, parts: MultipartPart[], timeoutMs:
       try { json = text ? JSON.parse(text) : null; } catch { json = null; }
       if (!res.ok) {
         reportStatus(res.status, c);
-        throw new ApiError(res.status, json?.error ?? `Server error ${res.status}`);
+        throw new ApiError(res.status, json?.error ?? `Server error ${res.status}`, undefined, json);
       }
       return json as T;
     } catch (e) {

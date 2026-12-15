@@ -144,6 +144,9 @@ function App() {
         <Stack.Screen name="shutdown" />
         <Stack.Screen name="modes" />
         <Stack.Screen name="goals" />
+        <Stack.Screen name="board/index" />
+        <Stack.Screen name="board/add" />
+        <Stack.Screen name="board/[id]" />
         <Stack.Screen name="settings" />
         <Stack.Screen name="entry/[id]" />
         <Stack.Screen name="thread/[id]" />

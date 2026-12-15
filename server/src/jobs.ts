@@ -6,6 +6,7 @@ import { weeklyReflection } from "./domain/journal.js";
 import { runResumeTriggers } from "./domain/resume.js";
 import { syncGmailSpends, type SpendReader } from "./domain/spends.js";
 import { localDate } from "./domain/time.js";
+import { pruneLog, tagOpenItems, weeklyTasteSummary, type WhatNowWriter } from "./domain/pickNow.js";
 import type { Google } from "./google/google.js";
 
 /**
@@ -17,6 +18,8 @@ export interface JobDeps {
   journaler: Journaler; google: Google | null; mail: SpendReader | null;
   /** Goal check: every reviewEveryDays days (LIFEOS_REVIEW_EVERY_DAYS; 0 turns it off). */
   reviewer?: Reviewer | null; reviewEveryDays?: number;
+  /** What now: hourly tags for untagged open tasks, a daily prune, the Sunday taste summary. */
+  whatNow?: WhatNowWriter | null;
 }
 
 export async function runAllJobs(root: Db, deps: JobDeps, now = new Date()) {
@@ -52,6 +55,14 @@ export async function runUserJobs(root: Db, u: { id: string; time_zone: string }
   if (deps.reviewer && every > 0 && hour >= REVIEW_FROM_HOUR && hour < REVIEW_UNTIL_HOUR
     && (await reviewDue(db, today, every)) && (await claim("goal_review"))) {
     await runGoalReview(db, deps.reviewer, { today, timeZone: tz, windowDays: every });
+  }
+
+  // What now. Tags for open tasks that have no size or needs yet (new installs backfill this way, 30 an
+  // hour); old pick log rows go after 90 days; Sunday evening, the week's taps in plain words.
+  if (await claim("whatnow_prune")) await pruneLog(db);
+  if (deps.whatNow) {
+    if (hour >= 6 && (await claim(`whatnow_tag_${hour}`))) await tagOpenItems(db, deps.whatNow, today);
+    if (weekday === "Sun" && hour >= 19 && (await claim("whatnow_profile"))) await weeklyTasteSummary(db, deps.whatNow, today);
   }
 
   // Spends from bank emails, hourly for people who allowed Gmail. Each user gets their own minute

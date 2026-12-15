@@ -52,7 +52,15 @@ export const Fit = z.object({
   with: z.string().optional(),
   cost: z.string().optional(),
   tags: z.array(z.string()).optional(),
+  /** What doing it takes: phone (doable on the phone), laptop, out (go somewhere), person (someone else), quiet (a calm block). */
+  needs: z.array(z.enum(["phone", "laptop", "out", "person", "quiet"])).optional(),
+  /** No clear finished state ("work on portfolio"): What now offers first_step instead of the whole thing. */
+  vague: z.boolean().optional(),
+  /** The first concrete action, 10 minutes or less, in the person's language. */
+  first_step: z.string().max(200).optional(),
 });
+export const NEEDS = ["phone", "laptop", "out", "person", "quiet"] as const;
+export type Need = (typeof NEEDS)[number];
 export type Fit = z.infer<typeof Fit>;
 
 export const Rating = z.enum(["loved", "fine", "not_for_me"]);

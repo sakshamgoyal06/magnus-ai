@@ -36,7 +36,7 @@ import { buildToday, setHealthScore, TAP_SCORES } from "./domain/today.js";
 import {
   Fit, ItemType, ListName, ModeKind, PauseReason, Pillar, Progress, Rating, ResumeTrigger, Status,
 } from "./domain/types.js";
-import { whatNow } from "./domain/whatNow.js";
+import { actOnPick, forgetWhatNow, notePomodoro, runWhatNow, whatNowProfile, type WhatNowWriter } from "./domain/pickNow.js";
 import { youtubeRoutes } from "./routes/youtube.js";
 import { decideCandidate, journalCandidates } from "./domain/organize.js";
 import { organizeRoutes } from "./routes/organize.js";
@@ -69,6 +69,8 @@ export interface AppDeps {
   photos?: PhotoStore | null;
   /** Haiku: tap options for a new Board card's two questions. */
   boardCoach?: BoardCoach | null;
+  /** What now's why line, item tags and weekly summary (Haiku; Sonnet weekly). Null: code-only whys. */
+  whatNow?: WhatNowWriter | null;
   /** Fallback time zone; each user has their own. */
   timeZone: string;
   now?: () => Date;
@@ -406,29 +408,48 @@ export function createApp(deps: AppDeps) {
     res.json(await setHealthScore(db, today(), score, "score" in b ? "health_app" : "tap"));
   }));
 
+  const WhatNowBody = z.object({
+    minutesFree: z.number().int().nonnegative().nullable().default(null),
+    notNow: z.array(z.string()).default([]),
+    signals: z.object({
+      place: z.string().max(40).nullish(),
+      battery: z.number().min(0).max(1).nullish(),
+      moving: z.boolean().nullish(),
+      headphones: z.boolean().nullish(),
+    }).optional(),
+    overrides: z.object({
+      energy: z.enum(["low", "medium", "high"]).optional(),
+      place: z.string().max(40).optional(),
+      minutesFree: z.number().int().nonnegative().optional(),
+      alone: z.boolean().optional(),
+    }).optional(),
+    replaces: z.string().uuid().nullish(),
+    flips: z.array(z.object({
+      key: z.enum(["place", "free", "energy", "company"]),
+      from: z.union([z.string(), z.number()]).nullable(),
+      to: z.union([z.string(), z.number()]).nullable(),
+    })).max(8).optional(),
+  });
+
+  // One pick for right now, with the context filled in from what LifeOS already knows (no questions).
   r.post("/what-now", h(async (req, res) => {
-    const b = z.object({
-      minutesFree: z.number().int().nonnegative().nullable().default(null),
-      notNow: z.array(z.string()).default([]),
-    }).parse(req.body ?? {});
-    const d = today();
-    const [log] = await db.query<{ day_mode: string | null }>(`select day_mode from day_log where day = $1`, [d]);
-    const mode = await activeMode(db, d);
-    const season = await currentSeason(db);
-    const goals = await listGoals(db);
-    const items = await listItems(db, { status: ["active", "doing"], someday: false, limit: 2000 });
-    const pick = whatNow(items, {
-      today: d,
-      minutesFree: b.minutesFree,
-      pillarOrder: season?.pillar_order ?? ["wealth", "health", "wisdom", "joy"],
-      focusGoalIds: goals.filter((g) => g.status === "focus").map((g) => g.id),
-      goalGap: Object.fromEntries(goals.map((g) => [g.id, goalGap(g, d)])),
-      energy: log?.day_mode === "recover" ? "low" : log?.day_mode === "push" ? "high" : "medium",
-      mode: mode?.kind ?? null,
-      notNow: b.notNow,
+    const b = WhatNowBody.parse(req.body ?? {});
+    const out = await runWhatNow(db, b, {
+      now: now(), timeZone: tz(), writer: deps.whatNow ?? null,
+      aiAllowed: async () => deps.aiBudgetUsd == null || (await sys((d) => globalSpend(d))) < deps.aiBudgetUsd,
     });
-    res.json({ pick });
+    res.json(out);
   }));
+
+  // What they did with a pick: Do it, Not now, Already done, or closed the sheet without a tap.
+  r.post("/what-now/:id/act", h(async (req, res) => {
+    const b = z.object({ action: z.enum(["do", "not_now", "done", "closed"]) }).parse(req.body);
+    res.json({ ok: await actOnPick(db, z.string().uuid().parse(req.params.id), b.action) });
+  }));
+
+  // "What LifeOS knows about me": the weekly summary, the counts, and the strongest leanings.
+  r.get("/what-now/profile", h(async (_req, res) => { res.json(await whatNowProfile(db)); }));
+  r.delete("/what-now/history", h(async (_req, res) => { await forgetWhatNow(db); res.json({ ok: true }); }));
 
   // Pomodoro rounds, sent when a round ends (or later from the offline queue).
   r.post("/sessions", h(async (req, res) => {
@@ -449,6 +470,8 @@ export function createApp(deps: AppDeps) {
        returning *`,
       [b.clientId, b.itemId ?? null, b.pillar ?? null, b.kind, b.startedAt, b.plannedMinutes, b.actualMinutes, b.completed],
     );
+    // A Pomodoro on something What now picked tells it whether the size guess was right.
+    if (b.itemId && b.kind === "focus") await notePomodoro(db, b.itemId, b.completed);
     res.json(row);
   }));
 
@@ -1023,7 +1046,7 @@ export function createApp(deps: AppDeps) {
     const tables = [
       "captures", "items", "goals", "seasons", "modes", "day_log", "focus_sessions", "interests",
       "journal_entries", "journal_threads", "journal_mentions", "journal_reflections", "spends", "spend_evidence", "spend_rules", "ai_usage",
-      "profile_notes", "lists", "people", "item_people", "routing_lessons",
+      "profile_notes", "lists", "people", "item_people", "routing_lessons", "whatnow_log", "whatnow_profile",
     ];
     const out: Record<string, unknown> = { exportedAt: new Date().toISOString(), user: await meJson() };
     for (const t of tables) out[t] = await db.query(`select * from ${t} order by 1`);

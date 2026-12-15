@@ -126,8 +126,8 @@
             },
             {
               "name": "Today",
-              "label": "LifeOS today",
-              "description": "Next thing, focus and reminders for today",
+              "label": "LifeOS: one thing",
+              "description": "The one thing to do now and why, with Do it, Not now, Catch up and Close the day",
               "minWidth": "250dp",
               "minHeight": "110dp",
               "targetCellWidth": 4,

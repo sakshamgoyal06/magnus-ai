@@ -53,7 +53,7 @@ export default function WhatNow() {
         if (!live) return;
         logId.current = r.logId ?? null;
         setRes(r); setOffline(false);
-        rememberPick(r.pick);
+        rememberPick(r.pick, r.logId ?? null, r.firstStep ?? null);
         void updateTodayWidget();
       } catch (e) {
         if (!live) return;

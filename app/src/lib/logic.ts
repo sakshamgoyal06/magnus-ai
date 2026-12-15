@@ -248,37 +248,70 @@ export function nextEvent<T extends Span>(events: T[], now: Date): T | null {
   return events.filter((e) => !e.allDay && e.end > now).sort((a, b) => a.start.getTime() - b.start.getTime())[0] ?? null;
 }
 
-/** What the home-screen Today widget shows. Built from the phone's cache plus whatever was fetched fresh. */
+/** What the home-screen "One thing" widget (widget name "Today") shows. Built from the phone's cache plus whatever was fetched fresh. */
 export interface WidgetData {
-  next: { title: string; why: string; pillar: string | null } | null;
+  /**
+   * The one thing to do now: today's What now pick, else the first focus item. `logId` is the pick's
+   * What now log row (for Do it / Not now); missing when it's a focus item or data from 0.5.0.
+   */
+  next: { title: string; why: string; pillar: string | null; firstStep?: string | null; itemId?: string | null; logId?: string | null } | null;
   due: { title: string; when: string | null }[];
   /** The calendar event on now or next today, e.g. { when: "Now", title: "Standup" }. Missing on data from 0.4.0. */
   event?: { title: string; when: string } | null;
   /** Things waiting in the Unsorted tray. Missing on data from 0.4.0. */
   unsorted?: number;
+  /** Past their day and still open. Missing on data from 0.5.0. */
+  overdue?: number;
   queued: number;
   updatedAt: string;
 }
 
-type WidgetItem = { title: string; pillar: string | null; due_date: string | null; remind_at: string | null; event_start: string | null };
+type WidgetItem = { id?: string; title: string; pillar: string | null; due_date: string | null; remind_at: string | null; event_start: string | null };
 export function widgetData(input: {
-  today: { focusItems: WidgetItem[]; due: WidgetItem[] } | null;
+  today: { focusItems: WidgetItem[]; due: WidgetItem[]; overdue?: unknown[] } | null;
   /** The last "What now?" pick, only if it was made today. */
-  pick: { item: { title: string; pillar: string | null }; why: string } | null;
+  pick: { item: { id?: string; title: string; pillar: string | null }; why: string; firstStep?: string | null } | null;
+  logId?: string | null;
   events: Span[]; unsorted: number; queued: number; now: Date;
 }): WidgetData {
   const { today, pick, now } = input;
   const focus = today?.focusItems[0];
   const ev = nextEvent(input.events, now);
   return {
-    next: pick ? { title: pick.item.title, why: pick.why, pillar: pick.item.pillar }
-      : focus ? { title: focus.title, why: "focus", pillar: focus.pillar } : null,
+    next: pick ? { title: pick.item.title, why: pick.why, pillar: pick.item.pillar, firstStep: pick.firstStep ?? null, itemId: pick.item.id ?? null, logId: input.logId ?? null }
+      : focus ? { title: focus.title, why: "focus", pillar: focus.pillar, firstStep: null, itemId: focus.id ?? null, logId: null } : null,
     due: (today?.due ?? []).slice(0, 3).map((i) => ({ title: i.title, when: whenLabel(i, now) })),
     event: ev ? { title: ev.title, when: ev.start <= now ? "Now" : hhmm(ev.start) } : null,
     unsorted: input.unsorted,
+    overdue: today?.overdue?.length ?? 0,
     queued: input.queued,
     updatedAt: now.toISOString(),
   };
+}
+
+/** From this hour the One thing widget leads with Close the day (the same hour as Today's evening link). */
+export const WIDGET_EVENING = 20;
+
+/**
+ * Should the widget ask the server for a new What now pick? Yes when there is none from today, or it is
+ * over 3 hours old (the same rest a Not now gets). Otherwise the pick stays put, so the home screen doesn't
+ * shuffle every half hour and the What now log isn't filled with picks nobody saw.
+ */
+export function pickIsStale(savedAt: string | null, now: Date): boolean {
+  if (!savedAt) return true;
+  const t = Date.parse(savedAt);
+  if (Number.isNaN(t)) return true;
+  return ymd(new Date(t)) !== ymd(now) || now.getTime() - t > 3 * 3_600_000 || t > now.getTime() + 60_000;
+}
+
+/** "Catch up" count on the widget: what slipped plus what Magnus wasn't sure where to file. */
+export const catchUpCount = (d: Pick<WidgetData, "overdue" | "unsorted"> | null) => (d?.overdue ?? 0) + (d?.unsorted ?? 0);
+
+/** Free minutes for a pick made from the widget: until the next event, or open-ended (null) past 4 hours. */
+export function widgetMinutesFree(events: Span[], now: Date): number | null {
+  const end = new Date(now); end.setHours(22, 0, 0, 0);
+  const m = minutesFree(events, now, end > now ? end : new Date(now.getTime() + 60 * 60_000));
+  return m >= 240 ? null : Math.max(10, m);
 }
 
 /**

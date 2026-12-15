@@ -11,6 +11,7 @@ import { runAllJobs } from "./jobs.js";
 import { ClaudeReviewer, RoutedReviewer } from "./ai/review.js";
 import { ClaudeBoardCoach } from "./ai/board.js";
 import { SupabasePhotoStore } from "./domain/boardPhotos.js";
+import { ClaudeWhatNow, RoutedWhatNow } from "./ai/whatNowAi.js";
 
 const env = loadEnv();
 const db = createPgDb(env.LIFEOS_DATABASE_URL);
@@ -37,9 +38,15 @@ const photos = env.LIFEOS_SUPABASE_URL && env.LIFEOS_SUPABASE_SERVICE_KEY
   ? new SupabasePhotoStore(env.LIFEOS_SUPABASE_URL, env.LIFEOS_SUPABASE_SERVICE_KEY)
   : null;
 const boardCoach = new ClaudeBoardCoach({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST });
+// What now: Haiku writes the why line and tags tasks; Sonnet writes the weekly taste summary only.
+const whatNow = new RoutedWhatNow({
+  fast: new ClaudeWhatNow({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: "low" }),
+  smart: new ClaudeWhatNow({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_SMART, effort: "low" }),
+});
 const app = createApp({
   photos,
   boardCoach,
+  whatNow,
   mail,
   reviewer,
   reviewEveryDays: env.LIFEOS_REVIEW_EVERY_DAYS,
@@ -59,7 +66,7 @@ const app = createApp({
 });
 
 // Per-user jobs (resume triggers, Sunday journal note, goal check, hourly Gmail spends), checked every 10 minutes.
-const tick = () => runAllJobs(db, { journaler, google, mail, reviewer, reviewEveryDays: env.LIFEOS_REVIEW_EVERY_DAYS }).catch((e) => console.error("jobs failed", e));
+const tick = () => runAllJobs(db, { journaler, google, mail, reviewer, reviewEveryDays: env.LIFEOS_REVIEW_EVERY_DAYS, whatNow }).catch((e) => console.error("jobs failed", e));
 setInterval(tick, 10 * 60_000);
 void tick();
 

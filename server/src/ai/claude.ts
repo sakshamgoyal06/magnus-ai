@@ -46,14 +46,20 @@ const SAVE_ITEM = {
       fit: nullable({
         type: "object",
         additionalProperties: false,
-        required: ["minutes", "energy", "where", "with", "cost", "tags"],
+        required: ["minutes", "energy", "where", "with", "cost", "tags", "needs", "vague", "first_step"],
         properties: {
-          minutes: nullable({ type: "integer", description: "Time it takes: a film's runtime, a trip's hours in minutes." }),
+          minutes: nullable({ type: "integer", description: "Time it takes: a film's runtime, a trip's hours in minutes, a realistic guess for a task." }),
           energy: nullable({ type: "string", enum: ["low", "medium", "high"] }),
           where: nullable({ type: "string", enum: ["home", "out"] }),
           with: nullable(str),
           cost: nullable(str),
           tags: { type: "array", items: str },
+          needs: nullable({
+            type: "array", items: { type: "string", enum: ["phone", "laptop", "out", "person", "quiet"] },
+            description: "For tasks: phone (can be done on the phone), laptop, out (must go somewhere), person (needs someone else), quiet (needs a calm focused block).",
+          }),
+          vague: nullable({ type: "boolean", description: "True when a task has no clear finished state (\"work on portfolio\", \"sort out taxes\")." }),
+          first_step: nullable({ ...str, description: "For vague or big tasks: the first concrete action, 10 minutes or less, starting with a verb, in their language." }),
         },
       }),
       progress: nullable({
@@ -310,6 +316,7 @@ Filing rules:
 - Keep their words. original_text holds exactly what they said for that thing. Never translate Hindi or Urdu. Titles stay in the language they used.
 - Moments: save a moment ONLY when they explicitly ask you to note, log, save, remember or journal it ("note this", "yaad rakhna", "log: ..."). Feelings, news, stories, facts about themselves, questions and things to talk through are NOT moments; talk instead.
 - Poetry: a line like "poem line: ..." is a list_item on the poetry list with the line in original_text, filed under the best matching known seed, or a new seed name if none fits.
+- Todos, follow-ups and waiting-ons get fit too: minutes (a realistic guess), energy, needs, and vague with a first_step when there is no clear finished state. This is what lets "What now?" pick the right thing later without asking them.
 - Joy lists: films and shows go to watch, songs and music to learn to songs, books and articles to read, places to travel, dishes and restaurants to food, things to buy someday to wishlist. Fill fit from what you know (runtime, energy, home or out, cost, tags).
 - Dates and times are in their time zone. "kal" means tomorrow, "parso" the day after. A reminder needs remind_at. A todo with a day gets due_date. If a date is ambiguous, pick the nearer one; they can edit it.
 - A photo: read it. A book cover is a read item, a poster is a watch item, a receipt or note becomes todos or shopping. Any other photo: talk about it.

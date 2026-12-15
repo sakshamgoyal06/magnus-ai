@@ -7,7 +7,7 @@ import { blocksQueue, failCause, failMessage, multipartBody, type MultipartPart 
 import type { Connection } from "./settings";
 import type {
   ProfileNote, ItemPerson, ItemType, Lesson, List, ListSummary, ListTemplate, Person, PersonRole,
-  CaptureResult, Goal, Item, JoyList, JoyMood, JoyPicks, ListName, Mode, ModeKind, PauseReason, Rating, ResumeTrigger, Season, Status_, Today, Week, WhatNowPick, YouTubeMix, YouTubeStatus,
+  CaptureResult, Goal, Item, JoyList, JoyMood, JoyPicks, ListName, Mode, ModeKind, PauseReason, Rating, ResumeTrigger, Season, Status_, Today, Week, WhatNowFact, WhatNowOverrides, WhatNowProfile, WhatNowResult, WhatNowSignals, YouTubeMix, YouTubeStatus,
 } from "./types";
 
 /** For status 0 (never got an answer): when the request started, whether we gave up waiting, and the phone's own error. */
@@ -323,7 +323,14 @@ export const api = {
   score: (b: { tap: "good" | "okay" | "low" } | { score: number }) => request<unknown>("/v1/day/score", { method: "POST", json: b }),
   approveDay: () => request<unknown>("/v1/day/approve", { method: "POST", json: {} }),
   shutdown: (note: string | null) => request<unknown>("/v1/day/shutdown", { method: "POST", json: { note } }),
-  whatNow: (b: { minutesFree: number | null; notNow: string[] }) => request<{ pick: WhatNowPick | null }>("/v1/what-now", { method: "POST", json: b }),
+  whatNow: (b: {
+    minutesFree: number | null; notNow: string[]; signals?: WhatNowSignals; overrides?: WhatNowOverrides;
+    replaces?: string | null; flips?: { key: WhatNowFact["key"]; from: string | number | null; to: string | number | null }[];
+  }) => request<WhatNowResult>("/v1/what-now", { method: "POST", json: b }),
+  whatNowAct: (logId: string, action: "do" | "not_now" | "done" | "closed") =>
+    request<{ ok: boolean }>(`/v1/what-now/${logId}/act`, { method: "POST", json: { action } }),
+  whatNowProfile: () => request<WhatNowProfile>("/v1/what-now/profile"),
+  forgetWhatNow: () => request<{ ok: boolean }>("/v1/what-now/history", { method: "DELETE" }),
   session: (b: { clientId: string; itemId?: string | null; pillar?: string | null; kind: "focus" | "short_break" | "long_break"; startedAt: string; plannedMinutes: number; actualMinutes: number; completed: boolean }) =>
     request<unknown>("/v1/sessions", { method: "POST", json: b }),
 

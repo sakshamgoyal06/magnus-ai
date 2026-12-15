@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "./types.js";
-import { whatNow, type WhatNowContext } from "./whatNow.js";
+import { buildTaste, type LogRow } from "./taste.js";
+import { echoCounts, guessEnergy, NO_SITUATION, whatNow, type WhatNowContext } from "./whatNow.js";
 
 let n = 0;
 function item(p: Partial<Item>): Item {
@@ -61,5 +62,71 @@ describe("whatNow", () => {
   it("explains the pick", () => {
     const f = item({ title: "Upload endpoint", pillar: "wealth", goal_id: "g1", due_date: "2026-12-04" });
     expect(whatNow([f], ctx)!.why).toBe("due tomorrow, moves your focus goal");
+  });
+
+  it("a vague item is offered as its first step, sized as the step", () => {
+    const vague = item({ title: "Work on portfolio", pillar: "wealth", fit: { minutes: 120, vague: true, first_step: "Write the 3 project headings" } });
+    const pick = whatNow([vague], { ...ctx, minutesFree: 20 })!;
+    expect(pick.firstStep).toBe("Write the 3 project headings");
+    expect(pick.minutes).toBe(10);
+  });
+
+  it("errands that need going out wait while you're home, and come first once you're out", () => {
+    const errand = item({ title: "Pick up the mixer", pillar: "joy", fit: { minutes: 20, needs: ["out"] } });
+    const call = item({ title: "Call the plumber", pillar: "joy", fit: { minutes: 10, needs: ["phone"] } });
+    const home = { ...ctx, situation: { ...NO_SITUATION, place: "home" } };
+    expect(whatNow([errand, call], home)!.item.title).toBe("Call the plumber");
+    const out = { ...ctx, situation: { ...NO_SITUATION, place: "out" } };
+    const pick = whatNow([errand, call], out)!;
+    expect(pick.item.title).toBe("Pick up the mixer");
+    expect(pick.reasons).toContain("you're already out");
+  });
+
+  it("laptop work is never offered on the move", () => {
+    const deck = item({ title: "Finish deck", pillar: "wealth", fit: { minutes: 30, needs: ["laptop"] } });
+    const text = item({ title: "Text Aman", pillar: "joy", fit: { minutes: 5, needs: ["phone"] } });
+    expect(whatNow([deck, text], { ...ctx, situation: { ...NO_SITUATION, moving: true } })!.item.title).toBe("Text Aman");
+  });
+
+  it("learns from taps: what they keep taking at this time ranks up", () => {
+    const wealth = item({ title: "Wealth task", pillar: "wealth", fit: { minutes: 20 } });
+    const wisdom = item({ title: "Wisdom task", pillar: "wisdom", fit: { minutes: 20 } });
+    expect(whatNow([wealth, wisdom], { ...ctx, partOfDay: "evening" })!.item.title).toBe("Wealth task");
+    const row = (pillar: string, action: LogRow["action"]): LogRow => ({
+      kind: "task", item_type: "todo", list: null, pillar, size: "medium", effort: "medium", part_of_day: "evening",
+      situation: null, action, finished: null,
+    });
+    const rows = [...Array(6)].flatMap(() => [row("wisdom", "do"), row("wealth", "not_now")]);
+    const pick = whatNow([wealth, wisdom], { ...ctx, partOfDay: "evening", taste: buildTaste(rows) })!;
+    expect(pick.item.title).toBe("Wisdom task");
+    expect(pick.reasons.join(" ")).toMatch(/you usually take/);
+  });
+
+  it("now and then tries a close runner-up", () => {
+    const a = item({ title: "A", pillar: "wealth" });
+    const b = item({ title: "B", pillar: "health" });
+    expect(whatNow([a, b], { ...ctx, explore: 0.5 })!.item.title).toBe("A");
+    const pick = whatNow([a, b], { ...ctx, explore: 0.05 })!;
+    expect(pick.item.title).toBe("B");
+    expect(pick.explore).toBe(true);
+  });
+
+  it("something they keep coming back to ranks up", () => {
+    const a = item({ title: "Portfolio website redesign", pillar: "joy" });
+    const b = item({ title: "Other thing", pillar: "joy" });
+    const echo = echoCounts([a, b], ["portfolio website redesign", "need to do the portfolio website", "redesign portfolio this week"]);
+    expect(echo[a.id]).toBe(2);
+    const pick = whatNow([b, a], { ...ctx, echo })!;
+    expect(pick.item.title).toBe("Portfolio website redesign");
+    expect(pick.reasons).toContain("you keep coming back to it");
+  });
+
+  it("guesses energy from what's known, and learns from corrections", () => {
+    const base = { dayMode: null, mode: null, hour: 10, notNowsToday: 0, mood: null, correction: 0 };
+    expect(guessEnergy(base).energy).toBe("medium");
+    expect(guessEnergy({ ...base, dayMode: "recover" })).toEqual({ energy: "low", from: "your health score" });
+    expect(guessEnergy({ ...base, hour: 23 }).energy).toBe("low");
+    expect(guessEnergy({ ...base, mode: "sick" }).energy).toBe("low");
+    expect(guessEnergy({ ...base, hour: 23, correction: 1 })).toEqual({ energy: "medium", from: "how you usually feel at this hour" });
   });
 });

@@ -29,7 +29,7 @@ describe("capture tools", () => {
     if (a?.tool !== "save_item") return;
     expect(a.input.list).toBeNull();
     expect(a.input.due_date).toBeNull();
-    expect(a.input.fit).toEqual({ minutes: null, energy: "low", where: null, with: null, cost: null, tags: [] });
+    expect(a.input.fit).toEqual({ minutes: null, energy: "low", where: null, with: null, cost: null, tags: [], needs: null, vague: null, first_step: null });
     expect(a.input.progress).toBeNull();
   });
 

@@ -10,7 +10,9 @@ export const LIMITS = { captures: 150, journal: 30, aiReads: 20, drafts: 10 } as
 export type LimitKind = keyof typeof LIMITS;
 
 // USD per million tokens (input, output). Estimates for limits and the admin page, not billing.
-const PRICES: [RegExp, number, number][] = [[/haiku/, 1, 5], [/sonnet/, 3, 15], [/opus/, 5, 25]];
+const PRICES: [RegExp, number, number][] = [
+  [/haiku-5/, 0.1, 0.5], [/haiku/, 1, 5], [/sonnet-5/, 2, 10], [/sonnet/, 3, 15], [/opus-5-5/, 4, 20], [/opus/, 5, 25],
+];
 
 export function costUsd(model: string | null | undefined, input: number, output: number): number {
   const p = PRICES.find(([re]) => re.test(model ?? ""));

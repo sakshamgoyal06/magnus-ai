@@ -133,6 +133,11 @@ describe("API", () => {
     await call("/v1/items", { method: "POST", json: { type: "todo", title: "Call Nani", pillar: "joy", fit: { minutes: 10 } } });
     const pick = await call("/v1/what-now", { method: "POST", json: { minutesFree: 30 } });
     expect(pick.body.pick.item.title).toBe("Call Nani");
+    expect(pick.body.facts.find((f: { key: string }) => f.key === "energy").value).toBe("low");
+    const act = await call(`/v1/what-now/${pick.body.logId}/act`, { method: "POST", json: { action: "not_now" } });
+    expect(act.body).toEqual({ ok: true });
+    const prof = await call("/v1/what-now/profile");
+    expect(prof.body.stats).toMatchObject({ shown: 1, skipped: 1 });
   });
 
   it("goals: one focus per pillar", async () => {

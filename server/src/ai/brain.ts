@@ -33,6 +33,9 @@ export const SaveItem = z.object({
     with: z.string().nullable(),
     cost: z.string().nullable(),
     tags: z.array(z.string()),
+    needs: z.array(z.enum(["phone", "laptop", "out", "person", "quiet"])).nullable(),
+    vague: z.boolean().nullable(),
+    first_step: z.string().max(200).nullable(),
   }).nullable(),
   progress: z.object({
     current: z.number().nullable(),
@@ -246,7 +249,7 @@ function fillShape(input: unknown, shape: Record<string, unknown>): unknown {
 }
 
 const OPTIONAL_KEYS = new Set(["new_list", "confidence", "alternatives", "people"]);
-const SAVE_ITEM_NESTED = { fit: ["minutes", "energy", "where", "with", "cost"], progress: ["current", "total", "unit", "stage"] };
+const SAVE_ITEM_NESTED = { fit: ["minutes", "energy", "where", "with", "cost", "needs", "vague", "first_step"], progress: ["current", "total", "unit", "stage"] };
 
 /**
  * save_item is not a strict tool (too many nullable fields for the API's strict-mode limit), so the

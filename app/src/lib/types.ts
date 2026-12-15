@@ -95,7 +95,21 @@ export interface Today {
   overdue?: Item[];
 }
 
-export interface WhatNowPick { item: Item; why: string; kind: "task" | "joy"; lighter: boolean; minutes: number }
+export interface WhatNowPick {
+  item: Item; why: string; kind: "task" | "joy"; lighter: boolean; minutes: number;
+  /** Servers from 15 Dec 2026: the small first action for a vague item, and whether this pick is a try-out. */
+  firstStep?: string | null; reasons?: string[]; explore?: boolean;
+}
+/** A fact What now assumed (place, free time, energy, company). Tapping it changes it to next. */
+export interface WhatNowFact { key: "place" | "free" | "energy" | "company"; label: string; value: string | number | null; next: string | number | null; from: string }
+export interface WhatNowResult { pick: WhatNowPick | null; logId?: string | null; facts?: WhatNowFact[]; why?: string | null; firstStep?: string | null }
+export interface WhatNowSignals { place?: string | null; battery?: number | null; moving?: boolean | null; headphones?: boolean | null }
+export interface WhatNowOverrides { energy?: "low" | "medium" | "high"; place?: string; minutesFree?: number; alone?: boolean }
+export interface WhatNowProfile {
+  summary: string[]; updatedAt: string | null;
+  stats: { shown: number; taken: number; skipped: number; finished: number; flips: number };
+  leanings: { text: string; likes: boolean }[];
+}
 
 export interface Week {
   start: string; end: string; coming: Item[]; done: Item[]; waiting: Item[]; someday: Item[]; moved: Item[];

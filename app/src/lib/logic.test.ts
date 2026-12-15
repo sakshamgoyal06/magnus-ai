@@ -140,9 +140,12 @@ test("widget capture: what comes back from the sheet or camera", () => {
 });
 
 test("widget capture: what the widget shows for 5 seconds", () => {
-  const item = { title: "Past Lives" };
+  const item = { id: "i1", title: "Past Lives" };
   assert.equal(widgetFlash("x", { state: "sent", reply: null }, { reply: "Added to Watch.", cards: [] }).reply, "Added to Watch.");
-  assert.equal(widgetFlash("x", { state: "sent", reply: null }, { reply: null, cards: [{ kind: "saved", item }] }).reply, "Filed: Past Lives");
+  const one = widgetFlash("x", { state: "sent", reply: null }, { reply: null, cards: [{ kind: "saved", item }] });
+  assert.equal(one.reply, "Filed: Past Lives");
+  assert.equal(one.itemId, "i1");
+  assert.equal(widgetFlash("x", null, { reply: "ok", cards: [{ kind: "saved", item }, { kind: "saved", item: { id: "i2", title: "B" } }] }).itemId, null);
   assert.equal(widgetFlash("x", { state: "queued", reply: "offline" }, null).state, "queued");
   assert.deepEqual(widgetFlash("x", { state: "failed", reply: "Too big" }, null), { state: "failed", said: "x", reply: "Too big" });
   assert.match(widgetFlash("x", { state: "sending", reply: null }, null).reply, /in Chat/);

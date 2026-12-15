@@ -1,3 +1,4 @@
+import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
@@ -14,6 +15,10 @@ import { emit } from "../../lib/bus";
 import { LISTS, type Item, type ListTemplate } from "../../lib/types";
 
 type Summary = Awaited<ReturnType<typeof api.lists>>;
+/** Things you keep that aren't lists: who's who, moments from chat, journal entries, and notes. */
+const KEPT: [React.ComponentProps<typeof Feather>["name"], string, "/people" | "/moments" | "/journal" | "/kind/notes"][] = [
+  ["users", "People", "/people"], ["star", "Moments", "/moments"], ["feather", "Journal", "/journal"], ["file-text", "Notes", "/kind/notes"],
+];
 const TEMPLATES: [ListTemplate, string][] = [["media", "Things to watch, read or hear"], ["place", "Places to go"], ["shopping", "Things to buy"], ["checklist", "Steps to tick off"], ["notes", "Anything else"]];
 
 export default function Lists() {
@@ -25,8 +30,11 @@ export default function Lists() {
   const [freeOpen, setFreeOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const local = cachedItems();
-  // Before the first fetch (or offline on an old cache) show the starter lists.
-  const slugs = data?.lists ? data.lists.filter((l) => !l.archived_at).map((l) => l.slug) : [...LISTS];
+  // Before the first fetch (or offline on an old cache) show the starter lists. After it, an empty
+  // starter list stays out of the way until something lands on it; lists you made always show.
+  const live = data?.lists ? data.lists.filter((l) => !l.archived_at) : null;
+  const slugs = live ? live.filter((l) => !l.starter || l.want || l.doing || l.done_this_year).map((l) => l.slug) : [...LISTS];
+  const hidden = live ? live.filter((l) => l.starter && !l.want && !l.doing && !l.done_this_year).map((l) => listMeta(l.slug).label) : [];
   const counts = (l: string) => {
     const s = data?.lists.find((x) => x.slug === l);
     if (s) return s;
@@ -41,14 +49,12 @@ export default function Lists() {
         <H1>Lists</H1>
         <ProfileButton />
       </Row>
-      <Row gap={8}><Button small kind="secondary" title="For the tank" onPress={() => router.push("/joy")} /><Button small title="Free time?" onPress={() => setFreeOpen(true)} /></Row>
-      <Muted>Everything you want to watch, read, hear, try and make. Say “add … to watch” or share it from any app. Name a new list and Magnus makes it.</Muted>
-      <Row gap={8} style={{ flexWrap: "wrap" }}>
-        <Chip label="People" onPress={() => router.push("/people")} />
-        <Chip label="Memories" onPress={() => router.push("/kind/memory")} />
-        <Chip label="Principles" onPress={() => router.push("/kind/principle")} />
-        <Chip label="Open questions" onPress={() => router.push("/kind/question")} />
-      </Row>
+      <Pressable onPress={() => setFreeOpen(true)} accessibilityRole="button" accessibilityLabel="Free time? Pick something from your lists"
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: t.action, borderRadius: 14, minHeight: 52, paddingHorizontal: 16, opacity: pressed ? 0.8 : 1 })}>
+        <Feather name="coffee" size={20} color={t.actionInk} />
+        <Text style={{ flex: 1, fontFamily: font.bodySemi, fontSize: 15, color: t.actionInk }}>Free time? Three things that fit</Text>
+        <Feather name="chevron-right" size={18} color={t.actionInk} />
+      </Pressable>
 
       {doingNow.length ? (
         <View style={{ gap: 4 }}>
@@ -77,9 +83,20 @@ export default function Lists() {
         <Pressable onPress={() => setNewOpen(true)} accessibilityRole="button" accessibilityLabel="New list"
           style={({ pressed }) => ({ width: "48%", flexGrow: 1, borderRadius: 16, borderWidth: 1, borderStyle: "dashed", borderColor: t.line, padding: 14, gap: 6, justifyContent: "center", opacity: pressed ? 0.8 : 1 })}>
           <H3>+ New list</H3>
-          <Muted>Gifts for Maa, Goa trip, books for later…</Muted>
+          <Muted>{hidden.length ? `Or just say “add … to ${hidden[0]!.toLowerCase()}”. Waiting empty: ${hidden.join(", ")}` : "Gifts for Maa, Goa trip, books for later…"}</Muted>
         </Pressable>
       </View>
+      <H3>Kept</H3>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+        {KEPT.map(([icon, label, href]) => (
+          <Pressable key={href} onPress={() => router.push(href)} accessibilityRole="button" accessibilityLabel={label}
+            style={({ pressed }) => ({ width: "48%", flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.line, padding: 14, opacity: pressed ? 0.8 : 1 })}>
+            <Feather name={icon} size={18} color={t.ink} />
+            <Text style={{ fontFamily: font.bodySemi, fontSize: 15, color: t.ink }}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Muted>Everything you want to watch, read, hear, try and make. Say “add … to watch” or share it from any app. Name a new list and Magnus makes it.</Muted>
       <FreeTime open={freeOpen} onClose={() => setFreeOpen(false)} />
       <NewList open={newOpen} onClose={() => setNewOpen(false)} onMade={() => void refresh()} />
     </Screen>

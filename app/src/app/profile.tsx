@@ -20,7 +20,17 @@ const APP_COMMIT = (process.env.EXPO_PUBLIC_COMMIT ?? "").slice(0, 7);
 
 const USAGE: [keyof Me["usage"]["today"], string][] = [["captures", "Captures"], ["journal", "Journal entries"], ["aiReads", "AI reads"], ["drafts", "Drafts"]];
 
-/** Your account: who you are (Google), your user id, preferences, today's usage, sign out, export, delete. */
+/** One menu for everything about you that isn't today: Magnus's picture of you, goals, people, money, settings. */
+const MENU: [React.ComponentProps<typeof Feather>["name"], string, string, "/about" | "/goals" | "/people" | "/spends" | "/settings" | "/lessons"][] = [
+  ["user", "What Magnus knows about you", "About you, and your goal and what matters for each pillar. Magnus reads this before every reply.", "/about"],
+  ["target", "Goals and season", "North star, one focus per pillar, non-negotiables, day times.", "/goals"],
+  ["users", "People", "Who Magnus knows about, birthdays, what they've seen and want.", "/people"],
+  ["credit-card", "Money", "Spends from chat and bank emails, and what to check.", "/spends"],
+  ["settings", "Settings and connections", "Google, calendars, places, health app, sync, widgets.", "/settings"],
+  ["book-open", "What Magnus learned", "Where things go, learned from your moves.", "/lessons"],
+];
+
+/** You: who you are (Google), the menu, preferences, today's usage, sign out, export, delete. */
 export default function Profile() {
   const t = useTheme();
   useTopic("account");
@@ -86,18 +96,14 @@ export default function Profile() {
         </Card>
       ) : null}
 
-      <Card onPress={() => router.push("/about")}>
-        <Row><Feather name="user" size={18} color={t.ink} /><Body style={{ flex: 1 }}>What Magnus knows about you</Body><Feather name="chevron-right" size={18} color={t.muted} /></Row>
-        <Muted>About you, and your goal, where you are and what matters for each pillar. Magnus reads this before every reply.</Muted>
-      </Card>
-
-      <Card onPress={() => router.push("/people")}>
-        <Row><Feather name="users" size={18} color={t.ink} /><Body style={{ flex: 1 }}>People</Body><Feather name="chevron-right" size={18} color={t.muted} /></Row>
-        <Muted>Who Magnus knows about, what they've seen and what they want.</Muted>
-      </Card>
-      <Card onPress={() => router.push("/lessons")}>
-        <Row><Feather name="book-open" size={18} color={t.ink} /><Body style={{ flex: 1 }}>What Magnus learned</Body><Feather name="chevron-right" size={18} color={t.muted} /></Row>
-        <Muted>Where things go, learned from your moves. Forget any that were one-offs.</Muted>
+      <Card>
+        {MENU.map(([icon, label, line, href], n) => (
+          <Pressable key={href} onPress={() => router.push(href)} accessibilityRole="button" accessibilityLabel={label}
+            style={({ pressed }) => ({ paddingVertical: 10, gap: 2, opacity: pressed ? 0.7 : 1, borderTopWidth: n ? 1 : 0, borderTopColor: t.line })}>
+            <Row><Feather name={icon} size={18} color={t.ink} /><Body style={{ flex: 1 }}>{label}</Body><Feather name="chevron-right" size={18} color={t.muted} /></Row>
+            <Muted>{line}</Muted>
+          </Pressable>
+        ))}
       </Card>
 
       <H2>Preferences</H2>
@@ -123,7 +129,6 @@ export default function Profile() {
         </>
       ) : null}
 
-      <Card onPress={() => router.push("/settings")}><Row><Feather name="settings" size={18} color={t.ink} /><Body style={{ flex: 1 }}>Settings</Body><Feather name="chevron-right" size={18} color={t.muted} /></Row></Card>
       {u?.role === "admin" ? <Card onPress={() => router.push("/admin")}><Row><Feather name="users" size={18} color={t.ink} /><Body style={{ flex: 1 }}>Admin: users and invites</Body><Feather name="chevron-right" size={18} color={t.muted} /></Row></Card> : null}
 
       <H2>Your data</H2>

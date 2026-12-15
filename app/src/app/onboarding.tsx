@@ -214,7 +214,7 @@ function Permissions({ next }: { next: () => void }) {
   const [got, setGot] = useState<Record<string, boolean>>({});
   const mark = (k: string, v: boolean) => setGot((g) => ({ ...g, [k]: v }));
   const rows: { key: string; title: string; why: string; ask: () => Promise<boolean>; optional?: boolean }[] = [
-    { key: "notify", title: "Notifications", why: "Reminders, the morning brief, the shutdown nudge and the Pomodoro bell.", ask: askNotificationPermission },
+    { key: "notify", title: "Notifications", why: "Reminders, the morning brief, the Close the day nudge and the Pomodoro bell.", ask: askNotificationPermission },
     { key: "mic", title: "Microphone", why: "Hold the mic to send a voice note in Hindi, English or both.", ask: async () => (await requestRecordingPermissionsAsync()).granted },
     { key: "calendar", title: "Calendar", why: "Read today's events from the Google account on this phone, to plan around them and spot clashes.", ask: askCalendar },
     { key: "location", title: "Location (optional)", why: "Place reminders: “when I'm at DMart, buy atta”. Choose “Allow all the time” on the next screen.", ask: () => askLocation(true), optional: true },

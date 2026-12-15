@@ -24,7 +24,7 @@ const SPEND_HEADLINE: Record<Extract<Card, { kind: "spend" }>["outcome"], string
   added: "Spend noted", merged: "Matched with your bank email", possible_duplicate: "Noted, maybe already counted", edited: "Spend updated", deleted: "Spend removed",
 };
 
-function headline(c: Card): string {
+export function headline(c: Card): string {
   switch (c.kind) {
     case "saved":
       if (c.item.needs_sort) return "Not sure where this goes";

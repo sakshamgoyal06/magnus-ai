@@ -147,6 +147,18 @@ describe("syncGmailSpends", () => {
     expect(await monthTotals(db, "2026-12", "Asia/Kolkata", 3)).toEqual([
       { month: "2026-10", spent: 0 }, { month: "2026-11", spent: 60 }, { month: "2026-12", spent: 170 },
     ]);
+    // "Always" is the default; "Just this one" afterwards puts the rule and the other spends back.
+    const before = (await monthSpends(db, "2026-12", "Asia/Kolkata")).spends.map((x) => [x.id, x.category]);
+    const target = before.find(([id]) => id !== dec.spends[0].id)![0] as string;
+    const moved = await editSpend(db, target, { category: "travel" });
+    expect(moved!.ruleUndo).toMatchObject({ hadRule: true, prev: "entertainment", to: "travel" });
+    expect(moved!.alsoMoved).toBe(moved!.ruleUndo!.moved.length);
+    await editSpend(db, target, { restoreRule: moved!.ruleUndo });
+    const after = (await monthSpends(db, "2026-12", "Asia/Kolkata")).spends.map((x) => [x.id, x.id === target ? "entertainment" : x.category]);
+    expect(after).toEqual(before);
+    mails.e = { id: "e", at: "2026-12-04T08:00:00Z", from: "alerts@hdfcbank.net", subject: "UPI txn", text: "Rs.70.00 has been debited from account **1234 to VPA chai.point@ybl CHAI POINT on 04-12-26." };
+    await syncGmailSpends(db, fake, null);
+    expect((await monthSpends(db, "2026-12", "Asia/Kolkata")).spends.find((x) => x.amount === 70)!.category).toBe("entertainment");
   });
 });
 

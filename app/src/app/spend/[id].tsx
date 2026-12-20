@@ -7,7 +7,7 @@ import { Big, Body, Button, Card, Chip, Divider, Field, H2, Label, Muted, Row, S
 import { useCached } from "../../lib/hooks";
 import {
   CATEGORY_META, ESSENTIAL, PAID_LABEL, PAID_VIA, SOURCE_LABEL, SPEND_CATEGORIES, rupees, shortDate, spendsApi,
-  type PaidVia, type Spend, type SpendCategory, type SpendDetail, type SpendPatch,
+  type PaidVia, type RuleUndo, type Spend, type SpendCategory, type SpendDetail, type SpendPatch,
 } from "../../lib/spends";
 import { useTheme } from "../../lib/theme";
 
@@ -43,6 +43,43 @@ export default function SpendScreen() {
       else (back as Record<string, unknown>)[k] = (s as unknown as Record<string, unknown>)[k];
     }
     void run(text, () => spendsApi.edit(s.id, p), () => spendsApi.edit(s.id, back));
+  }
+
+  /**
+   * A new category counts for every spend at this merchant by default (the usual case). "Just this one"
+   * takes that back; Undo puts this spend, the rule and the other spends back as they were.
+   */
+  const [always, setAlways] = useState<{ spendId: string; category: SpendCategory; undo: RuleUndo | null; on: boolean } | null>(null);
+  function pickCategory(c: SpendCategory) {
+    if (!s) return;
+    const old = s.category;
+    const label = CATEGORY_META[c].label;
+    if (!s.merchant) { save({ category: c, justThis: true }, `Moved to ${label}.`); return; }
+    let undo: RuleUndo | null = null;
+    void run(`Moved to ${label}. ${s.merchant} goes there from now on.`, async () => {
+      const r = await spendsApi.edit(s.id, { category: c });
+      undo = r.ruleUndo ?? null;
+      setAlways({ spendId: s.id, category: c, undo, on: true });
+    }, () => {
+      setAlways(null);
+      return spendsApi.edit(s.id, { category: old, justThis: true, ...(undo ? { restoreRule: undo } : {}) });
+    });
+  }
+  function setAlwaysOn(on: boolean) {
+    if (!s || !always || always.on === on) return;
+    const label = CATEGORY_META[always.category].label;
+    if (!on) {
+      const undo = always.undo;
+      void run(`Only this one moved to ${label}.`, async () => {
+        if (undo) await spendsApi.edit(s.id, { restoreRule: undo });
+        setAlways({ ...always, on: false });
+      });
+    } else {
+      void run(`${s.merchant} goes to ${label} from now on.`, async () => {
+        const r = await spendsApi.edit(s.id, { category: always.category });
+        setAlways({ ...always, undo: r.ruleUndo ?? null, on: true });
+      });
+    }
   }
 
   if (!s) {
@@ -96,8 +133,8 @@ export default function SpendScreen() {
 
       <Card>
         <Label>Category</Label>
-        <CategoryPicker s={s} onPick={(c, justThis) => save({ category: c, justThis },
-          `Moved to ${CATEGORY_META[c].label}.${justThis || !s.merchant ? "" : ` ${s.merchant} goes there from now on.`}`)} />
+        <CategoryPicker s={s} busy={busy} always={always?.spendId === s.id && always.category === s.category ? always.on : null}
+          onPick={pickCategory} onAlways={setAlwaysOn} />
         <Label>Is it a need?</Label>
         <Row style={{ flexWrap: "wrap" }}>
           <Chip label="Need" selected={essential} onPress={() => save({ essential: true }, "Counted in what a month needs.")} />
@@ -179,19 +216,29 @@ function WhyCard({ s, busy, onSave }: { s: Spend; busy: boolean; onSave: (p: Spe
   );
 }
 
-function CategoryPicker({ s, onPick }: { s: Spend; onPick: (c: SpendCategory, justThis: boolean) => void }) {
-  const [pending, setPending] = useState<SpendCategory | null>(null);
+function CategoryPicker({ s, busy, always, onPick, onAlways }: {
+  s: Spend; busy: boolean; always: boolean | null; onPick: (c: SpendCategory) => void; onAlways: (on: boolean) => void;
+}) {
+  const t = useTheme();
   return (
     <View style={{ gap: 8 }}>
       <Row style={{ flexWrap: "wrap" }}>
-        {SPEND_CATEGORIES.map((c) => <Chip key={c} label={CATEGORY_META[c].label} selected={(pending ?? s.category) === c}
-          onPress={() => { if (c === s.category) setPending(null); else if (!s.merchant) onPick(c, true); else setPending(c); }} />)}
+        {SPEND_CATEGORIES.map((c) => <Chip key={c} label={CATEGORY_META[c].label} selected={s.category === c}
+          onPress={() => { if (c !== s.category && !busy) onPick(c); }} />)}
       </Row>
-      {pending ? (
-        <Row style={{ flexWrap: "wrap" }}>
-          <Chip label={`Always for ${s.merchant}`} onPress={() => { onPick(pending, false); setPending(null); }} />
-          <Chip label="Just this one" onPress={() => { onPick(pending, true); setPending(null); }} />
-        </Row>
+      {always !== null && s.merchant ? (
+        <View style={{ gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: always ? t.action : t.line, backgroundColor: t.surface }}>
+          <Row gap={8} style={{ alignItems: "center" }}>
+            <Feather name={always ? "check-circle" : "circle"} size={18} color={always ? t.action : t.muted} />
+            <Body style={{ flex: 1 }}>
+              {always ? `Every spend at ${s.merchant} goes to ${CATEGORY_META[s.category].label}` : `Only this spend moved to ${CATEGORY_META[s.category].label}`}
+            </Body>
+          </Row>
+          <Row style={{ flexWrap: "wrap" }}>
+            <Chip label={`Always for ${s.merchant}`} selected={always} onPress={() => onAlways(true)} />
+            <Chip label="Just this one" selected={!always} onPress={() => onAlways(false)} />
+          </Row>
+        </View>
       ) : null}
     </View>
   );

@@ -882,13 +882,20 @@ export async function spendDetail(db: Db, id: string) {
 }
 
 export type SpendPatch = Partial<Pick<Spend, "amount" | "merchant" | "category" | "direction" | "reason" | "notes" | "essential" | "my_share" | "split_with" | "paid_via">>
-  & { justThis?: boolean; spentOn?: string; reviewed?: boolean; settled?: boolean };
+  & { justThis?: boolean; spentOn?: string; reviewed?: boolean; settled?: boolean; restoreRule?: RuleUndo };
+
+/**
+ * What a category change did to the merchant's rule and its other spends, so "Just this one" (or Undo)
+ * can put it all back: the rule's category before (`hadRule` false = there was none) and each spend moved.
+ */
+export interface RuleUndo { hadRule: boolean; prev: SpendCategory | null; to: SpendCategory; moved: { id: string; category: SpendCategory }[] }
 
 /**
  * Fix a spend. A new category (or essential flag) is remembered for the merchant unless `justThis`:
  * other spends at the same merchant that were never hand-edited move too, and future ones land there.
  */
-export async function editSpend(db: Db, id: string, p: SpendPatch, timeZone = "Asia/Kolkata"): Promise<{ spend: Spend; alsoMoved: number } | null> {
+export async function editSpend(db: Db, id: string, p: SpendPatch, timeZone = "Asia/Kolkata"):
+  Promise<{ spend: Spend; alsoMoved: number; ruleUndo?: RuleUndo } | null> {
   return db.transaction(async (tx) => {
     const has = (k: keyof SpendPatch) => p[k] !== undefined;
     const [s] = await tx.query<{ id: string; merchant_key: string | null }>(
@@ -915,7 +922,28 @@ export async function editSpend(db: Db, id: string, p: SpendPatch, timeZone = "A
     );
     if (!s) return null;
     let alsoMoved = 0;
-    if ((p.category || p.essential !== undefined) && s.merchant_key && !p.justThis) {
+    let ruleUndo: RuleUndo | undefined;
+    if (p.restoreRule && s.merchant_key) {
+      // "Just this one" after the fact: the rule and the other spends go back to how they were.
+      const r = p.restoreRule;
+      if (r.hadRule && r.prev) {
+        await tx.query(`update spend_rules set category = $2, updated_at = now() where merchant_key = $1`, [s.merchant_key, r.prev]);
+      } else if (!r.hadRule) {
+        await tx.query(
+          `delete from spend_rules where merchant_key = $1 and essential is null and reason is null and subscription is null`, [s.merchant_key],
+        );
+      }
+      for (const m of r.moved) {
+        await tx.query(
+          `update spends set category = $2 where id = $1 and merchant_key = $3 and edited_at is null and category = $4`,
+          [m.id, m.category, s.merchant_key, r.to],
+        );
+      }
+    } else if ((p.category || p.essential !== undefined) && s.merchant_key && !p.justThis) {
+      if (p.category) {
+        const [prev] = await tx.query<{ category: SpendCategory }>(`select category from spend_rules where merchant_key = $1`, [s.merchant_key]);
+        ruleUndo = { hadRule: !!prev, prev: prev?.category ?? null, to: p.category, moved: [] };
+      }
       await tx.query(
         `insert into spend_rules (merchant_key, category, essential) values ($1, $2, $3)
          on conflict (user_id, merchant_key) do update set category = coalesce(excluded.category, spend_rules.category),
@@ -923,13 +951,17 @@ export async function editSpend(db: Db, id: string, p: SpendPatch, timeZone = "A
         [s.merchant_key, p.category ?? null, p.essential ?? null, p.essential !== undefined],
       );
       if (p.category) {
-        alsoMoved = (await tx.query(
-          `update spends set category = $2 where merchant_key = $1 and id <> $3 and edited_at is null and category <> $2 returning id`,
+        const moved = await tx.query<{ id: string; category: SpendCategory }>(
+          `update spends s set category = $2 from (
+             select id, category from spends where merchant_key = $1 and id <> $3 and edited_at is null and category <> $2 for update
+           ) o where s.id = o.id returning s.id, o.category`,
           [s.merchant_key, p.category, id],
-        )).length;
+        );
+        alsoMoved = moved.length;
+        if (ruleUndo) ruleUndo.moved = moved;
       }
     }
-    return { spend: (await getSpend(tx, id))!, alsoMoved };
+    return { spend: (await getSpend(tx, id))!, alsoMoved, ...(ruleUndo ? { ruleUndo } : {}) };
   });
 }
 

@@ -67,8 +67,10 @@ export type ActivityFilter = "all" | "review" | "gmail" | "chat";
 export interface SpendPatch {
   amount?: number; merchant?: string | null; category?: SpendCategory; direction?: "debit" | "credit"; reason?: string | null;
   notes?: string | null; essential?: boolean | null; my_share?: number | null; split_with?: string | null; paid_via?: PaidVia | null;
-  spentOn?: string; reviewed?: boolean; settled?: boolean; justThis?: boolean;
+  spentOn?: string; reviewed?: boolean; settled?: boolean; justThis?: boolean; restoreRule?: RuleUndo;
 }
+/** What "Always for <merchant>" changed, so "Just this one" or Undo can put it back. */
+export interface RuleUndo { hadRule: boolean; prev: SpendCategory | null; to: SpendCategory; moved: { id: string; category: SpendCategory }[] }
 
 const changed = <T,>(p: Promise<T>) => p.then((r) => { emit("spends"); return r; });
 
@@ -97,7 +99,7 @@ export const spendsApi = {
     amount: number; merchant?: string | null; reason?: string | null; notes?: string | null; category?: SpendCategory | null;
     spentOn?: string | null; paidVia?: PaidVia | null; myShare?: number | null; splitWith?: string | null; essential?: boolean | null;
   }) => changed(request<LogResult>("/v1/spends", { method: "POST", json: b })),
-  edit: (id: string, b: SpendPatch) => changed(request<{ spend: Spend; alsoMoved: number }>(`/v1/spends/${id}`, { method: "PATCH", json: b })),
+  edit: (id: string, b: SpendPatch) => changed(request<{ spend: Spend; alsoMoved: number; ruleUndo?: RuleUndo }>(`/v1/spends/${id}`, { method: "PATCH", json: b })),
   remove: (id: string) => changed(request<Spend>(`/v1/spends/${id}`, { method: "DELETE" })),
   restore: (id: string) => changed(request<Spend>(`/v1/spends/${id}/restore`, { method: "POST", json: {} })),
   merge: (id: string, into: string) => changed(request<Spend>(`/v1/spends/${id}/merge`, { method: "POST", json: { into } })),

@@ -7,6 +7,7 @@ import { activeMode, endMode, MODE_RULES, startMode } from "./modes.js";
 import { resumeForPerson } from "./resume.js";
 import { todayMood } from "./journal.js";
 import { chatContext } from "./chatContext.js";
+import { askEverything, describeRecall, looksLikeQuestion, type AskResult } from "./ask.js";
 import { moneyContext } from "./money.js";
 import { editSpend, getSpend, logSpend, restoreSpend, setSpendDeleted, type Spend } from "./spends.js";
 import { describeNow, localDate } from "./time.js";
@@ -166,6 +167,10 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
   const chosen = input.listSlug ? await findList(db, input.listSlug) : null;
   const organizeWords = [words, preview?.title, preview?.caption].filter(Boolean).join("\n") || null;
   const organize = deps.organize ? await organizeContext(db, organizeWords, { canCreateLists: true }) : null;
+  // Ask: a question gets everything else that matches too (people, journal, money, earlier chat).
+  const recall = looksLikeQuestion(words)
+    ? describeRecall(await askEverything(db, words!, { limit: 6 }).catch(() => null) ?? EMPTY_ASK, { includeItems: !organize })
+    : null;
 
   let actions: BrainAction[] = [];
   let reply: string | null = null;
@@ -189,6 +194,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
       context: await chatContext(db, { today, timeZone: deps.timeZone, excludeCaptureId: capture.id }),
       money: await moneyContext(db, today, deps.timeZone).catch(() => null),
       organize,
+      recall,
       stream: stream ?? null,
     });
     actions = out.actions;
@@ -400,6 +406,8 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
 }
 
 /** Minutes within which the same words count as a re-send. */
+const EMPTY_ASK: AskResult = { q: "", items: [], people: [], journal: [], spends: [], chat: [] };
+
 export const REPEAT_WITHIN_MIN = 10;
 
 const sameWords = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, " ").trim();

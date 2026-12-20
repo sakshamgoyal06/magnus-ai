@@ -48,6 +48,7 @@ import { tidyAfterStatus } from "./google/youtube.js";
 import type { LinkPreview } from "./domain/linkPreview.js";
 import { guessShareList, shareLists } from "./domain/share.js";
 import { listLists } from "./domain/lists.js";
+import { closeRoutes } from "./routes/close.js";
 
 export interface AppDeps {
   db: Db;
@@ -868,6 +869,7 @@ export function createApp(deps: AppDeps) {
 
   youtubeRoutes(r, h, { db, google, googleFor: () => googleFor(db), today, now, tz });
   organizeRoutes(r, h, { db, today });
+  closeRoutes(r, h, { db, today, timeZone: tz, now });
   boardRoutes(r, h, { db, photos: deps.photos ?? null, coach: deps.boardCoach ?? null, today, userId: () => me().id, limit: () => limit("captures") });
 
   // Gmail drafts: LifeOS writes, Saksham sends from Gmail. There is no send permission.

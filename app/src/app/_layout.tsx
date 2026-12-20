@@ -150,6 +150,9 @@ function App() {
         <Stack.Screen name="review" options={{ animation: "none" }} />
         <Stack.Screen name="shutdown" options={{ animation: "none" }} />
         <Stack.Screen name="catch-up" />
+        <Stack.Screen name="sweep" />
+        <Stack.Screen name="mind" />
+        <Stack.Screen name="ask" />
         <Stack.Screen name="modes" />
         <Stack.Screen name="goals" />
         <Stack.Screen name="board/index" />

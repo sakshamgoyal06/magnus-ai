@@ -12,7 +12,8 @@ import { editSpend, getSpend, logSpend, restoreSpend, setSpendDeleted, type Spen
 import { describeNow, localDate } from "./time.js";
 import { LIST_PILLAR, LISTS, type Item, type ListName } from "./types.js";
 import { applyPeople, GUESS_BELOW, moveItem, organizeContext, placeOnList, rememberPerson, restorePlacement, SORT_BELOW, type PeopleChange } from "./organize.js";
-import { archiveList } from "./lists.js";
+import { archiveList, findList } from "./lists.js";
+import { describePreview, type LinkPreview } from "./linkPreview.js";
 import { peopleFor, tagPerson, untagPerson, type ItemPerson, type Person, type PersonRole } from "./people.js";
 
 export interface CaptureInput {
@@ -23,6 +24,8 @@ export interface CaptureInput {
   images?: { data: Buffer; mimeType: string }[];
   sharedUrl?: string | null;
   sharedApp?: string | null;
+  /** Share sheet: the list they tapped. The shared thing is filed there whatever Magnus guessed. */
+  listSlug?: string | null;
   capturedAt?: string | null;
 }
 
@@ -79,6 +82,8 @@ export interface CaptureDeps {
    * Older apps get the starter lists only, so nothing they can't show is ever made for them.
    */
   organize?: boolean;
+  /** Reads a shared link's title and caption. Left out in tests that don't need it. */
+  preview?: ((url: string) => Promise<LinkPreview>) | null;
 }
 
 /**
@@ -156,7 +161,11 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
     `select title from items where list = 'poetry' and parent_id is null and deleted_at is null order by updated_at desc limit 40`,
   );
 
-  const organize = deps.organize ? await organizeContext(db, words, { canCreateLists: true }) : null;
+  // A shared link: read what it is (title, caption) so Magnus files the thing, not the URL.
+  const preview = input.sharedUrl && deps.preview ? await deps.preview(input.sharedUrl).catch(() => null) : null;
+  const chosen = input.listSlug ? await findList(db, input.listSlug) : null;
+  const organizeWords = [words, preview?.title, preview?.caption].filter(Boolean).join("\n") || null;
+  const organize = deps.organize ? await organizeContext(db, organizeWords, { canCreateLists: true }) : null;
 
   let actions: BrainAction[] = [];
   let reply: string | null = null;
@@ -167,6 +176,8 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
       images: (input.images ?? []).map((i) => ({ mediaType: i.mimeType as "image/jpeg", base64: i.data.toString("base64") })),
       sharedUrl: input.sharedUrl ?? null,
       sharedApp: input.sharedApp ?? null,
+      sharedPreview: preview ? describePreview(preview) : null,
+      chosenList: chosen ? { slug: chosen.slug, name: chosen.name } : null,
       now: describeNow(now, deps.timeZone),
       today,
       timeZone: deps.timeZone,
@@ -192,6 +203,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
   }
 
   const source = input.kind === "share" ? "share" : input.kind;
+  if (chosen) actions = onChosenList(actions, chosen.slug, { url: input.sharedUrl ?? null, preview, words });
   const cards: Card[] = [];
   const undo: UndoStep[] = [];
   const groupIds = new Map<string, string>();
@@ -380,7 +392,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
     await tx.query(
       `update captures set status = 'processed', reply = $2, result = $3::jsonb, error = null,
          journal_candidates = $4::jsonb where id = $1`,
-      [capture.id, reply, JSON.stringify({ cards, undo, ...modelInfo }), journalCandidates.length ? JSON.stringify(journalCandidates.map((text) => ({ text, state: "pending" }))) : null],
+      [capture.id, reply, JSON.stringify({ cards, undo, ...modelInfo, ...(preview ? { preview } : {}) }), journalCandidates.length ? JSON.stringify(journalCandidates.map((text) => ({ text, state: "pending" }))) : null],
     );
   });
 
@@ -519,4 +531,33 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
     await tx.query(`update captures set undone_at = now() where id = $1`, [captureId]);
   });
   return true;
+}
+
+/** Kinds that are "the thing itself" (go on the picked list); reminders, todos and events stay as they are. */
+const LISTABLE = new Set(["list_item", "moment", "idea", "shopping", "memory"]);
+
+/**
+ * The share sheet's list chip wins: the shared thing goes on that list, sure. If Magnus saved
+ * nothing listable (he only answered, or only made the reminder), the thing is added anyway.
+ */
+export function onChosenList(
+  actions: BrainAction[], slug: string,
+  shared: { url: string | null; preview: LinkPreview | null; words: string | null },
+): BrainAction[] {
+  let placed = false;
+  const out = actions.map((a): BrainAction => {
+    if (a.tool !== "save_item" || !LISTABLE.has(a.input.type)) return a;
+    if (placed) return a;
+    placed = true;
+    return { ...a, input: { ...a.input, type: "list_item", list: slug, new_list: null, confidence: 1, alternatives: null, url: a.input.url ?? shared.url } };
+  });
+  if (placed) return out;
+  const title = (shared.preview?.title ?? shared.words?.split("\n")[0] ?? shared.url ?? "Photo").slice(0, 120);
+  const item: SaveItem = {
+    type: "list_item", title, list: slug, original_text: shared.words, pillar: null, due_date: null, remind_at: null,
+    event_start: null, event_end: null, person: null, place: null,
+    notes: shared.preview?.caption && shared.preview.caption !== title ? shared.preview.caption.slice(0, 500) : null,
+    group: null, poem_seed: null, url: shared.url, goal_id: null, fit: null, progress: null, confidence: 1,
+  };
+  return [{ tool: "save_item", input: item }, ...out];
 }

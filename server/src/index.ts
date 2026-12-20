@@ -3,6 +3,7 @@ import { ClaudeJournaler, RoutedJournaler } from "./ai/journal.js";
 import { RoutedBrain } from "./ai/router.js";
 import { ElevenLabsTranscriber } from "./ai/transcribe.js";
 import { createApp } from "./app.js";
+import { cachedPreview } from "./domain/linkPreview.js";
 import { createPgDb } from "./db/db.js";
 import { loadEnv } from "./env.js";
 import { Google } from "./google/google.js";
@@ -44,6 +45,7 @@ const whatNow = new RoutedWhatNow({
   smart: new ClaudeWhatNow({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_SMART, effort: "low" }),
 });
 const app = createApp({
+  preview: (url) => cachedPreview(url),
   photos,
   boardCoach,
   whatNow,

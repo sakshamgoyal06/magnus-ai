@@ -170,9 +170,19 @@ export async function upload<T>(path: string, parts: MultipartPart[], timeoutMs:
   }
 }
 
+export interface LinkPreview {
+  url: string; site: string; title: string | null; caption: string | null; author: string | null; image: string | null;
+  /** The page showed nothing without signing in (often Instagram). */
+  limited: boolean;
+}
+export interface ShareListChip { slug: string; name: string; icon: string | null; count: number }
+export interface SharePreview { preview: LinkPreview | null; guess: string | null; lists: ShareListChip[]; all: ShareListChip[] }
+
 export interface CaptureUpload {
   clientId: string; kind: "text" | "voice" | "photo" | "share"; text?: string | null; sharedUrl?: string | null;
   sharedApp?: string | null; capturedAt: string; audioUri?: string | null; imageUris?: string[];
+  /** Share sheet: the list they picked for the shared thing. */
+  listSlug?: string | null;
   /** Phone only: where the turn sits in Chat (an edit keeps its place), never sent. */
   sortAt?: string;
 }
@@ -290,6 +300,7 @@ export const api = {
       ...(u.text ? [{ name: "text", value: u.text }] : []),
       ...(u.sharedUrl ? [{ name: "sharedUrl", value: u.sharedUrl }] : []),
       ...(u.sharedApp ? [{ name: "sharedApp", value: u.sharedApp }] : []),
+      ...(u.listSlug ? [{ name: "listSlug", value: u.listSlug }] : []),
       { name: "capturedAt", value: u.capturedAt },
     ];
     if (u.audioUri) parts.push({ name: "audio", filename: "voice.m4a", type: "audio/mp4", bytes: await readFile(u.audioUri, "voice recording") });
@@ -367,6 +378,10 @@ export const api = {
     request<JoyPicks>("/v1/joy/picks", { method: "POST", json: b, timeoutMs: 30_000 }),
   youtubeMix: (b: { mood: JoyMood; minutes?: number; title?: string }) =>
     request<YouTubeMix>("/v1/youtube/mix", { method: "POST", json: b, timeoutMs: 90_000 }),
+
+  // Share to LifeOS: what the link is and which lists to offer (most used first, best guess at the front).
+  sharePreview: (b: { url: string | null; text: string | null }) =>
+    request<SharePreview>("/v1/share/preview", { method: "POST", json: b, timeoutMs: 12_000 }),
 
   // Organize: your own lists, people, the Unsorted tray, moving things, search, what Magnus learned.
   lists: () => request<{ year: string; lists: ListSummary[] }>("/v1/lists"),

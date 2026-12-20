@@ -3,7 +3,7 @@ import type { Journaler } from "./ai/journal.js";
 import { scopedDb, type Db } from "./db/db.js";
 import { REVIEW_FROM_HOUR, REVIEW_UNTIL_HOUR, reviewDue, runGoalReview, type Reviewer } from "./domain/goalReview.js";
 import { weeklyReflection } from "./domain/journal.js";
-import { nightlySweep } from "./domain/comebacks.js";
+import { comebacksReady, nightlySweep } from "./domain/comebacks.js";
 import { runResumeTriggers } from "./domain/resume.js";
 import { syncGmailSpends, type SpendReader } from "./domain/spends.js";
 import { localDate } from "./domain/time.js";
@@ -68,7 +68,7 @@ export async function runUserJobs(root: Db, u: { id: string; time_zone: string }
 
   // Comebacks: late evening, repeats that went by move on, untapped pings count as missed, and
   // tomorrow's pings and brief are planned (the phone picks them up on its next sync).
-  if (hour >= COMEBACK_SWEEP_HOUR && (await claim("comeback_sweep"))) await nightlySweep(db, today, tz, now);
+  if (hour >= COMEBACK_SWEEP_HOUR && (await comebacksReady(db)) && (await claim("comeback_sweep"))) await nightlySweep(db, today, tz, now);
 
   // Spends from bank emails, hourly for people who allowed Gmail. Each user gets their own minute
   // in the hour, so a hundred people don't all hit Gmail at once.

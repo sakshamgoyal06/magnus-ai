@@ -167,6 +167,18 @@ export async function userTimeZone(db: Db): Promise<string> {
 
 // ---------------------------------------------------------------- recurring
 
+let ready = false;
+/**
+ * Whether the comebacks tables are in this database yet. The server can be deployed before the
+ * migration is run; until then everything else (Done, chat) must keep working without them.
+ */
+export async function comebacksReady(db: Db): Promise<boolean> {
+  if (ready) return true;
+  const [r] = await db.query<{ ok: boolean }>(`select to_regclass('public.comebacks') is not null and to_regclass('public.pings') is not null as ok`);
+  ready = !!r?.ok;
+  return ready;
+}
+
 export async function recurringFor(db: Db, itemId: string): Promise<Comeback | null> {
   const [c] = await db.query<Comeback>(
     `select * from comebacks where item_id = $1 and kind = 'recurring' and status = 'active' limit 1`, [itemId],
@@ -199,6 +211,7 @@ export async function setRepeat(db: Db, itemId: string, repeat: Partial<Repeat> 
 }
 
 export async function stopRepeat(db: Db, itemId: string): Promise<boolean> {
+  if (!(await comebacksReady(db))) return false;
   const rows = await db.query(
     `update comebacks set status = 'stopped', updated_at = now() where item_id = $1 and kind = 'recurring' and status = 'active' returning id`, [itemId],
   );
@@ -231,6 +244,7 @@ export async function advanceRecurring(db: Db, c: Comeback, tz: string, now: Dat
  * closing. Returns null when the item doesn't repeat, so the caller closes it as usual.
  */
 export async function doneRecurring(db: Db, itemId: string, now = new Date()): Promise<Item | null> {
+  if (!(await comebacksReady(db))) return null;
   const c = await recurringFor(db, itemId);
   if (!c) return null;
   return advanceRecurring(db, c, await userTimeZone(db), now, true);
@@ -257,6 +271,7 @@ export interface BringUp { comeback_id: string; item_id: string; person_id: stri
 
 /** Open "bring up with" reminders, for chat context and event nudges. */
 export async function openBringUps(db: Db, personIds?: string[]): Promise<BringUp[]> {
+  if (!(await comebacksReady(db))) return [];
   return db.query<BringUp>(
     `select c.id as comeback_id, i.id as item_id, p.id as person_id, p.name as person, i.title
      from comebacks c join items i on i.id = c.item_id join people p on p.id = c.person_id

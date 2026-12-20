@@ -1,5 +1,5 @@
 import { recordUsage } from "./usage.js";
-import { bringUpWith, describeRepeat, setRepeat } from "./comebacks.js";
+import { bringUpWith, comebacksReady, describeRepeat, setRepeat } from "./comebacks.js";
 import type { Brain, BrainAction, BrainStream, SaveItem } from "../ai/brain.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import { shouldTidy, type VoiceTidier } from "../ai/tidy.js";
@@ -294,11 +294,12 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
         // Comebacks: "every morning" repeats the reminder; "next time I see Maa" ties it to her.
         let repeat: string | null = null;
         let bringUp: string | null = null;
-        if (a.repeat) {
+        const comebacksOn = (a.repeat || a.bring_up) && (await comebacksReady(tx));
+        if (a.repeat && comebacksOn) {
           const r = await setRepeat(tx, item.id, { ...a.repeat, on: a.repeat.on ?? null, time: a.repeat.time ?? undefined }, deps.timeZone, now);
           if (r) { item = r.item; repeat = describeRepeat(r.rule); }
         }
-        if (a.bring_up) {
+        if (a.bring_up && comebacksOn) {
           const r = await bringUpWith(tx, item.id, a.bring_up);
           if (r.createdPerson) undo.push({ op: "person_delete", id: r.person.id });
           bringUp = r.person.name;

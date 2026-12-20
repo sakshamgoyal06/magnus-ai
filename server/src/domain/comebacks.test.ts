@@ -56,6 +56,19 @@ describe("repeat rules", () => {
   });
 });
 
+describe("before the migration is run", () => {
+  it("Done, Drop and chat keep working without the comebacks tables", async () => {
+    const root = (db as unknown as { root: Db }).root ?? db;
+    await root.query(`drop table pings`);
+    await root.query(`drop table comebacks`);
+    const item = await createItem(db, { type: "todo", title: "Call bank" });
+    expect((await changeStatus(db, item.id, { action: "done" })).status).toBe("done");
+    const other = await createItem(db, { type: "todo", title: "Pay rent" });
+    expect((await changeStatus(db, other.id, { action: "drop" })).status).toBe("dropped");
+    expect(describeContext(await chatContext(db, { today: "2026-12-20", timeZone: TZ }))).not.toContain("bring up");
+  });
+});
+
 describe("recurring reminders", () => {
   const now = new Date("2026-12-19T04:30:00Z");
 

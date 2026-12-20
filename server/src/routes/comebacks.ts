@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import type { Db } from "../db/db.js";
 import {
-  actOnPing, bringUpWith, buildBrief, comebackStats, describeRepeat, listComebacks, PING_ACTIONS, recurringFor, REPEAT_EVERY,
+  actOnPing, bringUpWith, comebacksReady, buildBrief, comebackStats, describeRepeat, listComebacks, PING_ACTIONS, recurringFor, REPEAT_EVERY,
   setRepeat, stopRepeat, upcomingPings, WEEKDAYS, type Repeat,
 } from "../domain/comebacks.js";
 import { getItem } from "../domain/items.js";
@@ -22,6 +22,7 @@ const RepeatBody = z.object({
 export function comebackRoutes(r: Router, h: Handler, { db, today, tz, now }: ComebackRouteDeps) {
   // What the phone should schedule: today's and tomorrow's pings still to ring, and today's brief.
   r.get("/pings", h(async (req, res) => {
+    if (!(await comebacksReady(db))) { res.json({ pings: [], brief: null, serverTime: now().toISOString() }); return; }
     const q = z.object({ days: z.coerce.number().int().min(1).max(3).default(2) }).parse(req.query);
     const out = await upcomingPings(db, today(), tz(), now(), q.days);
     res.json({ ...out, serverTime: now().toISOString() });

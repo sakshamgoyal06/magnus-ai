@@ -171,3 +171,23 @@ export const TYPE_LABEL: Record<ItemType, string> = {
 export const ROLE_LABEL: Record<PersonRole, string> = {
   with: "with", for: "for", about: "about", owed_by: "owed by", seen: "has seen", wants: "wants",
 };
+
+// ---------- Weekly close: On my mind, the Sunday sweep, Ask (servers from 20 Dec 2026) ----------
+export type MindGroupKey = "overdue" | "today" | "week" | "later" | "person" | "waiting" | "someday" | "no_way_back";
+export interface MindItem extends Item { back_on: string | null; back_with: string | null; group: MindGroupKey }
+export interface MindView { today: string; total: number; groups: { key: MindGroupKey; title: string; line: string; items: MindItem[] }[] }
+export interface SweepRecord { week: string; mindClear: number; note: string | null; at: string }
+export interface Sweep {
+  today: string; from: string;
+  week: { captures: number; daysCaptured: number; filed: number; done: number };
+  cameIn: MindItem[]; open: MindItem[]; coming: MindItem[];
+  done: SweepRecord | null; history: SweepRecord[];
+}
+export interface AskResult {
+  q: string;
+  items: Item[];
+  people: { id: string; name: string; aliases: string[]; relation: string | null; birthday: string | null; notes: string | null; tastes: string | null }[];
+  journal: { id: string; entry_date: string; text: string; summary: string | null }[];
+  spends: { id: string; amount: number; direction: string; merchant: string | null; category: string; spent_at: string }[];
+  chat: { id: string; captured_at: string; said: string; reply: string | null }[];
+}

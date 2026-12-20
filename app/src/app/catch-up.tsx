@@ -109,6 +109,17 @@ export default function CloseTheDay() {
         </Card>
       ) : null}
 
+      {sunday ? (
+        <Card edge={t.action} onPress={() => router.push("/sweep")}>
+          <Row>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Body>Sunday sweep, 5 minutes</Body>
+              <Muted>The whole week: what's open, what's coming back, and anything else on your mind.</Muted>
+            </View>
+            <Feather name="chevron-right" size={18} color={t.ink} />
+          </Row>
+        </Card>
+      ) : null}
       {section("Slipped", slipped, ["done", "tomorrow", "next_week", "drop"])}
       {section("Still open today", stillOpen, ["done", "tomorrow", "someday"])}
       <UnsortedTray />

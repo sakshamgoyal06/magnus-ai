@@ -128,6 +128,10 @@ export default function Today() {
           </Muted>
           <H1>{greeting(now)}</H1>
         </View>
+        <Pressable onPress={() => router.push("/ask")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Ask: search everything"
+          style={{ width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" }}>
+          <Feather name="search" size={22} color={t.ink} />
+        </Pressable>
         <ProfileButton />
       </Row>
 
@@ -274,7 +278,13 @@ export default function Today() {
       </Row>
       <Row gap={8}>
         <Tool icon="cloud-drizzle" label={data.mode ? "Change mode" : "Rough day?"} quiet onPress={() => router.push("/modes")} />
-        <Tool icon="moon" label="Close the day" quiet={!evening} onPress={() => router.push("/catch-up")} />
+        {now.getDay() === 0
+          ? <Tool icon="wind" label="Sunday sweep" quiet={!evening && now.getHours() < 17} onPress={() => router.push("/sweep")} />
+          : <Tool icon="moon" label="Close the day" quiet={!evening} onPress={() => router.push("/catch-up")} />}
+      </Row>
+      <Row gap={8}>
+        <Tool icon="layers" label="On my mind" quiet onPress={() => router.push("/mind")} />
+        {now.getDay() === 0 ? <Tool icon="moon" label="Close the day" quiet onPress={() => router.push("/catch-up")} /> : null}
       </Row>
       {offline ? <Pressable onPress={() => Alert.alert("Offline", "Showing your last saved day. Captures are kept and sent when you're back online.")}><Muted>Showing saved copy</Muted></Pressable> : null}
     </Screen>

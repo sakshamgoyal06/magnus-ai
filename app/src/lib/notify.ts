@@ -87,10 +87,10 @@ export async function snoozeReminder(itemId: string, title: string, choice: "hou
   return at;
 }
 
-/** Morning brief and Close the day, from the season's day times. The old Sunday review is cancelled: Sundays live inside Close the day. */
+/** Morning brief, Close the day and the Sunday sweep, from the season's day times. The old Sunday review is replaced by the sweep. */
 export async function scheduleRhythm(season: Pick<Season, "day"> | null) {
   const day = season?.day ?? { brief: "07:30", shutdown: "21:30", wake: "06:30", workStart: "10:00", workEnd: "19:00" };
-  for (const id of ["rhythm:brief", "rhythm:shutdown", "rhythm:review"]) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+  for (const id of ["rhythm:brief", "rhythm:shutdown", "rhythm:review", "rhythm:sweep"]) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
   const [bh, bm] = day.brief.split(":").map(Number);
   const [sh, sm] = day.shutdown.split(":").map(Number);
   // The server plans the brief once the phone has synced pings (real lines, capped); this is the fallback.
@@ -103,6 +103,12 @@ export async function scheduleRhythm(season: Pick<Season, "day"> | null) {
     identifier: "rhythm:shutdown",
     content: { title: "Close the day", body: "A minute to clear what's open, then stop.", data: { url: "lifeos://catch-up" } },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: sh ?? 21, minute: sm ?? 30, channelId: CH.rhythm },
+  });
+  // Sundays at 6 pm: the five-minute sweep (weekday 1 is Sunday).
+  await Notifications.scheduleNotificationAsync({
+    identifier: "rhythm:sweep",
+    content: { title: "Sunday sweep, 5 minutes", body: "Clear what's open and empty your head for the week.", data: { url: "lifeos://sweep" } },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday: 1, hour: 18, minute: 0, channelId: CH.rhythm },
   });
 }
 
@@ -126,8 +132,9 @@ export async function notifyNow(title: string, body: string, url?: string) {
   await Notifications.scheduleNotificationAsync({ content: { title, body, data: url ? { url } : {} }, trigger: null });
 }
 
-/** Phones set up before Close the day still have the old Sunday review and shutdown schedule: swap it once. */
+/** Phones set up before the Sunday sweep (old Sunday review, or no sweep yet): reschedule once. */
 export async function upgradeRhythm(season: Pick<Season, "day"> | null) {
   const all = await Notifications.getAllScheduledNotificationsAsync();
-  if (all.some((n) => n.identifier === "rhythm:review")) await scheduleRhythm(season);
+  const has = (id: string) => all.some((n) => n.identifier === id);
+  if (has("rhythm:review") || (has("rhythm:shutdown") && !has("rhythm:sweep"))) await scheduleRhythm(season);
 }

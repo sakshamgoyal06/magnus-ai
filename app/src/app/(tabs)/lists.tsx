@@ -16,8 +16,8 @@ import { LISTS, type Item, type ListTemplate } from "../../lib/types";
 
 type Summary = Awaited<ReturnType<typeof api.lists>>;
 /** Things you keep that aren't lists: who's who, moments from chat, journal entries, and notes. */
-const KEPT: [React.ComponentProps<typeof Feather>["name"], string, "/people" | "/moments" | "/journal" | "/kind/notes"][] = [
-  ["users", "People", "/people"], ["star", "Moments", "/moments"], ["feather", "Journal", "/journal"], ["file-text", "Notes", "/kind/notes"],
+const KEPT: [React.ComponentProps<typeof Feather>["name"], string, "/mind" | "/people" | "/moments" | "/journal" | "/kind/notes"][] = [
+  ["layers", "On my mind", "/mind"], ["users", "People", "/people"], ["star", "Moments", "/moments"], ["feather", "Journal", "/journal"], ["file-text", "Notes", "/kind/notes"],
 ];
 const TEMPLATES: [ListTemplate, string][] = [["media", "Things to watch, read or hear"], ["place", "Places to go"], ["shopping", "Things to buy"], ["checklist", "Steps to tick off"], ["notes", "Anything else"]];
 

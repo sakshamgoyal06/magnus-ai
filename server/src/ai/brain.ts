@@ -199,6 +199,11 @@ export interface BrainInput {
    * Present only when the app knows custom lists and the new kinds (older apps get starter lists only).
    */
   organize?: OrganizeContext | null;
+  /**
+   * Ask: when the message reads as a question, what else matches its words across people, journal,
+   * money and earlier chat (and things, for older apps without the organize context). One line each.
+   */
+  recall?: string[] | null;
   /** Live reply text for the app's streaming chat. Leave out for a plain request. */
   stream?: BrainStream | null;
 }

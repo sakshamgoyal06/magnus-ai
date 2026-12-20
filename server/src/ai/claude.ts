@@ -368,6 +368,7 @@ export class ClaudeBrain implements Brain {
       input.money ?? "",
       `Known poem seeds: ${input.poemSeeds.length ? input.poemSeeds.join("; ") : "none yet"}.`,
       ...(input.organize ? describeOrganize(input.organize) : []),
+      ...(input.recall?.length ? ["They're asking something. Answer from these if they cover it, briefly, quoting their words:", ...input.recall] : []),
       `Open items closest to this message (id | type | list | status | title):`,
       ...input.openItems.map((i) => `${i.id} | ${i.type} | ${i.list ?? "-"} | ${i.status} | ${i.title}`),
     ].filter(Boolean).join("\n");

@@ -8,6 +8,7 @@ import { blocksQueue, failCause, failMessage, multipartBody, type MultipartPart 
 import type { Connection } from "./settings";
 import type {
   ProfileNote, ItemPerson, ItemType, Lesson, List, ListSummary, ListTemplate, Person, PersonRole,
+  AskResult, MindView, Sweep, SweepRecord,
   CaptureResult, Goal, Item, JoyList, JoyMood, JoyPicks, ListName, Mode, ModeKind, PauseReason, Rating, ResumeTrigger, Season, Status_, Today, Week, WhatNowFact, WhatNowOverrides, WhatNowProfile, WhatNowResult, WhatNowSignals, YouTubeMix, YouTubeStatus,
 } from "./types";
 
@@ -412,6 +413,11 @@ export const api = {
   mergePerson: (id: string, into: string) => request<Person>(`/v1/people/${id}/merge`, { method: "POST", json: { into } }),
   deletePerson: (id: string) => request<{ ok: boolean }>(`/v1/people/${id}`, { method: "DELETE" }),
   search: (q: string) => request<{ items: Item[] }>(`/v1/search?q=${encodeURIComponent(q)}`),
+  // Weekly close: Ask (search over everything), On my mind, the Sunday sweep.
+  ask: (q: string) => request<AskResult>(`/v1/ask?q=${encodeURIComponent(q)}`, { timeoutMs: 15_000 }),
+  mind: () => request<MindView>("/v1/mind"),
+  sweep: () => request<Sweep>("/v1/sweep"),
+  closeSweep: (b: { mindClear: number; note?: string | null }) => request<SweepRecord>("/v1/sweep/close", { method: "POST", json: b }),
   lessons: () => request<{ lessons: Lesson[] }>("/v1/lessons"),
   deleteLesson: (id: string) => request<{ ok: boolean }>(`/v1/lessons/${id}`, { method: "DELETE" }),
 };

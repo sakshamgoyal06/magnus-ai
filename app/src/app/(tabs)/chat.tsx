@@ -263,7 +263,7 @@ function Empty() {
       {SUGGESTIONS.map((s) => (
         <Card key={s} onPress={() => fillComposer(s)}><Body>“{s}”</Body></Card>
       ))}
-      <Muted>Tap a line to put it in the box. Tap the mic to talk; tap the words to edit them before sending. Share links from YouTube, Spotify or Instagram straight to LifeOS.</Muted>
+      <Muted>Tap a line to put it in the box. Tap the mic to talk, then ■: the words wait in the box until you press Send. Share links from YouTube, Spotify or Instagram straight to LifeOS.</Muted>
     </View>
   );
 }

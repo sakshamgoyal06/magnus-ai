@@ -34,8 +34,8 @@ const BTN = 44;
  * The composer on every tab (see docs/chat-box.md).
  *
  * - The field grows with the text up to six lines, then scrolls inside, and the caret stays in view.
- * - Voice types into the field as you talk, and the view follows the newest words. Tap ■ to send,
- *   tap the words to stop and edit them, X to throw them away.
+ * - Voice types into the field as you talk, and the view follows the newest words. Tap ■ (or the words)
+ *   to stop: the words stay in the box to read or edit, and Send sends them. X throws them away.
  * - + opens Camera and Photos. Photos show as thumbnails with remove; they're shrunk on the phone
  *   before sending so they upload fast on mobile data.
  * - Everything goes through the outbox, so it works offline; the draft survives leaving the tab.
@@ -140,7 +140,7 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
 
   // ---------- sending ----------
   function clearComposer() {
-    setText(""); setPhotos([]); setNote(null); setSelection(undefined);
+    setText(""); setPhotos([]); setNote(null); setSelection(undefined); spoken.current = null;
   }
 
   async function send(words: string, kind: "text" | "voice") {
@@ -177,31 +177,29 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
     setVoice("listening");
   }
 
+  // The words as the mic left them: sent untouched, they still go as a voice note (the server tidies mishearings).
+  const spoken = useRef<string | null>(null);
   const joined = (words: string) => [baseText.current, words].filter(Boolean).join(" ");
 
-  /** ■: stop listening and send everything in the box. */
-  async function stopAndSend() {
-    if (voiceRef.current !== "listening") return;
-    setVoice("finishing");
-    const words = await dict.stop();
-    setVoice("idle");
-    const all = joined(words).trim();
-    if (!words && !photos.length && !baseText.current) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-      setNote({ text: "Didn't catch anything. Try again a little closer to the phone." });
-      return;
-    }
-    await send(all, words ? "voice" : "text");
-  }
-
-  /** Tap on the words: stop listening and leave them in the box to edit. */
-  async function stopAndEdit() {
+  /**
+   * ■ or a tap on the words: stop listening and leave them in the box, like Claude's text box. Nothing is
+   * sent until you press Send.
+   */
+  async function stopListening() {
     if (voiceRef.current !== "listening") return;
     setVoice("finishing");
     const words = await dict.stop();
     setVoice("idle");
     const all = joined(words);
     setText(all);
+    if (!words) {
+      if (!baseText.current) {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        setNote({ text: "Didn't catch anything. Try again a little closer to the phone." });
+      }
+      return;
+    }
+    spoken.current = all.trim();
     setSelection({ start: all.length, end: all.length });
     setTimeout(() => input.current?.focus(), 50);
   }
@@ -318,7 +316,7 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
           <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.critical }} />
           <Text style={{ fontFamily: font.mono, fontSize: 13, color: t.ink }}>{mmss(seconds)}</Text>
           <Text style={{ flex: 1, fontFamily: font.body, fontSize: 13, color: t.muted }} numberOfLines={1}>
-            {voice === "starting" ? "Starting…" : voice === "finishing" ? "Finishing…" : "Listening · tap the words to edit · ■ sends"}
+            {voice === "starting" ? "Starting…" : voice === "finishing" ? "Finishing…" : "Listening · ■ when you're done, then Send"}
           </Text>
         </Animated.View>
       ) : null}
@@ -339,7 +337,7 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
 
         <View style={{ flex: 1, minHeight: BTN, borderRadius: 22, backgroundColor: t.surface, borderWidth: 1, borderColor: listening ? t.critical : t.line }}>
           {listening ? (
-            <Pressable onPress={() => void stopAndEdit()} accessibilityRole="button" accessibilityLabel="Stop and edit the words" accessibilityHint="Keeps what you said in the box">
+            <Pressable onPress={() => void stopListening()} accessibilityRole="button" accessibilityLabel="Stop and edit the words" accessibilityHint="Keeps what you said in the box">
               <ScrollView ref={liveScroll} style={{ maxHeight: FIELD_MAX }} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 11 }}
                 onContentSizeChange={() => liveScroll.current?.scrollToEnd({ animated: true })} showsVerticalScrollIndicator={false}>
                 <Text style={{ fontFamily: font.body, fontSize: 16, lineHeight: 22, color: t.ink }}>
@@ -379,8 +377,8 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
             : answeringId ? "halt" : editing ? "send" : "mic"}
           ring={ring} circle={circle}
           onPress={() => {
-            if (listening) void stopAndSend();
-            else if (hasContent) void send(text.trim(), "text");
+            if (listening) void stopListening();
+            else if (hasContent) void send(text.trim(), spoken.current && text.trim() === spoken.current ? "voice" : "text");
             else if (answeringId) { stopReply(answeringId); void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); }
             else if (editing) return;
             else void startVoice();
@@ -412,7 +410,7 @@ function MainButton({ mode, onPress, ring, circle }: {
   const press = useSharedValue(1);
   const pressStyle = useAnimatedStyle(() => ({ transform: [{ scale: press.value }] }));
   const bg = mode === "stop" ? t.critical : t.action;
-  const label = mode === "mic" ? "Talk to Magnus" : mode === "send" ? "Send" : mode === "stop" ? "Stop and send" : mode === "halt" ? "Stop Magnus" : "Working";
+  const label = mode === "mic" ? "Talk to Magnus" : mode === "send" ? "Send" : mode === "stop" ? "Stop listening" : mode === "halt" ? "Stop Magnus" : "Working";
   return (
     <View style={{ width: circle.width, height: circle.height }}>
       {mode === "stop" ? <Animated.View pointerEvents="none" style={[{ ...circle, position: "absolute", backgroundColor: t.critical }, ring]} /> : null}

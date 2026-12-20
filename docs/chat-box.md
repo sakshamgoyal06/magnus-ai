@@ -21,8 +21,8 @@ Patterns shared by ChatGPT, Claude, WhatsApp and iMessage, and by chat SDKs (Str
 | --- | --- |
 | Empty box | `+` · field · mic |
 | Typing | Field grows to 6 lines then scrolls; small mic inside the field adds by voice; main button is send |
-| Tap mic | Haptic, red border, status line "● 0:04 Listening · tap the words to edit · ■ sends". Words appear in the field (final words in ink, guesses in grey) and the view follows the newest words |
-| Tap ■ | Waits for the last words ("Finishing…"), then sends everything, including anything typed first and any photos |
+| Tap mic | Haptic, red border, status line "● 0:04 Listening · ■ when you're done, then Send". Words appear in the field (final words in ink, guesses in grey) and the view follows the newest words |
+| Tap ■ | Waits for the last words ("Finishing…"), then leaves them in the box (after anything typed first) to read or edit; nothing is sent until you press Send, like Claude's box (Saksham, 20 Dec). Sent untouched, they go as a voice note so the server still tidies mishearings |
 | Tap the words | Stops listening and leaves the text in the box, caret at the end, keyboard up, to edit |
 | Tap X | Throws away what was said; anything typed before stays |
 | Mic blocked / no Google speech / no network for voice | Inline note with the reason, and "Open settings" for permissions (no pop-ups) |

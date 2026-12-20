@@ -21,6 +21,7 @@ import {
   syncGmailSpends, type SpendReader,
 } from "./domain/spends.js";
 import { checkNewSpends, markAlertSeen, unseenAlerts } from "./domain/moneyAlerts.js";
+import { monthInsights } from "./domain/insights.js";
 import { activity, decideSubscription, highlights, moneySummary, monthLetter, shiftMonth } from "./domain/money.js";
 import { processCapture, rateCapture, undoCapture } from "./domain/captures.js";
 import { listProfile, PROFILE_TOPICS, saveProfile } from "./domain/profile.js";
@@ -932,6 +933,7 @@ export function createApp(deps: AppDeps) {
     res.json({
       ...(await monthSpends(db, month, tz())), trend: await monthTotals(db, month, tz()),
       lastSync: await lastSync(), categories: SPEND_CATEGORIES, gmail: await gmailState(),
+      insights: await monthInsights(db, month, tz()),
     });
   }));
   r.get("/spends/summary", h(async (_req, res) => {

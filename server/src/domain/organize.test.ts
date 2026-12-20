@@ -173,6 +173,30 @@ describe("capture with organize", () => {
     expect(await journalCandidates(db)).toEqual([]);
     expect(await decideCandidate(db, r.captureId, 0, "kept")).toBeNull();
   });
+
+  it("keeps a write-up of the day straight in the journal, with a card and an undo", async () => {
+    const day = "today we made naan with paneer at home, I finished the test, went to the gym, a very good day";
+    const brain = new FakeBrain(() => ({
+      actions: [{ tool: "journal_candidate", input: { text: day, whole_entry: true } }], reply: "Sounds like a full day.", invalid: 0,
+    }));
+    const r = await processCapture({ ...deps(brain), journalCard: true }, { clientId: `c-${++n}`, kind: "voice", text: day });
+    expect(r.cards).toEqual([{ kind: "journal", text: day }]);
+    expect(await journalCandidates(db)).toEqual([]);
+    const entries = await db.query<{ client_id: string; original_text: string; entry_date: string }>(`select client_id, original_text, entry_date from journal_entries`);
+    expect(entries).toEqual([{ client_id: `chat-${r.captureId}-0`, original_text: day, entry_date: "2026-12-10" }]);
+
+    await undoCapture(db, r.captureId, "Asia/Kolkata", now());
+    expect(await db.query(`select 1 from journal_entries`)).toHaveLength(0);
+  });
+
+  it("files the day write-up for older apps too, without a card they can't show", async () => {
+    const brain = new FakeBrain(() => ({
+      actions: [{ tool: "journal_candidate", input: { text: "long day, but good", whole_entry: true } }], reply: "Glad.", invalid: 0,
+    }));
+    const r = await capture(brain, "long day, but good");
+    expect(r.cards).toHaveLength(0);
+    expect(await db.query(`select 1 from journal_entries`)).toHaveLength(1);
+  });
 });
 
 describe("watching together", () => {

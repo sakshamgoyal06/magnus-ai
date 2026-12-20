@@ -66,6 +66,8 @@ export type Card =
   | { kind: "updated"; item: Item; action: string }
   | { kind: "mode"; mode: { id: string; kind: ModeKind; ends_on: string; label: string }; pausedCount: number }
   | { kind: "moment_fallback"; item: Item }
+  /** A write-up of their day, kept straight in the journal. */
+  | { kind: "journal"; text: string }
   | {
       kind: "spend"; spend: Spend; outcome: "added" | "merged" | "possible_duplicate" | "edited" | "deleted";
       bankAmount?: number; saidAmount?: number; sender?: string | null; duplicateOf?: Spend | null;

@@ -288,12 +288,17 @@ const JOURNAL_CANDIDATE = {
   name: "journal_candidate",
   description:
     "When they share a feeling, a reflection or how the day went while talking (not asking you to note it): pass that line here. " +
-    "Nothing is saved now; tonight's shutdown asks whether to keep it in their journal. At most two per message.",
+    "A passing feeling (whole_entry false) is only offered: tonight's shutdown asks whether to keep it. " +
+    "When the message as a whole is them writing up their day or a journal entry (\"today we...\", \"aaj ka din...\", what they did and how it felt), " +
+    "set whole_entry true and pass all of it: it goes straight into their journal. At most two per message, and at most one whole entry.",
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["text"],
-    properties: { text: { ...str, description: "Their own words, not a summary, never translated." } },
+    required: ["text", "whole_entry"],
+    properties: {
+      text: { ...str, description: "Their own words, not a summary, never translated. For a whole entry, all of it, tidied only for obvious mishearings." },
+      whole_entry: { type: "boolean", description: "True when the whole message is an account of their day or a journal entry, not a feeling in passing." },
+    },
   },
 } as const;
 
@@ -314,7 +319,7 @@ const ORGANIZE = `Organizing (this app knows your lists, people and fixes):
 - Corrections: "no, that's for X", "that was a book" is move_item on the thing you just filed (from the open items list).
 - Recent fixes show how they want things filed. Follow them.
 - Questions like "where did I park?", "what did I want to gift Aman?", "that biryani place in Goa?": answer from the related things in the context, briefly, quoting their words. If nothing matches, say you don't have it.
-- A feeling or reflection they share while talking is a journal_candidate, never a moment, unless they ask you to note it.`;
+- A feeling or reflection they share while talking is a journal_candidate, never a moment, unless they ask you to note it. When the whole message is them telling you how their day went (a day write-up, a diary entry), it is one journal_candidate with whole_entry true; still talk back as usual.`;
 
 const SYSTEM = `You are Magnus, the person's chief of staff inside their LifeOS app. You know them: the context below has what they told you about themselves and each pillar of their life, their goals, what's coming up, what's been on their mind in their journal, and the last few things they said to you. They talk to you by typing, voice (English, Hindi or Hinglish, already turned into text), photos, and links shared from other apps.
 

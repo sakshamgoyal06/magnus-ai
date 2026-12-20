@@ -148,6 +148,8 @@ export function createApp(deps: AppDeps) {
   const googleFor = (d: Db) => deps.google?.withDb(d) ?? null;
   /** Apps from 0.4.0 send x-lifeos-features: organize (own lists, people, new kinds); older ones get the starter lists only. */
   const organizeOn = (req: Request) => /\borganize\b/.test(req.get("x-lifeos-features") ?? "");
+  /** Newer apps send x-lifeos-features: journal and show a "Kept in your journal" card; older ones would show a blank card, so they get none. */
+  const journalCardOn = (req: Request) => /\bjournal\b/.test(req.get("x-lifeos-features") ?? "");
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -278,7 +280,7 @@ export function createApp(deps: AppDeps) {
     const audio = files.audio?.[0];
     const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
     const result = await processCapture(
-      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null },
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req) },
       {
         ...body,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
@@ -339,7 +341,7 @@ export function createApp(deps: AppDeps) {
     try {
       res.write(sse("start", {}));
       const result = await processCapture(
-        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null },
+        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req) },
         { ...body, audio: null, images: [] },
         {
           signal: stop.signal,

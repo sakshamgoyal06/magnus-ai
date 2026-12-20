@@ -98,8 +98,11 @@ export const RememberPerson = z.object({
 });
 export type RememberPerson = z.infer<typeof RememberPerson>;
 
-/** A feeling or reflection said in chat that could go in the journal. Nothing is saved now; the evening shutdown offers it. */
-export const JournalCandidate = z.object({ text: z.string().min(1).max(1000) });
+/**
+ * A feeling or reflection said in chat that could go in the journal: the evening shutdown offers it. A whole
+ * entry (the message is a write-up of their day) goes straight into the journal instead.
+ */
+export const JournalCandidate = z.object({ text: z.string().min(1).max(4000), whole_entry: z.boolean().nullish() });
 export type JournalCandidate = z.infer<typeof JournalCandidate>;
 
 export const UpdateItem = z.object({

@@ -596,6 +596,36 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
 }
 
 /**
+ * One bank email the code couldn't read, read now by the AI reader (on tap, from Sort unknowns) and
+ * filed like any other. It comes off the unread list whatever the answer.
+ */
+export async function fileUnreadEmail(db: Db, google: Google, reader: SpendReader, gmailId: string): Promise<"added" | "duplicate" | "merged" | "refund" | "skipped"> {
+  try {
+    const mail = await google.readMail(gmailId);
+    const text = mail.text.slice(0, 1500);
+    const alert = await reader.read({ subject: mail.subject, text });
+    if (!alert) return "skipped";
+    const [me] = await db.query<{ id: string; name: string | null; time_zone: string | null }>(`select id, name, time_zone from users where id = lifeos_uid()`).catch(() => []);
+    const bank = bankFrom(mail.from);
+    const whole = cleanText(`${mail.subject} ${mail.text}`);
+    const cut = whole.search(FOOTER);
+    const ref = upiRef(whole) ?? textRef(cut > 40 ? whole.slice(0, cut) : whole);
+    const when = whenPaid(alert.stated ?? statedTime(cleanText(text)), mail.at, me?.time_zone || "Asia/Kolkata");
+    const ev: Evidence = {
+      source: "gmail", amount: alert.amount, direction: alert.direction, at: when.at, precision: when.precision,
+      refHash: ref ? refHash(ref, me?.id ?? "owner", process.env.LIFEOS_TOKEN_KEY ?? "lifeos-spend-refs") : null,
+      account: alert.account, merchant: alert.merchant, sender: bank, gmailId: mail.id, excerpt: excerpt(mail.subject, text),
+      parsedBy: "ai", mailAt: mail.at,
+    };
+    const rules = await spendRules(db);
+    const r = await db.transaction((tx) => fileEmail(tx, ev, `${mail.subject} ${cleanText(text).slice(0, 400)}`, bank, rules, me?.name ?? null));
+    return r.outcome;
+  } finally {
+    await db.query(`delete from spend_unread where gmail_id = $1`, [gmailId]);
+  }
+}
+
+/**
  * The same alert sent twice (ICICI does) has the same words, down to the second or the reference number.
  * Only used when the words carry such a time or number: two ₹60 payments at one shop on one day can be real.
  */

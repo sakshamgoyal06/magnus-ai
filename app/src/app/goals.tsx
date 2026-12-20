@@ -16,6 +16,9 @@ export default function Goals() {
   const { data, refresh } = useCached<{ goals: Goal[]; season: Season | null }>("goals", () => api.goals());
   const board = useCached<Board>("board", () => boardApi.board(), ["board"]);
   const [editing, setEditing] = useState(false);
+  // The New Year journey opens from here any time; in Dec it plans next year.
+  const nowD = new Date();
+  const planYear = nowD.getMonth() === 11 && nowD.getDate() >= 15 ? nowD.getFullYear() + 1 : nowD.getFullYear();
   const header = <Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => (editing ? setEditing(false) : router.back())} hitSlop={12}><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>;
 
   if (editing || (data && !data.season)) {
@@ -49,6 +52,15 @@ export default function Goals() {
           <Button small kind="secondary" title="Redo season" onPress={() => setEditing(true)} />
         </Row>
       </Row>
+      <Card edge={t.action} onPress={() => router.push({ pathname: "/new-year", params: { force: "1" } })}>
+        <Row>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Label color={t.action}>✦ Plan {planYear}</Label>
+            <Body>Look back, choose your year's goals, break them into steady actions with a bad-day minimum.</Body>
+          </View>
+          <Feather name="arrow-right" size={20} color={t.ink} />
+        </Row>
+      </Card>
       {season?.north_star ? <Body style={{ fontStyle: "italic", color: t.muted }}>“{season.north_star}”</Body> : null}
       {season ? <Muted>Season {season.set_on} → review {season.review_on}</Muted> : null}
       {order.map((p) => {

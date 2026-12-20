@@ -12,6 +12,7 @@ import { ClaudeMail } from "./ai/gmail.js";
 import { runAllJobs } from "./jobs.js";
 import { ClaudeReviewer, RoutedReviewer } from "./ai/review.js";
 import { ClaudeBoardCoach } from "./ai/board.js";
+import { ClaudeYearCoach } from "./ai/newYear.js";
 import { SupabasePhotoStore } from "./domain/boardPhotos.js";
 import { ClaudeWhatNow, RoutedWhatNow } from "./ai/whatNowAi.js";
 
@@ -40,6 +41,7 @@ const photos = env.LIFEOS_SUPABASE_URL && env.LIFEOS_SUPABASE_SERVICE_KEY
   ? new SupabasePhotoStore(env.LIFEOS_SUPABASE_URL, env.LIFEOS_SUPABASE_SERVICE_KEY)
   : null;
 const boardCoach = new ClaudeBoardCoach({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST });
+const yearCoach = new ClaudeYearCoach({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST });
 // What now: Haiku writes the why line and tags tasks; Sonnet writes the weekly taste summary only.
 const whatNow = new RoutedWhatNow({
   fast: new ClaudeWhatNow({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: "low" }),
@@ -49,6 +51,7 @@ const app = createApp({
   preview: (url) => cachedPreview(url),
   photos,
   boardCoach,
+  yearCoach,
   whatNow,
   mail,
   reviewer,

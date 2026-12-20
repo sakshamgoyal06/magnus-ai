@@ -28,7 +28,8 @@ export interface LinkPreview {
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 
 const UA = "Mozilla/5.0 (compatible; LifeOS-LinkPreview/1.0; +https://github.com/sakshamgoyal06/magnus-ai)";
-const TIMEOUT_MS = 6000;
+/** One deadline for the whole read, redirects included, so a slow site can't hold the request long. */
+const TIMEOUT_MS = 7000;
 const MAX_BYTES = 800_000;
 const MAX_REDIRECTS = 4;
 
@@ -118,13 +119,14 @@ export const pinnedFetch: Fetcher = (url, init) => new Promise<Response>((resolv
 /** GET with a timeout, a size cap and redirects checked one hop at a time. */
 async function get(raw: string, fetcher: Fetcher, check: boolean): Promise<{ url: string; type: string; body: string } | null> {
   let next = raw;
+  const deadline = AbortSignal.timeout(TIMEOUT_MS);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const u = check ? await safeUrl(next) : new URL(next);
     if (!u) return null;
     const res = await fetcher(u.toString(), {
       redirect: "manual",
       headers: { "user-agent": UA, accept: "text/html,application/json;q=0.9,*/*;q=0.5", "accept-language": "en-IN,en;q=0.9,hi;q=0.8" },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: deadline,
     });
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get("location");

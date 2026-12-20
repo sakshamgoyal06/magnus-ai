@@ -52,7 +52,13 @@ export interface CardPerson { name: string; role: PersonRole; added: boolean }
 export interface Lesson { id: string; words: string; from_type: string | null; from_list: string | null; to_type: string | null; to_list: string | null; created_at: string }
 
 export type Card =
-  | { kind: "saved"; item: Item; people?: ItemPerson[]; newList?: { slug: string; name: string } | null }
+  | {
+      kind: "saved"; item: Item; people?: ItemPerson[]; newList?: { slug: string; name: string } | null;
+      /** Why the server marked this filing worth a look. */
+      check?: ("date" | "new_person" | "new_list" | "close_call")[];
+      /** They didn't say when; Magnus picked the date. */
+      whenGuessed?: boolean;
+    }
   | { kind: "duplicate"; item: Item; existing: Item; people?: CardPerson[] }
   | { kind: "moved"; item: Item; from: { list: string | null; type: string }; newList?: { slug: string; name: string } | null }
   | { kind: "people"; item: Item; changes: CardPerson[] }
@@ -116,7 +122,7 @@ export interface Week {
   focus: { pillar: Pillar | null; minutes: number; rounds: number }[];
 }
 
-export interface Status_ { ok: boolean; today: string; timeZone: string; items: number; imported: number; lists: number; goals: number; setupDone: boolean; speechToText: boolean }
+export interface Status_ { ok: boolean; today: string; timeZone: string; items: number; imported: number; lists: number; goals: number; setupDone: boolean; speechToText: boolean; liveVoice?: boolean }
 
 export const LIST_META: Record<StarterList, { label: string; pillar: Pillar; verb: string; unit?: string }> = {
   watch: { label: "Watch", pillar: "joy", verb: "Watching" },

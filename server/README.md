@@ -5,7 +5,7 @@ Node 22 + TypeScript + Express. Takes captures from the Android app (voice is ty
 ## Run locally
 
 ```bash
-cp .env.example .env   # fill LIFEOS_DATABASE_URL (the LifeOS project), LIFEOS_OWNER_TOKEN, ANTHROPIC_API_KEY (ELEVENLABS_API_KEY is optional and only used if a client uploads audio)
+cp .env.example .env   # fill LIFEOS_DATABASE_URL (the LifeOS project), LIFEOS_OWNER_TOKEN, ANTHROPIC_API_KEY (ELEVENLABS_API_KEY is optional and only used if a client uploads audio; SONIOX_API_KEY turns on live voice, see docs/voice.md)
 npm install
 npm run dev            # http://localhost:8080/health
 npm test               # in-memory Postgres (PGlite) with the real migrations; no network, no keys

@@ -163,6 +163,10 @@ export interface BrainInput {
   images: { mediaType: "image/jpeg" | "image/png" | "image/webp"; base64: string }[];
   sharedUrl: string | null;
   sharedApp: string | null;
+  /** What the shared link is (title, caption, account), read by the server. Null when there's no link or it couldn't be read. */
+  sharedPreview?: string | null;
+  /** The list they picked on the share sheet ("Food"): the shared thing goes there. */
+  chosenList?: { slug: string; name: string } | null;
   now: string;
   today: string;
   timeZone: string;

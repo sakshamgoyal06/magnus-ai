@@ -45,6 +45,9 @@ import { removeAllPictures } from "./domain/board.js";
 import type { PhotoStore } from "./domain/boardPhotos.js";
 import type { BoardCoach } from "./ai/board.js";
 import { tidyAfterStatus } from "./google/youtube.js";
+import type { LinkPreview } from "./domain/linkPreview.js";
+import { guessShareList, shareLists } from "./domain/share.js";
+import { listLists } from "./domain/lists.js";
 
 export interface AppDeps {
   db: Db;
@@ -71,6 +74,8 @@ export interface AppDeps {
   boardCoach?: BoardCoach | null;
   /** What now's why line, item tags and weekly summary (Haiku; Sonnet weekly). Null: code-only whys. */
   whatNow?: WhatNowWriter | null;
+  /** Reads a shared link's title and caption (Share to LifeOS). Null: links are filed from the URL alone. */
+  preview?: ((url: string) => Promise<LinkPreview>) | null;
   /** Fallback time zone; each user has their own. */
   timeZone: string;
   now?: () => Date;
@@ -259,6 +264,7 @@ export function createApp(deps: AppDeps) {
       text: z.string().max(20_000).optional(),
       sharedUrl: z.string().max(2000).optional(),
       sharedApp: z.string().max(100).optional(),
+      listSlug: z.string().max(60).optional(),
       capturedAt: z.string().optional(),
     }).parse(req.body);
     const [seen] = await db.query(`select 1 from captures where client_id = $1`, [body.clientId]);
@@ -267,7 +273,7 @@ export function createApp(deps: AppDeps) {
     const audio = files.audio?.[0];
     const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
     const result = await processCapture(
-      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req) },
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null },
       {
         ...body,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
@@ -275,6 +281,18 @@ export function createApp(deps: AppDeps) {
       },
     );
     res.status(result.status === "failed" ? 503 : 200).json(result);
+  }));
+
+  // Share sheet: what the shared link is (title, caption, picture) and the lists to offer, most used
+  // first with the best guess at the front. Reading the page is free (no AI); the capture reuses it.
+  r.post("/share/preview", h(async (req, res) => {
+    const b = z.object({ url: z.string().max(2000).nullish(), text: z.string().max(5000).nullish() }).parse(req.body);
+    const url = b.url && /^https?:\/\//.test(b.url) ? b.url : null;
+    const preview = url && deps.preview ? await deps.preview(url).catch(() => null) : null;
+    const lists = await listLists(db);
+    const guess = guessShareList(preview, b.text ?? null, lists);
+    const { top, all } = await shareLists(db, guess);
+    res.json({ preview, guess, lists: top, all });
   }));
 
   // The chat's live path: a typed or dictated message, answered as a stream of server-sent events so

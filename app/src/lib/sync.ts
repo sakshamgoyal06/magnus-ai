@@ -37,6 +37,7 @@ function drop(uri?: string | null) {
 export interface NewCapture {
   kind: "text" | "voice" | "photo" | "share";
   text?: string | null; audioUri?: string | null; imageUris?: string[]; sharedUrl?: string | null; sharedApp?: string | null;
+  listSlug?: string | null;
 }
 
 /** Send whatever is waiting now instead of at the next back-off step (the "Try now" button). */
@@ -56,7 +57,7 @@ export async function capture(c: NewCapture, opts: { replaces?: string; sortAt?:
     state: "sending", createdAt: opts.sortAt ?? capturedAt, replaces: opts.replaces ?? null, edited: opts.edited,
   });
   const upload: CaptureUpload = {
-    clientId, kind: c.kind, text: c.text, sharedUrl: c.sharedUrl, sharedApp: c.sharedApp, capturedAt, audioUri, imageUris,
+    clientId, kind: c.kind, text: c.text, sharedUrl: c.sharedUrl, sharedApp: c.sharedApp, listSlug: c.listSlug, capturedAt, audioUri, imageUris,
     sortAt: opts.sortAt,
   };
   enqueue(clientId, "capture", upload);

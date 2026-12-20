@@ -16,11 +16,12 @@ import { handleReminderAction } from "../lib/background";
 import { pullGoalChecks, registerGoalCheckTask } from "../lib/goalChecks";
 import { emit, on } from "../lib/bus";
 import { extractUrl, sharedAppFromUrl } from "../lib/logic";
+import { setPendingShare } from "../lib/pendingShare";
 import { setupNotifications, upgradeRhythm } from "../lib/notify";
 import { getKv } from "../lib/db";
 import type { Season } from "../lib/types";
 import { loadConnection } from "../lib/settings";
-import { capture, flush, refreshItems } from "../lib/sync";
+import { flush, refreshItems } from "../lib/sync";
 import { useTheme } from "../lib/theme";
 
 void SplashScreen.preventAutoHideAsync();
@@ -117,7 +118,7 @@ function App() {
     return () => sub.remove();
   }, []);
 
-  // Share to LifeOS: a link, text or photo from any app becomes a capture.
+  // Share to LifeOS: a link, text or photo from any app opens the share sheet (lists one tap away, a note by voice).
   useEffect(() => {
     if (!ready || !hasShareIntent) return;
     if (!connected) { resetShareIntent(); return; }
@@ -125,10 +126,11 @@ function App() {
     const url = shareIntent.webUrl ?? extractUrl(text);
     const images = (shareIntent.files ?? []).filter((f) => f.mimeType?.startsWith("image/")).map((f) => f.path);
     const title = (shareIntent.meta as Record<string, string | undefined> | null | undefined)?.title;
-    const words = [title, text && text !== url ? text : null].filter(Boolean).join("\n") || null;
-    void capture({ kind: "share", text: words, sharedUrl: url, sharedApp: sharedAppFromUrl(url), imageUris: images });
+    const rest = text && url ? text.replace(url, "").trim() : text;
+    const words = [title, rest].filter(Boolean).join("\n") || null;
+    setPendingShare({ url, words, app: sharedAppFromUrl(url), imageUris: images });
     resetShareIntent();
-    router.navigate("/chat");
+    router.push("/share");
   }, [ready, connected, hasShareIntent, shareIntent, resetShareIntent]);
 
   if (!ready) return null;
@@ -144,6 +146,7 @@ function App() {
         <Stack.Screen name="start" options={{ animation: "none" }} />
         <Stack.Screen name="what-now" options={{ presentation: "transparentModal", animation: "fade" }} />
         <Stack.Screen name="joy" options={{ presentation: "transparentModal", animation: "fade" }} />
+        <Stack.Screen name="share" options={{ presentation: "transparentModal", animation: "fade" }} />
         <Stack.Screen name="review" options={{ animation: "none" }} />
         <Stack.Screen name="shutdown" options={{ animation: "none" }} />
         <Stack.Screen name="catch-up" />

@@ -361,7 +361,15 @@ export class ClaudeBrain implements Brain {
     }));
     const parts: string[] = [];
     if (input.sharedUrl) parts.push(`Shared from ${input.sharedApp ?? "another app"}: ${input.sharedUrl}`);
-    if (input.text) parts.push(input.via === "voice" ? `(voice) ${input.text}` : input.text);
+    if (input.sharedPreview) parts.push(`What the link shows:\n${input.sharedPreview}`);
+    if (input.chosenList) {
+      parts.push(
+        `They picked the ${input.chosenList.name} list (slug ${input.chosenList.slug}) for this. Save the shared thing there as a list_item ` +
+        `with a short, clear title (the dish, place, film, product: not the account name or "Instagram reel"). ` +
+        `If their note asks for a reminder or a plan, also save that as its own item.`,
+      );
+    }
+    if (input.text) parts.push(input.chosenList && input.sharedUrl ? `Their note: ${input.text}` : input.via === "voice" ? `(voice) ${input.text}` : input.text);
     if (!parts.length) parts.push("(photo only)");
     content.push({ type: "text", text: parts.join("\n") });
 

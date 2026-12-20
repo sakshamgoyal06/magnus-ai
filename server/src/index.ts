@@ -2,6 +2,7 @@ import { ClaudeBrain } from "./ai/claude.js";
 import { ClaudeJournaler, RoutedJournaler } from "./ai/journal.js";
 import { RoutedBrain } from "./ai/router.js";
 import { ElevenLabsTranscriber } from "./ai/transcribe.js";
+import { ClaudeTidier } from "./ai/tidy.js";
 import { createApp } from "./app.js";
 import { cachedPreview } from "./domain/linkPreview.js";
 import { createPgDb } from "./db/db.js";
@@ -59,6 +60,8 @@ const app = createApp({
   }),
   journaler,
   google,
+  // Voice notes: Haiku fixes what the phone's recognizer misheard before filing. LIFEOS_VOICE_TIDY=off turns it off.
+  tidier: env.LIFEOS_VOICE_TIDY === "off" ? null : new ClaudeTidier({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST }),
   transcriber: env.ELEVENLABS_API_KEY ? new ElevenLabsTranscriber(env.ELEVENLABS_API_KEY) : null,
   ownerToken: env.LIFEOS_OWNER_TOKEN ?? null,
   ownerEmail: env.LIFEOS_OWNER_EMAIL ?? null,

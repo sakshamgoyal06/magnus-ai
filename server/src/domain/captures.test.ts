@@ -46,6 +46,40 @@ describe("capture pipeline", () => {
     expect(brain.calls[0].today).toBe("2026-12-02");
   });
 
+  it("voice notes are tidied by the tidier before filing; the heard words are kept; failures file as heard", async () => {
+    await db.query(`insert into people (name, aliases) values ('Rohan', '{Ro}')`);
+    const seen: { text: string; terms: string[] }[] = [];
+    const tidier = {
+      async tidy(i: { text: string; terms: string[] }) {
+        seen.push(i);
+        if (i.text.includes("boom")) throw new Error("timeout");
+        return { text: "Parso 6 baje Rohan ko call karna.", model: "claude-haiku-5-5", usage: { input: 50, output: 12 } };
+      },
+    };
+    const brain = new FakeBrain((i) => ({ reply: null, invalid: 0, actions: [{ tool: "save_item", input: { ...blank, type: "reminder", title: "Call Rohan", original_text: i.text } }] }));
+    const r = await processCapture({ ...deps(brain), tidier }, { clientId: "v1", kind: "voice", text: "Paris so 6 but je Rohan ko call karna" });
+    expect(r.status).toBe("processed");
+    expect(r.tidied).toBe("Parso 6 baje Rohan ko call karna.");
+    expect(brain.calls[0].text).toBe("Parso 6 baje Rohan ko call karna.");
+    expect(seen[0].terms).toEqual(expect.arrayContaining(["Rohan", "Ro"]));
+    const [cap] = await db.query<{ text: string; result: { heard?: string } }>(`select text, result from captures where id = $1`, [r.captureId]);
+    expect(cap.text).toBe("Parso 6 baje Rohan ko call karna.");
+    expect(cap.result.heard).toBe("Paris so 6 but je Rohan ko call karna");
+    const [use] = await db.query<{ n: number }>(`select count(*)::int as n from ai_usage where kind = 'voice_tidy'`);
+    expect(use.n).toBe(1);
+
+    // The tidier failing never blocks filing.
+    const r2 = await processCapture({ ...deps(brain), tidier }, { clientId: "v2", kind: "voice", text: "boom goes the dynamite today" });
+    expect(r2.status).toBe("processed");
+    expect(r2.tidied).toBeUndefined();
+    expect(brain.calls[1].text).toBe("boom goes the dynamite today");
+
+    // Typed text and very short voice notes are left alone.
+    await processCapture({ ...deps(brain), tidier }, { clientId: "t1", kind: "text", text: "Paris so 6 but je call" });
+    await processCapture({ ...deps(brain), tidier }, { clientId: "v3", kind: "voice", text: "buy milk" });
+    expect(seen).toHaveLength(2);
+  });
+
   it("is idempotent on client id (offline queue retries)", async () => {
     const brain = new FakeBrain(() => ({ reply: null, invalid: 0, actions: [{ tool: "save_item", input: { ...blank, title: "Buy imli", type: "shopping" } }] }));
     await processCapture(deps(brain), { clientId: "same", kind: "text", text: "buy imli" });

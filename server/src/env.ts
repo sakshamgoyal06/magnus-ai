@@ -15,9 +15,6 @@ const schema = z.object({
   LIFEOS_DAILY_AI_BUDGET_USD: z.coerce.number().positive().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
   ELEVENLABS_API_KEY: z.string().optional(),
-  // Live voice (Soniox real-time, best for Hinglish). Without it the app uses the phone's Google recognizer.
-  SONIOX_API_KEY: z.string().optional(),
-  SONIOX_MODEL: z.string().default("stt-rt-v6"),
   // Captures go code → Haiku → Sonnet (see ai/router.ts). Opus is not used for captures.
   LIFEOS_MODEL_FAST: z.string().default("claude-haiku-5-5"),
   LIFEOS_MODEL_SMART: z.string().default("claude-sonnet-5-5"),

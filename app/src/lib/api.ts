@@ -1,4 +1,3 @@
-import type { VoiceKey } from "./soniox";
 import { fetch as streamingFetch } from "expo/fetch";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
@@ -294,8 +293,6 @@ async function captureStream(
 export const api = {
   health: (c: Connection) => request<{ ok: boolean }>("/health", { timeoutMs: 10_000 }, c),
   status: (c?: Connection) => request<Status_>("/v1/status", { timeoutMs: 15_000 }, c ?? conn),
-  /** Live voice: a temporary Soniox key (one stream). Any failure means "use the phone's recognizer". */
-  voiceKey: () => request<VoiceKey>("/v1/voice/key", { method: "POST", timeoutMs: 4_000 }),
 
   async capture(u: CaptureUpload) {
     const parts: MultipartPart[] = [

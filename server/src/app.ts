@@ -5,7 +5,6 @@ import { z, ZodError } from "zod";
 import type { Brain } from "./ai/brain.js";
 import type { Journaler } from "./ai/journal.js";
 import type { Transcriber } from "./ai/transcribe.js";
-import { VoiceKeyError, type VoiceKeyMinter } from "./ai/soniox.js";
 import { asUser, scopedDb, type Db } from "./db/db.js";
 import { SyncJobs } from "./domain/spendSync.js";
 import {
@@ -60,8 +59,6 @@ export interface AppDeps {
   /** Haiku: reads alert emails the code can't, and writes Gmail drafts. */
   mail?: (SpendReader & DraftWriter) | null;
   transcriber: Transcriber | null;
-  /** Live voice: mints a temporary Soniox key for the app's mic stream. Null: the app uses the phone's recognizer. */
-  voiceKey?: VoiceKeyMinter | null;
   /** The pre-accounts token; it signs in as the owner until Saksham switches to Google sign-in. */
   ownerToken?: string | null;
   /** Google sign-in with this email claims the owner account (all the data from before accounts). */
@@ -289,27 +286,6 @@ export function createApp(deps: AppDeps) {
 
   // Share sheet: what the shared link is (title, caption, picture) and the lists to offer, most used
   // first with the best guess at the front. Reading the page is free (no AI); the capture reuses it.
-  // Live voice: a temporary Soniox key (one stream, used within a minute, 15 minutes at most).
-  // The app falls back to the phone's Google recognizer on any non-200 here.
-  const voiceLimiter = rateLimit(20, 60_000, (req) => req.get("authorization") ?? req.ip ?? "");
-  r.post("/voice/key", voiceLimiter, (req, res, next) => {
-    const mint = deps.voiceKey;
-    if (!mint) { res.status(404).json({ error: "Live voice isn't set up on the server (SONIOX_API_KEY)." }); return; }
-    const user = res.locals.user as AuthUser;
-    const paused = deps.aiBudgetUsd != null
-      ? globalSpend(root).then((spent) => spent >= (deps.aiBudgetUsd as number))
-      : Promise.resolve(false);
-    paused
-      .then(async (stop) => {
-        if (stop) { res.status(429).json({ error: "LifeOS has paused AI for today.", limit: "global" }); return; }
-        res.json(await mint(user.id));
-      })
-      .catch((e) => {
-        if (e instanceof VoiceKeyError) { res.status(e.status).json({ error: e.message }); return; }
-        next(e);
-      });
-  });
-
   r.post("/share/preview", h(async (req, res) => {
     const b = z.object({ url: z.string().max(2000).nullish(), text: z.string().max(5000).nullish() }).parse(req.body);
     const url = b.url && /^https?:\/\//.test(b.url) ? b.url : null;
@@ -639,7 +615,7 @@ export function createApp(deps: AppDeps) {
     );
     res.json({
       ok: true, today: today(), timeZone: tz(), ...counts,
-      setupDone: !!(await currentSeason(db)), speechToText: !!deps.transcriber, liveVoice: !!deps.voiceKey,
+      setupDone: !!(await currentSeason(db)), speechToText: !!deps.transcriber,
     });
   }));
 

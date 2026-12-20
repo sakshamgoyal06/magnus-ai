@@ -155,6 +155,26 @@ export function whenLabel(item: { due_date: string | null; remind_at: string | n
   return null;
 }
 
+/** What each "check" reason on a receipt means, in a few words. */
+export const CHECK_LABEL: Record<string, string> = {
+  close_call: "could go elsewhere", new_person: "new person", new_list: "new list", date: "date picked for you",
+};
+
+/**
+ * The receipt's when line: when it comes back, saying so when Magnus picked the date, and why the
+ * filing is worth a look. Null when there is nothing to say.
+ */
+export function receiptLine(
+  item: { due_date: string | null; remind_at: string | null; event_start: string | null; person?: string | null; place?: string | null; type?: string },
+  now: Date, opts: { whenGuessed?: boolean } = {},
+): string | null {
+  const when = whenLabel(item, now);
+  const back = when ? (item.type === "event" ? when : `Comes back ${when === "Today" || when === "Tomorrow" ? when.toLowerCase() : when}`) : null;
+  const bits = [back ? `${back}${opts.whenGuessed ? " (picked for you)" : ""}` : null, item.person ?? null, item.place ? `@ ${item.place}` : null];
+  const line = bits.filter(Boolean).join(" · ");
+  return line || null;
+}
+
 /** Find a URL in shared text (Share to LifeOS from YouTube, Spotify, Instagram...). */
 export function extractUrl(text: string | null | undefined): string | null {
   const m = text?.match(/https?:\/\/[^\s<>"']+/);

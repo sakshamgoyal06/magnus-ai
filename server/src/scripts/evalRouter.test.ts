@@ -14,3 +14,11 @@ describe("router eval scoring", () => {
     expect(score([{ kind: "talk" }], [{ kind: "moment", list: null }]).exact).toBe(false);
   });
 });
+
+describe("when expectations", () => {
+  it("needs a date or time when the case asks for one", () => {
+    expect(score([{ kind: "todo", when: true }], [{ kind: "todo", list: null, when: false }]).exact).toBe(false);
+    expect(score([{ kind: "todo", when: true }], [{ kind: "todo", list: null, when: true }]).exact).toBe(true);
+    expect(score([{ kind: "todo" }], [{ kind: "todo", list: null, when: false }]).exact).toBe(true);
+  });
+});

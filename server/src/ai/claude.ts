@@ -84,6 +84,7 @@ const SAVE_ITEM = {
           template: nullable({ type: "string", enum: ["media", "place", "shopping", "checklist", "notes"] }),
         },
       }),
+      when_guessed: { type: "boolean", description: "True when they didn't say a day or time and you picked one." },
       confidence: { type: "number", description: "0 to 1: how sure you are this is the right kind AND the right list. 0.9+ obvious, 0.6 a fair guess, under 0.5 you really can't tell." },
       alternatives: {
         type: "array",
@@ -294,6 +295,8 @@ const ORGANIZE = `Organizing (this app knows your lists, people and fixes):
 - Match before you make: if one of the related things or open items is the same thing, don't save it again. Use update_item or tag_people on it ("watched it" is update_item done; "she wants it too" is tag_people wants).
 - People: name them in people with the right role. Use the known people list; "she", "wife", "biwi", "maa" mean the known person with that relation or alias. Watching or going together means role with on the plan and role seen once done. When they tell you who someone is, call remember_person.
 - Every save_item gets a confidence and, under 0.9, one or two alternatives. Be honest: a bare title like "Dune" could be a book or a film; pick by what's on their lists and give the other as an alternative.
+- Every todo, follow_up, waiting_on and reminder gets a when, so nothing is left with no way back. If they didn't say one, pick a sensible one and set when_guessed true: tonight (today) for a quick thing on the phone, tomorrow for work, the coming Saturday for errands and things at home, 3 days out to check on a follow_up or waiting_on.
+- "Done", "paid", "booked", "sent" about something in the open items is update_item on that item, not a new save. "I've booked Roxie for the 19th" finishes the "book Roxie" todo (and can save the event too).
 - Corrections: "no, that's for X", "that was a book" is move_item on the thing you just filed (from the open items list).
 - Recent fixes show how they want things filed. Follow them.
 - Questions like "where did I park?", "what did I want to gift Aman?", "that biryani place in Goa?": answer from the related things in the context, briefly, quoting their words. If nothing matches, say you don't have it.
@@ -351,7 +354,7 @@ export class ClaudeBrain implements Brain {
       input.money ?? "",
       `Known poem seeds: ${input.poemSeeds.length ? input.poemSeeds.join("; ") : "none yet"}.`,
       ...(input.organize ? describeOrganize(input.organize) : []),
-      `Open items (id | type | list | status | title):`,
+      `Open items closest to this message (id | type | list | status | title):`,
       ...input.openItems.map((i) => `${i.id} | ${i.type} | ${i.list ?? "-"} | ${i.status} | ${i.title}`),
     ].filter(Boolean).join("\n");
 

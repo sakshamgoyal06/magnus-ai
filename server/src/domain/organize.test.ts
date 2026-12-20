@@ -89,7 +89,9 @@ describe("capture with organize", () => {
     expect(card.kind).toBe("saved");
     if (card.kind !== "saved") throw new Error();
     expect(card.newList).toEqual({ slug: "goa-trip", name: "Goa trip" });
-    expect(card.item).toMatchObject({ list: "goa-trip", confidence: 0.95, routed_by: "claude-haiku-5-5", needs_sort: false });
+    // A new list is a rule-based "check": filed, shown as a guess.
+    expect(card.item).toMatchObject({ list: "goa-trip", confidence: 0.7, routed_by: "claude-haiku-5-5", needs_sort: false });
+    expect(card.check).toEqual(["new_list"]);
 
     await undoCapture(db, r.captureId, "Asia/Kolkata", now());
     expect((await listLists(db)).some((l) => l.slug === "goa-trip")).toBe(false);

@@ -6,7 +6,7 @@ import { addToCalendar, askGoogle, cachedGoogle, removeFromCalendar } from "../l
 import { emit } from "../lib/bus";
 import { removeCachedItem } from "../lib/db";
 import { cancelReminder } from "../lib/notify";
-import { whenLabel } from "../lib/logic";
+import { CHECK_LABEL, receiptLine, whenLabel } from "../lib/logic";
 import { font, useTheme } from "../lib/theme";
 import type { Card, Item } from "../lib/types";
 import { ROLE_LABEL, TYPE_LABEL as KIND_LABEL } from "../lib/types";
@@ -53,6 +53,10 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
   const guess = !!item && card.kind === "saved" && !placed && !item.needs_sort && item.confidence != null && item.confidence < 0.8;
   const edge = item?.pillar ? t.pillar[item.pillar] : card.kind === "spend" ? t.pillar.wealth : card.kind === "mode" ? t.muted : t.line;
   const when = item ? whenLabel(item, new Date()) : null;
+  // Receipt: where it went (headline) and when it comes back, saying if Magnus picked the date.
+  const whenGuessed = card.kind === "saved" && !!card.whenGuessed && !placed;
+  const receipt = item ? receiptLine(item, new Date(), { whenGuessed }) : null;
+  const checks = card.kind === "saved" && !placed ? (card.check ?? []).filter((c) => c !== "date") : [];
   const [calItem, setCalItem] = useState(item);
   const google = cachedGoogle();
   const canCalendar = !!item && !undone && !!google?.configured && !!(item.event_start || item.remind_at || item.due_date)
@@ -97,7 +101,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
       <Row>
         <PillarDot pillar={item?.pillar} />
         <Muted style={{ flex: 1 }}>{undone ? "Undone" : placed ? `Moved to ${placed.list ? listLabel(placed.list) : TYPE_LABEL[placed.type]?.toLowerCase()}` : headline(card)}</Muted>
-        {guess && !undone ? <Muted style={{ fontStyle: "italic" }}>guess</Muted> : null}
+        {(guess || checks.length) && !undone ? <Muted style={{ fontStyle: "italic" }}>check</Muted> : null}
       </Row>
       {item ? (
         <Text style={{ fontFamily: font.bodySemi, fontSize: 16, color: t.ink, textDecorationLine: undone ? "line-through" : "none" }}>{item.title}</Text>
@@ -113,14 +117,14 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
           <Muted>{[card.person.relation, card.person.aliases.length ? `also ${card.person.aliases.join(", ")}` : null, card.person.tastes].filter(Boolean).join(" · ")}</Muted>
         </>
       ) : null}
-      {item && (when || item.person || item.place) ? (
-        <Muted>{[when, item.person, item.place ? `@ ${item.place}` : null].filter(Boolean).join(" · ")}</Muted>
-      ) : null}
+      {receipt ? <Muted>{receipt}</Muted> : null}
+      {checks.length && !undone ? <Muted style={{ fontStyle: "italic" }}>Worth a look: {checks.map((c) => CHECK_LABEL[c] ?? c).join(", ")}</Muted> : null}
       {item?.original_text && item.original_text !== item.title ? <Muted numberOfLines={2} style={{ fontStyle: "italic" }}>“{item.original_text}”</Muted> : null}
       {!undone ? (
         <Row gap={16} style={{ marginTop: 2, flexWrap: "wrap" }}>
           {item ? <Link label="Edit" onPress={() => router.push(`/item/${item.id}`)} /> : null}
           {item && (card.kind === "saved" || card.kind === "moved") ? <Link label="Move" onPress={() => setMoving(true)} /> : null}
+          {item && card.kind === "saved" && when && item.type !== "event" ? <Link label="Change time" onPress={() => router.push(`/item/${item.id}`)} /> : null}
           {card.kind === "person" ? <Link label="Open" onPress={() => router.push(`/person/${card.person.id}`)} /> : null}
           {card.kind === "spend" && card.outcome !== "deleted" ? <Link label="Edit" onPress={() => router.push(`/spend/${card.spend.id}`)} /> : null}
           {card.kind === "spend" && card.outcome === "possible_duplicate" && card.duplicateOf && !answered ? (

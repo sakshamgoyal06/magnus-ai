@@ -1,6 +1,7 @@
 import { recordUsage } from "./usage.js";
 import type { Brain, BrainAction, BrainStream, SaveItem } from "../ai/brain.js";
 import type { Transcriber } from "../ai/transcribe.js";
+import { shouldTidy, type VoiceTidier } from "../ai/tidy.js";
 import type { Db } from "../db/db.js";
 import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete } from "./items.js";
 import { activeMode, endMode, MODE_RULES, startMode } from "./modes.js";
@@ -77,6 +78,8 @@ export interface CaptureResult {
   reply: string | null;
   cards: Card[];
   error?: string;
+  /** A voice note Haiku tidied: the words as filed (the recognizer's own words are kept in result.heard). */
+  tidied?: string;
 }
 
 export interface CaptureDeps {
@@ -92,6 +95,8 @@ export interface CaptureDeps {
   organize?: boolean;
   /** Reads a shared link's title and caption. Left out in tests that don't need it. */
   preview?: ((url: string) => Promise<LinkPreview>) | null;
+  /** Haiku tidies voice notes (misheard Hinglish, names, punctuation) before filing. Null: filed as heard. */
+  tidier?: VoiceTidier | null;
 }
 
 /**
@@ -99,7 +104,8 @@ export interface CaptureDeps {
  * capture again, and the second call returns the first call's cards without saving twice.
  * A capture that Claude can't place is still saved, as a moment with the original words.
  */
-export async function processCapture(deps: CaptureDeps, input: CaptureInput, stream?: BrainStream | null): Promise<CaptureResult> {
+export async function processCapture(deps: CaptureDeps, given: CaptureInput, stream?: BrainStream | null): Promise<CaptureResult> {
+  let input = given;
   const { db } = deps;
   const now = deps.now?.() ?? new Date();
   const today = localDate(now, deps.timeZone);
@@ -115,8 +121,18 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
     };
   }
 
+  // A voice note: Haiku fixes what the phone misheard before anything reads it. Any failure files it as heard.
+  let heard: string | null = null;
+  if (input.kind === "voice" && deps.tidier && shouldTidy(input.text)) {
+    try {
+      const out = await deps.tidier.tidy({ text: input.text, terms: await voiceTerms(db) });
+      await recordUsage(db, "voice_tidy", out.model, out.usage, today);
+      if (out.text.trim() && out.text.trim() !== input.text.trim()) { heard = input.text; input = { ...input, text: out.text.trim() }; }
+    } catch { /* keep the words as heard */ }
+  }
+
   const [capture] = existing
-    ? await db.query<{ id: string }>(`update captures set attempts = attempts + 1 where id = $1 returning id`, [existing.id])
+    ? await db.query<{ id: string }>(`update captures set attempts = attempts + 1, text = coalesce($2, text) where id = $1 returning id`, [existing.id, input.text ?? null])
     : await db.query<{ id: string }>(
         `insert into captures (client_id, kind, text, shared_url, shared_app, captured_at, attempts)
          values ($1,$2,$3,$4,$5,coalesce($6::timestamptz, now()),1) returning id`,
@@ -154,7 +170,7 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
         : `Already saved those ${cards.length} a moment ago, so I didn't add them again.`;
       await db.query(
         `update captures set status = 'processed', reply = $2, result = $3::jsonb, error = null where id = $1`,
-        [capture.id, reply, JSON.stringify({ cards, undo: [], model: "code", usage: null, repeatOf: again.id })],
+        [capture.id, reply, JSON.stringify({ cards, undo: [], model: "code", usage: null, repeatOf: again.id, ...(heard ? { heard } : {}) })],
       );
       return { captureId: capture.id, status: "processed", transcript, reply, cards };
     }
@@ -414,11 +430,11 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
     await tx.query(
       `update captures set status = 'processed', reply = $2, result = $3::jsonb, error = null,
          journal_candidates = $4::jsonb where id = $1`,
-      [capture.id, reply, JSON.stringify({ cards, undo, ...modelInfo, ...(preview ? { preview } : {}) }), journalCandidates.length ? JSON.stringify(journalCandidates.map((text) => ({ text, state: "pending" }))) : null],
+      [capture.id, reply, JSON.stringify({ cards, undo, ...modelInfo, ...(preview ? { preview } : {}), ...(heard ? { heard } : {}) }), journalCandidates.length ? JSON.stringify(journalCandidates.map((text) => ({ text, state: "pending" }))) : null],
     );
   });
 
-  return { captureId: capture.id, status: "processed", transcript, reply, cards };
+  return { captureId: capture.id, status: "processed", transcript, reply, cards, ...(heard ? { tidied: input.text ?? undefined } : {}) };
 }
 
 const EMPTY_ASK: AskResult = { q: "", items: [], people: [], journal: [], spends: [], chat: [] };
@@ -584,4 +600,16 @@ export function onChosenList(
     group: null, poem_seed: null, url: shared.url, goal_id: null, fit: null, progress: null, confidence: 1,
   };
   return [{ tool: "save_item", input: item }, ...out];
+}
+
+/** Names and words to spell right in a voice note: his people, the places and people on his items, his lists. */
+async function voiceTerms(db: Db): Promise<string[]> {
+  const rows = await db.query<{ t: string }>(
+    `(select name as t from people where deleted_at is null order by updated_at desc limit 80)
+     union (select unnest(aliases) from people where deleted_at is null)
+     union (select name from lists where archived_at is null)
+     union (select person from items where person is not null and deleted_at is null and updated_at > now() - interval '90 days')
+     union (select place from items where place is not null and deleted_at is null and updated_at > now() - interval '90 days')`,
+  );
+  return rows.map((r) => r.t).filter(Boolean);
 }

@@ -15,6 +15,8 @@ const schema = z.object({
   LIFEOS_DAILY_AI_BUDGET_USD: z.coerce.number().positive().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
   ELEVENLABS_API_KEY: z.string().optional(),
+  // Haiku tidies voice notes (misheard Hinglish, names, punctuation) before filing. "off" files them as heard.
+  LIFEOS_VOICE_TIDY: z.enum(["on", "off"]).default("on"),
   // Captures go code → Haiku → Sonnet (see ai/router.ts). Opus is not used for captures.
   LIFEOS_MODEL_FAST: z.string().default("claude-haiku-5-5"),
   LIFEOS_MODEL_SMART: z.string().default("claude-sonnet-5-5"),

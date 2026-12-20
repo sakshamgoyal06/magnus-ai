@@ -5,6 +5,7 @@ import { z, ZodError } from "zod";
 import type { Brain } from "./ai/brain.js";
 import type { Journaler } from "./ai/journal.js";
 import type { Transcriber } from "./ai/transcribe.js";
+import type { VoiceTidier } from "./ai/tidy.js";
 import { asUser, scopedDb, type Db } from "./db/db.js";
 import { SyncJobs } from "./domain/spendSync.js";
 import {
@@ -59,6 +60,8 @@ export interface AppDeps {
   /** Haiku: reads alert emails the code can't, and writes Gmail drafts. */
   mail?: (SpendReader & DraftWriter) | null;
   transcriber: Transcriber | null;
+  /** Haiku tidies voice notes before filing (misheard Hinglish, names, punctuation). Null: filed as heard. */
+  tidier?: VoiceTidier | null;
   /** The pre-accounts token; it signs in as the owner until Saksham switches to Google sign-in. */
   ownerToken?: string | null;
   /** Google sign-in with this email claims the owner account (all the data from before accounts). */
@@ -274,7 +277,7 @@ export function createApp(deps: AppDeps) {
     const audio = files.audio?.[0];
     const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
     const result = await processCapture(
-      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null },
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null },
       {
         ...body,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
@@ -335,7 +338,7 @@ export function createApp(deps: AppDeps) {
     try {
       res.write(sse("start", {}));
       const result = await processCapture(
-        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req) },
+        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null },
         { ...body, audio: null, images: [] },
         {
           signal: stop.signal,

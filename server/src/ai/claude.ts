@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { ITEM_TYPES, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.js";
 import { PERSON_ROLES } from "../domain/people.js";
+import { REPEAT_EVERY, WEEKDAYS } from "../domain/comebacks.js";
 import { describeContext } from "../domain/chatContext.js";
 import { parseToolCall, SPEND_CATEGORY_NAMES, type Brain, type BrainAction, type BrainInput, type BrainOutput, type OrganizeContext } from "./brain.js";
 
@@ -107,6 +108,19 @@ const SAVE_ITEM = {
           properties: { name: str, role: { type: "string", enum: [...PERSON_ROLES] } },
         },
       },
+      repeat: nullable({
+        type: "object",
+        additionalProperties: false,
+        required: ["every", "on", "day_of_month", "time"],
+        description: "Only when they ask for it to repeat (\"every morning\", \"roz\", \"har Monday\", \"every month on the 1st\"). Also set remind_at to the first time.",
+        properties: {
+          every: { type: "string", enum: [...REPEAT_EVERY] },
+          on: nullable({ type: "array", items: { type: "string", enum: [...WEEKDAYS] }, description: "For every: week, the days." }),
+          day_of_month: nullable({ type: "integer", description: "For every: month." }),
+          time: nullable({ ...str, description: "Local time HH:MM, 24h. Morning means 08:00 unless their day says otherwise, night 21:00." }),
+        },
+      }),
+      bring_up: nullable({ ...str, description: "Only for \"next time I see / talk to / meet <person>\" (\"agli baar Maa se baat ho\"): that person's name. The thing then comes back whenever they do; leave remind_at null." }),
     },
   },
 } as const;
@@ -318,7 +332,7 @@ Filing rules:
 - Poetry: a line like "poem line: ..." is a list_item on the poetry list with the line in original_text, filed under the best matching known seed, or a new seed name if none fits.
 - Todos, follow-ups and waiting-ons get fit too: minutes (a realistic guess), energy, needs, and vague with a first_step when there is no clear finished state. This is what lets "What now?" pick the right thing later without asking them.
 - Joy lists: films and shows go to watch, songs and music to learn to songs, books and articles to read, places to travel, dishes and restaurants to food, things to buy someday to wishlist. Fill fit from what you know (runtime, energy, home or out, cost, tags).
-- Dates and times are in their time zone. "kal" means tomorrow, "parso" the day after. A reminder needs remind_at. A todo with a day gets due_date. If a date is ambiguous, pick the nearer one; they can edit it.
+- Dates and times are in their time zone. "kal" means tomorrow, "parso" the day after. A reminder needs remind_at. "Every morning / roz / har Monday" is ONE reminder with repeat (and remind_at the first time), never several items. "Next time I see X" is one todo with bring_up. A todo with a day gets due_date. If a date is ambiguous, pick the nearer one; they can edit it.
 - A photo: read it. A book cover is a read item, a poster is a watch item, a receipt or note becomes todos or shopping. Any other photo: talk about it.
 - A shared link: use the URL and app to choose the list. Put the URL in url.
 - To change something they already have (finish, pause, progress, drop), use update_item with an id from the open items list. Never invent ids.

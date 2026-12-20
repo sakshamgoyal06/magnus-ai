@@ -3,7 +3,9 @@ import * as TaskManager from "expo-task-manager";
 import { getConnection, request, setConnection } from "./api";
 import { emit } from "./bus";
 import { putChat } from "./db";
+import { syncPings } from "./comebacks";
 import { notifyNow } from "./notify";
+import { refreshItems } from "./sync";
 import { loadConnection } from "./settings";
 
 /**
@@ -43,6 +45,9 @@ export const GOAL_CHECK_TASK = "lifeos-goal-checks";
 TaskManager.defineTask(GOAL_CHECK_TASK, async () => {
   try {
     await pullGoalChecks({ notify: true });
+    // Also keep the day's pings (brief, nudges) and repeating reminders in step with the server.
+    await syncPings().catch(() => {});
+    await refreshItems().catch(() => {});
     return BackgroundTask.BackgroundTaskResult.Success;
   } catch {
     return BackgroundTask.BackgroundTaskResult.Failed;

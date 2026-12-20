@@ -1,4 +1,5 @@
 import { recordUsage } from "./usage.js";
+import { bringUpWith, describeRepeat, setRepeat } from "./comebacks.js";
 import type { Brain, BrainAction, BrainStream, SaveItem } from "../ai/brain.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import type { Db } from "../db/db.js";
@@ -34,7 +35,7 @@ export interface CardPerson { name: string; role: PersonRole; added: boolean }
 
 /** One action card in the app. Edit opens the item; Undo reverses the whole capture. */
 export type Card =
-  | { kind: "saved"; item: Item; people?: ItemPerson[]; newList?: { slug: string; name: string } | null }
+  | { kind: "saved"; item: Item; people?: ItemPerson[]; newList?: { slug: string; name: string } | null; repeat?: string | null; bringUp?: string | null }
   | { kind: "duplicate"; item: Item; existing: Item; people?: CardPerson[] }
   | { kind: "moved"; item: Item; from: { list: string | null; type: string }; newList?: { slug: string; name: string } | null }
   | { kind: "people"; item: Item; changes: CardPerson[] }
@@ -259,6 +260,19 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
         }
         let item = await saveFromAction(tx, a, list, capture.id, source, input, groupIds, goalIds);
         undo.push({ op: "delete", id: item.id });
+        // Comebacks: "every morning" repeats the reminder; "next time I see Maa" ties it to her.
+        let repeat: string | null = null;
+        let bringUp: string | null = null;
+        if (a.repeat) {
+          const r = await setRepeat(tx, item.id, { ...a.repeat, on: a.repeat.on ?? null, time: a.repeat.time ?? undefined }, deps.timeZone, now);
+          if (r) { item = r.item; repeat = describeRepeat(r.rule); }
+        }
+        if (a.bring_up) {
+          const r = await bringUpWith(tx, item.id, a.bring_up);
+          if (r.createdPerson) undo.push({ op: "person_delete", id: r.person.id });
+          bringUp = r.person.name;
+        }
+        const comeback = { ...(repeat ? { repeat } : {}), ...(bringUp ? { bringUp } : {}) };
         if (organize) {
           const confidence = a.confidence ?? (modelInfo.model === "code" ? 1 : 0.85);
           const needsSort = confidence < SORT_BELOW || (a.type === "list_item" && !list);
@@ -271,9 +285,9 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
           for (const c of changes) if (c.createdPerson) undo.push({ op: "person_delete", id: c.personId });
           const people = changes.length ? (await peopleFor(tx, [item.id])).get(item.id) ?? [] : [];
           if (changes.length) item = (await getItem(tx, item.id)) ?? item;
-          cards.push({ kind: "saved", item, people, newList });
+          cards.push({ kind: "saved", item, people, newList, ...comeback });
         } else {
-          cards.push({ kind: "saved", item });
+          cards.push({ kind: "saved", item, ...comeback });
         }
       } else if (action.tool === "update_item") {
         const a = action.input;

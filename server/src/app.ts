@@ -41,6 +41,7 @@ import { youtubeRoutes } from "./routes/youtube.js";
 import { decideCandidate, journalCandidates } from "./domain/organize.js";
 import { organizeRoutes } from "./routes/organize.js";
 import { boardRoutes } from "./routes/board.js";
+import { comebackRoutes } from "./routes/comebacks.js";
 import { removeAllPictures } from "./domain/board.js";
 import type { PhotoStore } from "./domain/boardPhotos.js";
 import type { BoardCoach } from "./ai/board.js";
@@ -868,6 +869,7 @@ export function createApp(deps: AppDeps) {
 
   youtubeRoutes(r, h, { db, google, googleFor: () => googleFor(db), today, now, tz });
   organizeRoutes(r, h, { db, today });
+  comebackRoutes(r, h, { db, today, tz, now });
   boardRoutes(r, h, { db, photos: deps.photos ?? null, coach: deps.boardCoach ?? null, today, userId: () => me().id, limit: () => limit("captures") });
 
   // Gmail drafts: LifeOS writes, Saksham sends from Gmail. There is no send permission.

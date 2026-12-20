@@ -1,5 +1,6 @@
 import type { Db } from "../db/db.js";
 import { latestReview } from "./goalReview.js";
+import { openBringUps } from "./comebacks.js";
 import { describeProfile, listProfile, type ProfileNote } from "./profile.js";
 import { addDays, localDate } from "./time.js";
 
@@ -31,6 +32,8 @@ export interface ChatContext {
   /** Their own answers from onboarding/Profile: about them, and per pillar where they are and what matters. */
   profile: ProfileNote[];
   name?: string | null;
+  /** "Next time I see X" things still open, so Magnus can mention them when X comes up. */
+  bringUps?: { person: string; title: string }[];
 }
 
 const TURN_HOURS = 24;
@@ -100,7 +103,8 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
   const [season] = await db.query<{ north_star: string | null }>(`select north_star from seasons order by created_at desc limit 1`);
 
   const [me] = await db.query<{ name: string | null }>(`select name from users where id = lifeos_uid()`);
-  return { name: me?.name ?? null, turns, journal, threads, upcoming, goals, review, northStar: season?.north_star ?? null, profile: await listProfile(db) };
+  const bringUps = (await openBringUps(db)).map((b) => ({ person: b.person, title: b.title }));
+  return { name: me?.name ?? null, bringUps, turns, journal, threads, upcoming, goals, review, northStar: season?.north_star ?? null, profile: await listProfile(db) };
 }
 
 /** The context as plain lines for the system prompt. Empty sections are left out. */
@@ -117,6 +121,10 @@ export function describeContext(c: ChatContext): string {
     }
   }
   if (c.review) out.push(`Your last goal check (${c.review.run_on}), which they may be replying to:`, c.review.text);
+  if (c.bringUps?.length) {
+    out.push("To bring up next time they see or talk to someone (if they mention that person, remind them in a line):",
+      ...c.bringUps.slice(0, 12).map((b) => `- ${b.person}: ${b.title}`));
+  }
   if (c.upcoming.length) out.push("Coming up (next 7 days):", ...c.upcoming.map((u) => `- ${u.when} · ${u.type} · ${u.title}`));
   if (c.threads.length) {
     out.push("On their mind (from the journal):", ...c.threads.map((t) => `- ${t.title} (${t.kind}, ${t.status}, ${t.days} days)`));

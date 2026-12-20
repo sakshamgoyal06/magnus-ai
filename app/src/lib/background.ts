@@ -2,6 +2,7 @@ import * as Notifications from "expo-notifications";
 import * as TaskManager from "expo-task-manager";
 import { getConnection, setConnection } from "./api";
 import { getKv } from "./db";
+import { handlePingAction } from "./comebacks";
 import { snoozeReminder } from "./notify";
 import { loadConnection } from "./settings";
 import { call, flush } from "./sync";
@@ -10,6 +11,7 @@ export const NOTIFICATION_TASK = "lifeos-notification-actions";
 
 /** Done / Snooze buttons on a reminder. Runs with the app closed (Android runs this task headless). */
 export async function handleReminderAction(actionId: string, data: Record<string, unknown> | undefined) {
+  if (await handlePingAction(actionId, data)) return;
   const itemId = typeof data?.itemId === "string" ? data.itemId : null;
   const title = typeof data?.title === "string" ? data.title : "Reminder";
   if (!itemId) return;

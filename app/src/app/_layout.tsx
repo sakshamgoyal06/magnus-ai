@@ -18,6 +18,7 @@ import { emit, on } from "../lib/bus";
 import { extractUrl, sharedAppFromUrl } from "../lib/logic";
 import { setPendingShare } from "../lib/pendingShare";
 import { setupNotifications, upgradeRhythm } from "../lib/notify";
+import { markPingOpened, syncPings } from "../lib/comebacks";
 import { getKv } from "../lib/db";
 import type { Season } from "../lib/types";
 import { loadConnection } from "../lib/settings";
@@ -65,6 +66,7 @@ function App() {
       if (c) {
         void flush(); void refreshItems().catch(() => {}); void account.me().catch(() => {});
         void pullGoalChecks({ notify: true }).catch(() => {});
+        void syncPings().catch(() => {});
         void registerGoalCheckTask().catch(() => {});
       }
     })();
@@ -97,7 +99,7 @@ function App() {
   // Back online or back in the app: send what's queued, pull what changed.
   useEffect(() => {
     const a = AppState.addEventListener("change", (s) => {
-      if (s === "active") { void flush(); void refreshItems().catch(() => {}); void pullGoalChecks({ notify: true }).catch(() => {}); emit("today"); }
+      if (s === "active") { void flush(); void refreshItems().catch(() => {}); void pullGoalChecks({ notify: true }).catch(() => {}); void syncPings().catch(() => {}); emit("today"); }
     });
     const n = Network.addNetworkStateListener((s) => { if (s.isInternetReachable) void flush(); });
     return () => { a.remove(); n.remove(); };
@@ -107,7 +109,7 @@ function App() {
   useEffect(() => {
     const sub = Notifications.addNotificationResponseReceivedListener((r) => {
       const data = r.notification.request.content.data as Record<string, unknown> | undefined;
-      if (r.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) openUrl(data?.url);
+      if (r.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) { markPingOpened(data); openUrl(data?.url); }
       else void handleReminderAction(r.actionIdentifier, data).then(() => emit("today", "items"));
     });
     const last = Notifications.getLastNotificationResponse();

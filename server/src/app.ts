@@ -20,6 +20,7 @@ import {
   detachEvidence, editSpend, logSpend, mergeSpends, monthSpends, monthTotals, separateSpend, setSpendDeleted, SPEND_CATEGORIES, spendDetail,
   syncGmailSpends, type SpendReader,
 } from "./domain/spends.js";
+import { checkNewSpends, markAlertSeen, unseenAlerts } from "./domain/moneyAlerts.js";
 import { activity, decideSubscription, highlights, moneySummary, monthLetter, shiftMonth } from "./domain/money.js";
 import { processCapture, rateCapture, undoCapture } from "./domain/captures.js";
 import { listProfile, PROFILE_TOPICS, saveProfile } from "./domain/profile.js";
@@ -919,15 +920,28 @@ export function createApp(deps: AppDeps) {
   };
   const lastSync = async () =>
     (await db.query<{ updated_at: string }>(`select updated_at from google_resources where key = 'gmail.spends.after'`))[0]?.updated_at ?? null;
+  /** Is Gmail feeding Money? "reconnect" when Google ended the sign-in, "off" when Gmail isn't allowed. */
+  const gmailState = async (): Promise<{ state: "ok" | "reconnect" | "off"; readAt: string | null }> => {
+    try {
+      const st = await google().status();
+      return { state: st.needsReconnect ? "reconnect" : st.features.gmail ? "ok" : "off", readAt: st.gmailReadAt ?? null };
+    } catch { return { state: "off", readAt: null }; }
+  };
   r.get("/spends", h(async (req, res) => {
     const month = z.string().regex(/^\d{4}-\d{2}$/).default(today().slice(0, 7)).parse(req.query.month);
     res.json({
       ...(await monthSpends(db, month, tz())), trend: await monthTotals(db, month, tz()),
-      lastSync: await lastSync(), categories: SPEND_CATEGORIES,
+      lastSync: await lastSync(), categories: SPEND_CATEGORIES, gmail: await gmailState(),
     });
   }));
   r.get("/spends/summary", h(async (_req, res) => {
-    res.json({ ...(await moneySummary(db, today(), tz())), lastSync: await lastSync(), gmailMode: await gmailMode() });
+    res.json({ ...(await moneySummary(db, today(), tz())), lastSync: await lastSync(), gmailMode: await gmailMode(), gmail: await gmailState() });
+  }));
+  // Alerts the phone shows as notifications: big or unusual spends, Gmail needing a reconnect.
+  r.get("/money/alerts", h(async (_req, res) => { res.json({ alerts: await unseenAlerts(db) }); }));
+  r.post("/money/alerts/:id/seen", h(async (req, res) => {
+    await markAlertSeen(db, z.string().uuid().parse(req.params.id));
+    res.json({ ok: true });
   }));
   r.get("/spends/activity", h(async (req, res) => {
     const q = z.object({
@@ -970,7 +984,12 @@ export function createApp(deps: AppDeps) {
     const g = googleFor(own);
     if (!g) throw new GoogleError("Google isn't set up on the server yet.", 409);
     if (!(await google().status()).features.gmail) throw new GoogleError("Allow gmail for Google in Settings first.", 409);
-    const { job, promise } = syncJobs.start(user.id, (onProgress) => syncGmailSpends(own, g, deps.mail ?? null, { onProgress, userId: user.id }));
+    // Code only: emails the code can't read wait for "Let Claude read these" in Sort unknowns.
+    const { job, promise } = syncJobs.start(user.id, async (onProgress) => {
+      const r = await syncGmailSpends(own, g, null, { onProgress, userId: user.id });
+      await checkNewSpends(own, r.newIds ?? []).catch(() => 0);
+      return r;
+    });
     if (b.background) { res.status(202).json({ job }); return; }
     const done = await promise;
     if (done.state === "failed") throw new GoogleError(done.error ?? "Couldn't check Gmail", 502);

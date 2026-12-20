@@ -40,11 +40,27 @@ export async function pullGoalChecks(opts: { notify: boolean }) {
   if (unseen.length) emit("chat");
 }
 
+/**
+ * Money alerts from the server (a big or unusual spend just read from Gmail, Gmail needing a reconnect):
+ * shown as notifications once, then marked seen. Quiet on any failure.
+ */
+export async function pullMoneyAlerts() {
+  if (!getConnection()) setConnection(await loadConnection());
+  if (!getConnection()) return;
+  const { alerts } = await request<{ alerts: { id: string; title: string; body: string | null; url: string | null }[] }>("/v1/money/alerts");
+  for (const a of alerts) {
+    await notifyNow(a.title, a.body ?? "", a.url ?? "lifeos://spends").catch(() => {});
+    await request(`/v1/money/alerts/${a.id}/seen`, { method: "POST" }).catch(() => {});
+  }
+  if (alerts.length) emit("spends");
+}
+
 export const GOAL_CHECK_TASK = "lifeos-goal-checks";
 
 TaskManager.defineTask(GOAL_CHECK_TASK, async () => {
   try {
     await pullGoalChecks({ notify: true });
+    await pullMoneyAlerts().catch(() => {});
     // Also keep the day's pings (brief, nudges) and repeating reminders in step with the server.
     await syncPings().catch(() => {});
     await refreshItems().catch(() => {});

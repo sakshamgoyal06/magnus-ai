@@ -10,6 +10,8 @@ import type { Item } from "./types";
 export type GoogleFeature = "calendar" | "gmail" | "youtube" | "contacts" | "tasks" | "drive" | "photos";
 export interface GoogleStatus {
   configured: boolean; connected: boolean; email: string | null; features: Record<GoogleFeature, boolean>;
+  /** Google ended the sign-in (it still shows; one tap reconnects). */
+  needsReconnect?: boolean; needsReconnectSince?: string | null; gmailReadAt?: string | null;
 }
 
 export const FEATURE_LABEL: Record<GoogleFeature, string> = {

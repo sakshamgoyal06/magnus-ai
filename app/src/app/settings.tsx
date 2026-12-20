@@ -13,7 +13,7 @@ import { serverOverride } from "../lib/auth";
 import { emit } from "../lib/bus";
 import { clearLocalJournal, journalApi } from "../lib/journal";
 import { askGoogle, cachedGoogle, disconnectGoogle, FEATURE_LABEL, FEATURE_WHY, googleStatus, type GoogleFeature, type GoogleStatus } from "../lib/google";
-import { spendsApi, type GmailMode } from "../lib/spends";
+import { clock, shortDate, spendsApi, type GmailMode } from "../lib/spends";
 import { flush, refreshItems } from "../lib/sync";
 import { useTheme } from "../lib/theme";
 import type { Season, Status_ } from "../lib/types";
@@ -116,6 +116,13 @@ export default function Settings() {
           <Muted>Google isn't set up on the server yet.</Muted>
         ) : (
           <>
+            {google.needsReconnect ? (
+              <View style={{ gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: t.critical }}>
+                <Body style={{ color: t.critical }}>Google ended the sign-in{google.needsReconnectSince ? ` on ${shortDate(google.needsReconnectSince)}` : ""}. Gmail spends are paused until you reconnect.</Body>
+                <Button small title="Reconnect Google" busy={busy === "g:gmail"} disabled={!!busy} onPress={() => void allow("gmail")} />
+              </View>
+            ) : null}
+            {google.features.gmail && google.gmailReadAt ? <Muted>Gmail last read for spends {shortDate(google.gmailReadAt)}, {clock(google.gmailReadAt)}.</Muted> : null}
             <Muted>{google.connected ? `Using ${google.email ?? "your Google account"}. ` : ""}Each permission is asked for on its own, only when you want that feature. Google may say the app isn't verified: tap Advanced → Go to LifeOS.</Muted>
             {(Object.keys(FEATURE_LABEL) as GoogleFeature[]).map((f) => (
               <Row key={f}>

@@ -2,7 +2,7 @@ import Feather from "@expo/vector-icons/Feather";
 import React, { useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
 import {
-  CATEGORY_META, PAID_LABEL, PAID_VIA, SOURCE_LABEL, SPEND_CATEGORIES, counted, rupees, shortDate, spendsApi,
+  CATEGORY_META, PAID_LABEL, PAID_VIA, SOURCE_LABEL, SPEND_CATEGORIES, counted, rupees, shortDate, spendsApi, whenLabel,
   type LogResult, type PaidVia, type Spend, type SpendCategory,
 } from "../lib/spends";
 import { font, useTheme } from "../lib/theme";
@@ -33,7 +33,7 @@ export function SpendRow({ s, sources, onPress, right }: { s: Spend; sources?: s
       <View style={{ flex: 1, gap: 2 }}>
         <Body numberOfLines={1}>{s.merchant ?? (s.direction === "credit" ? "Money in" : "Unknown place")}</Body>
         {s.reason ? <Muted numberOfLines={1} style={{ color: t.ink }}>“{s.reason}”</Muted> : null}
-        <Muted numberOfLines={1}>{shortDate(s.spent_at)} · {meta.label} · {from}{s.my_share != null ? ` · your share ${rupees(s.my_share)}` : ""}</Muted>
+        <Muted numberOfLines={1}>{whenLabel(s)} · {meta.label} · {from}{s.my_share != null ? ` · your share ${rupees(s.my_share)}` : ""}</Muted>
         {right}
       </View>
       <Text style={{ fontFamily: font.mono, fontSize: 15, color: s.direction === "credit" ? t.pillar.health : counts ? t.ink : t.muted }}>

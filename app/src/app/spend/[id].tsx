@@ -6,7 +6,7 @@ import { CategoryIcon, LinkText } from "../../components/SpendBits";
 import { Big, Body, Button, Card, Chip, Divider, Field, H2, Label, Muted, Row, Screen } from "../../components/ui";
 import { useCached } from "../../lib/hooks";
 import {
-  CATEGORY_META, ESSENTIAL, PAID_LABEL, PAID_VIA, SOURCE_LABEL, SPEND_CATEGORIES, rupees, shortDate, spendsApi,
+  CATEGORY_META, clock, ESSENTIAL, PAID_LABEL, PAID_VIA, SOURCE_LABEL, SPEND_CATEGORIES, rupees, shortDate, spendsApi,
   type PaidVia, type RuleUndo, type Spend, type SpendCategory, type SpendDetail, type SpendPatch,
 } from "../../lib/spends";
 import { useTheme } from "../../lib/theme";
@@ -157,7 +157,7 @@ export default function SpendScreen() {
               <Body style={{ flex: 1 }}>{SOURCE_LABEL[e.source] ?? e.source}{e.sender ? ` · ${e.sender}` : ""}</Body>
               <Muted>{rupees(e.amount)}</Muted>
             </Row>
-            <Muted>{shortDate(e.at)}{e.account ? ` · ••${e.account}` : ""}{e.parsed_by === "ai" ? " · read by AI" : ""}{e.match && e.match !== "new" ? ` · matched by ${e.match.replace(/_/g, " ")}` : ""}</Muted>
+            <Muted>{e.source === "gmail" && new Date(e.at).getTime() !== new Date(s.spent_at).getTime() ? `Email came ${shortDate(e.at)}, ${clock(e.at)}` : shortDate(e.at)}{e.account ? ` · ••${e.account}` : ""}{e.parsed_by === "ai" ? " · read by AI" : ""}{e.match && e.match !== "new" ? ` · matched by ${e.match.replace(/_/g, " ")}` : ""}</Muted>
             {e.excerpt ? <Muted numberOfLines={3} style={{ fontStyle: "italic" }}>“{e.excerpt}”</Muted> : null}
             <Row gap={16}>
               {e.gmail_id ? <LinkText label="Show the email" onPress={() => router.push(`/spend-email/${e.id}`)} /> : null}

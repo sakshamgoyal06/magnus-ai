@@ -5,6 +5,7 @@ import { REVIEW_FROM_HOUR, REVIEW_UNTIL_HOUR, reviewDue, runGoalReview, type Rev
 import { weeklyReflection } from "./domain/journal.js";
 import { nightlySweep } from "./domain/comebacks.js";
 import { runResumeTriggers } from "./domain/resume.js";
+import { checkGmail, checkNewSpends } from "./domain/moneyAlerts.js";
 import { syncGmailSpends, type SpendReader } from "./domain/spends.js";
 import { localDate } from "./domain/time.js";
 import { pruneLog, tagOpenItems, weeklyTasteSummary, type WhatNowWriter } from "./domain/pickNow.js";
@@ -72,10 +73,17 @@ export async function runUserJobs(root: Db, u: { id: string; time_zone: string }
 
   // Spends from bank emails, hourly for people who allowed Gmail. Each user gets their own minute
   // in the hour, so a hundred people don't all hit Gmail at once.
+  // Code only (no Claude, no AI cost): emails the code can't read wait for "Let Claude read these".
+  // Right after, new big or unusual spends become alerts the phone picks up. Gmail's own health (a
+  // sign-in Google ended, or no bank email for 2 days) is checked every hour too, so a stop is never silent.
   const g = deps.google?.withDb(db);
+  if (g && now.getUTCMinutes() >= minuteFor(u.id) && (await claim(`gmail_health_${hour}`))) {
+    await checkGmail(db, g, now).catch((e) => console.error("gmail health", e instanceof Error ? e.message : e));
+  }
   if (g && now.getUTCMinutes() >= minuteFor(u.id) && (await g.status()).features.gmail
     && (await g.resource("gmail.spends.mode")) !== "tap" && (await claim(`gmail_spends_${hour}`))) {
-    await syncGmailSpends(db, g, deps.mail);
+    const r = await syncGmailSpends(db, g, null);
+    await checkNewSpends(db, r.newIds ?? []);
   }
 }
 

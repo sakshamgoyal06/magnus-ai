@@ -27,7 +27,7 @@ const PREFIX = new RegExp(`^(${LIST_ALT})(?:\\s+list)?\\s*[:\\-–]\\s*(.{1,200}
 const BUY = /^(?:buy|get|shopping\s*[:\-–])\s+(.{1,200})$/i;
 
 // Words that mean the capture carries more than a plain add: leave it to the model.
-const RISKY = /\b(remind|reminder|tomorrow|today|tonight|kal|aaj|parso|baje|at\s+\d|\d\s*(am|pm)|on\s+(mon|tue|wed|thu|fri|sat|sun)|next\s+week|by\s+\w+day|with\s+|ke\s+saath|for\s+\w+|done|finished|started|paused|page|chapter|episode|sick|away|crunch|mood|call|meet)\b/i;
+const RISKY = /\b(every|daily|weekly|roz|rozana|har|next\s+time|agli\s+baar|remind|reminder|tomorrow|today|tonight|kal|aaj|parso|baje|at\s+\d|\d\s*(am|pm)|on\s+(mon|tue|wed|thu|fri|sat|sun)|next\s+week|by\s+\w+day|with\s+|ke\s+saath|for\s+\w+|done|finished|started|paused|page|chapter|episode|sick|away|crunch|mood|call|meet)\b/i;
 
 const clean = (s: string) => s.trim().replace(/^["“'‘]|["”'’]$/g, "").replace(/[.!]+$/, "").trim();
 

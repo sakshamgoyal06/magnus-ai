@@ -1,5 +1,6 @@
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
+import { getKv } from "./db";
 import { snoozeTime } from "./logic";
 import type { Item, Season } from "./types";
 
@@ -10,6 +11,8 @@ import type { Item, Season } from "./types";
  */
 export const CH = { reminders: "reminders", rhythm: "rhythm", focus: "focus" } as const;
 export const CAT_REMINDER = "reminder";
+/** "Next time you see…" checks from comebacks. */
+export const CAT_COMEBACK = "comeback";
 
 export async function setupNotifications() {
   Notifications.setNotificationHandler({
@@ -27,6 +30,11 @@ export async function setupNotifications() {
     { identifier: "hour", buttonTitle: "Snooze 1h", options: { opensAppToForeground: false } },
     { identifier: "tonight", buttonTitle: "Tonight", options: { opensAppToForeground: false } },
     { identifier: "tomorrow", buttonTitle: "Tomorrow", options: { opensAppToForeground: false } },
+  ]);
+  await Notifications.setNotificationCategoryAsync(CAT_COMEBACK, [
+    { identifier: "cb_done", buttonTitle: "Done", options: { opensAppToForeground: false } },
+    { identifier: "cb_later", buttonTitle: "Tomorrow", options: { opensAppToForeground: false } },
+    { identifier: "cb_stop", buttonTitle: "Stop", options: { opensAppToForeground: false } },
   ]);
 }
 
@@ -85,7 +93,8 @@ export async function scheduleRhythm(season: Pick<Season, "day"> | null) {
   for (const id of ["rhythm:brief", "rhythm:shutdown", "rhythm:review", "rhythm:sweep"]) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
   const [bh, bm] = day.brief.split(":").map(Number);
   const [sh, sm] = day.shutdown.split(":").map(Number);
-  await Notifications.scheduleNotificationAsync({
+  // The server plans the brief once the phone has synced pings (real lines, capped); this is the fallback.
+  if (!getKv<boolean>("pings.serverBrief")) await Notifications.scheduleNotificationAsync({
     identifier: "rhythm:brief",
     content: { title: "Your day is ready", body: "One tap to see focus, calendar and reminders.", data: { url: "lifeos://today?brief=1" } },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: bh ?? 7, minute: bm ?? 30, channelId: CH.rhythm },

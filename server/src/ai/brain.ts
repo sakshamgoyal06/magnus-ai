@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ChatContext } from "../domain/chatContext.js";
 import { ITEM_TYPES, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.js";
 import { PERSON_ROLES } from "../domain/people.js";
+import { REPEAT_EVERY, WEEKDAYS } from "../domain/comebacks.js";
 
 /**
  * What Magnus can do with one capture. Claude returns these as tool calls; they are validated
@@ -58,6 +59,16 @@ export const SaveItem = z.object({
   when_guessed: z.boolean().nullable().optional(),
   /** People this thing is with, for, about, owed by, seen or wanted by. */
   people: z.array(z.object({ name: z.string().min(1).max(80), role: z.enum(PERSON_ROLES) })).max(6).nullable().optional(),
+  // ---- comebacks (optional) ----
+  /** "every morning", "every Monday": the reminder repeats. */
+  repeat: z.object({
+    every: z.enum(REPEAT_EVERY),
+    on: z.array(z.enum(WEEKDAYS)).max(7).nullable().optional(),
+    day_of_month: z.number().int().min(1).max(31).nullable().optional(),
+    time: z.string().regex(/^\d{1,2}:\d{2}$/).nullable().optional(),
+  }).nullable().optional(),
+  /** "next time I see Maa": the person to bring this up with. */
+  bring_up: z.string().min(1).max(80).nullable().optional(),
 });
 export type SaveItem = z.infer<typeof SaveItem>;
 
@@ -259,7 +270,7 @@ function fillShape(input: unknown, shape: Record<string, unknown>): unknown {
   return out;
 }
 
-const OPTIONAL_KEYS = new Set(["new_list", "confidence", "alternatives", "people"]);
+const OPTIONAL_KEYS = new Set(["new_list", "confidence", "alternatives", "people", "repeat", "bring_up"]);
 const SAVE_ITEM_NESTED = { fit: ["minutes", "energy", "where", "with", "cost", "needs", "vague", "first_step"], progress: ["current", "total", "unit", "stage"] };
 
 /**

@@ -15,6 +15,7 @@ import { cachedItem, patchCachedItem, removeCachedItem } from "../../lib/db";
 import { askGoogle, cachedGoogle, googleStatus } from "../../lib/google";
 import { addDaysYmd, atTime, playUrl, snoozeTime, whenLabel, ymd } from "../../lib/logic";
 import { cancelReminder, scheduleReminder } from "../../lib/notify";
+import { comebacksApi, type Repeat, type RepeatEvery } from "../../lib/comebacks";
 import { PILLAR_LABEL, PILLARS, useTheme } from "../../lib/theme";
 import { PAUSE_LABEL, TYPE_LABEL, type Item, type PauseReason, type Rating, type ResumeTrigger } from "../../lib/types";
 
@@ -27,6 +28,7 @@ export default function ItemScreen() {
   const [title, setTitle] = useState(item?.title ?? "");
   const [notes, setNotes] = useState(item?.notes ?? "");
   const [sheet, setSheet] = useState<null | "pause" | "done" | "when" | "more" | "move">(null);
+  const [repeat, setRepeatState] = useState<Repeat | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -34,6 +36,7 @@ export default function ItemScreen() {
       patchCachedItem(r.item);
       setItem(r.item); setChildren(r.children);
       setTitle(r.item.title); setNotes(r.item.notes ?? "");
+      setRepeatState((await comebacksApi.repeat(id).catch(() => ({ repeat: null }))).repeat);
     } catch { /* offline: cached copy */ }
   }, [id]);
   useEffect(() => { void load(); }, [load]);
@@ -82,6 +85,22 @@ export default function ItemScreen() {
     await load(); setSheet(null);
   }
 
+  /** Repeat: same time of day as the current reminder (or 9:00). The reminder moves to the next time. */
+  async function changeRepeat(every: RepeatEvery | null) {
+    if (!every) {
+      const r = await comebacksApi.stopRepeat(item!.id).catch(() => null);
+      if (!r) { Alert.alert("Couldn't stop the repeat", "Check your connection and try again."); return; }
+    } else {
+      const at = item!.remind_at ? new Date(item!.remind_at) : null;
+      const time = at ? `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}` : "09:00";
+      const r = await comebacksApi.setRepeat(item!.id, { every, time }).catch(() => null);
+      if (!r) { Alert.alert("Couldn't set the repeat", "Check your connection and try again."); return; }
+      patchCachedItem(r.item); void scheduleReminder(r.item);
+    }
+    emit("items", "today");
+    await load(); setSheet(null);
+  }
+
   return (
     <Screen header={<Header />}>
       <Row><PillarDot pillar={item.pillar} size={10} /><Label onPress={() => setSheet("move")}>{[listMeta?.label ?? TYPE_LABEL[item.type] ?? item.type.replace("_", " "), item.pillar ? PILLAR_LABEL[item.pillar] : null, item.status !== "active" ? item.status : null].filter(Boolean).join(" · ")}</Label></Row>
@@ -115,6 +134,12 @@ export default function ItemScreen() {
           <View style={{ flex: 1 }}><Label>When</Label><Body>{when ?? "No date"}{item.someday ? " · Someday" : ""}</Body></View>
           <Button small kind="secondary" title="Change" onPress={() => setSheet("when")} />
         </Row>
+        {repeat ? (
+          <Row style={{ justifyContent: "space-between" }}>
+            <Body style={{ flex: 1 }}>Repeats {repeat.describe}</Body>
+            <Button small kind="ghost" title="Stop" onPress={() => void changeRepeat(null)} />
+          </Row>
+        ) : null}
         {item.person ? <Body>With {item.person}</Body> : null}
         {item.place ? <Body>At {item.place}</Body> : null}
         {item.status === "paused" ? <Muted>Paused: {item.pause_reason ? PAUSE_LABEL[item.pause_reason] : ""}{item.pause_note ? ` · ${item.pause_note}` : ""}{resumeText(item.resume_trigger)}</Muted> : null}
@@ -188,7 +213,15 @@ export default function ItemScreen() {
           <Chip label="In 1 hour" onPress={() => void setWhen("hour")} /><Chip label="Tonight" onPress={() => void setWhen("tonight")} />
           <Chip label="Tomorrow 9:00" onPress={() => void setWhen("morning")} /><Chip label="No reminder" onPress={() => void setWhen("clearRemind")} />
         </Row>
-        <Muted>For an exact time, just say it: “move this to Friday 6pm”.</Muted>
+        <Label>Repeat</Label>
+        <Row style={{ flexWrap: "wrap" }}>
+          <Chip label="Every day" selected={repeat?.every === "day"} onPress={() => void changeRepeat("day")} />
+          <Chip label="Weekdays" selected={repeat?.every === "weekday"} onPress={() => void changeRepeat("weekday")} />
+          <Chip label="Every week" selected={repeat?.every === "week"} onPress={() => void changeRepeat("week")} />
+          <Chip label="Every month" selected={repeat?.every === "month"} onPress={() => void changeRepeat("month")} />
+          {repeat ? <Chip label="Don't repeat" onPress={() => void changeRepeat(null)} /> : null}
+        </Row>
+        <Muted>For an exact time, just say it: “move this to Friday 6pm” or “every Monday at 7”.</Muted>
       </Sheet>
       <Sheet visible={sheet === "more"} onClose={() => setSheet(null)} title="More">
         <Label>Pillar</Label>

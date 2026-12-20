@@ -1,3 +1,4 @@
+import { doneRecurring, stopRepeat } from "./comebacks.js";
 import type { Db } from "../db/db.js";
 import { nextStatus, type StatusAction } from "./status.js";
 import type { Fit, Item, ItemType, ListName, Pillar, Progress, Source } from "./types.js";
@@ -134,6 +135,12 @@ export async function updateItem(db: Db, id: string, patch: ItemPatch): Promise<
 }
 
 export async function changeStatus(db: Db, id: string, change: StatusAction): Promise<Item> {
+  // A repeating item is done for this time only: it comes back at its next time. Dropping it stops the repeat.
+  if (change.action === "done") {
+    const next = await doneRecurring(db, id);
+    if (next) return next;
+  }
+  if (change.action === "drop") await stopRepeat(db, id);
   const item = await getItem(db, id);
   if (!item) throw new Error("Item not found");
   const status = nextStatus(item.status, change, !!item.progress);

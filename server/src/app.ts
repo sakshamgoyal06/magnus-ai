@@ -39,7 +39,7 @@ import {
 } from "./domain/types.js";
 import { actOnPick, forgetWhatNow, notePomodoro, runWhatNow, whatNowProfile, type WhatNowWriter } from "./domain/pickNow.js";
 import { youtubeRoutes } from "./routes/youtube.js";
-import { decideCandidate, journalCandidates } from "./domain/organize.js";
+import { decideCandidate, journalCandidates, lessonFromEdit } from "./domain/organize.js";
 import { organizeRoutes } from "./routes/organize.js";
 import { boardRoutes } from "./routes/board.js";
 import { removeAllPictures } from "./domain/board.js";
@@ -421,9 +421,11 @@ export function createApp(deps: AppDeps) {
 
   r.patch("/items/:id", h(async (req, res) => {
     const b = ItemBody.partial().omit({ type: true }).extend({ type: ItemType.optional() }).parse(req.body);
+    const before = await getItem(db, String(req.params.id));
     const item = await updateItem(db, String(req.params.id), b);
-    if (!item) { res.status(404).json({ error: "Not found" }); return; }
-    res.json(item);
+    if (!item || !before) { res.status(404).json({ error: "Not found" }); return; }
+    // Changing the list or kind in Edit teaches the filing, like Move does.
+    res.json(await lessonFromEdit(db, before, item));
   }));
 
   r.post("/items/:id/status", h(async (req, res) => {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pickIsStale, catchUpCount, widgetMinutesFree, backoffMs, blocksQueue, failCause, failMessage, multipartBody, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId, nextEvent, widgetData, widgetFlash, parseQuick, pushToDay } from "./logic.ts";
+import { pickIsStale, catchUpCount, widgetMinutesFree, backoffMs, blocksQueue, failCause, failMessage, multipartBody, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId, nextEvent, widgetData, widgetFlash, parseQuick, pushToDay, receiptLine } from "./logic.ts";
 
 test("pomodoro: short breaks, long break after 4 focus rounds", () => {
   assert.deepEqual(nextRound("focus", 1), { kind: "short_break", minutes: 5 });
@@ -186,4 +186,13 @@ test("catch up: pushing keeps a reminder's time of day", () => {
   assert.equal(r.dueDate, "2026-12-16");
   const at = new Date(r.remindAt!);
   assert.deepEqual([at.getDate(), at.getHours(), at.getMinutes()], [16, 9, 30]);
+});
+
+test("receipt line: when it comes back, and when Magnus picked the date", () => {
+  const now = new Date(2026, 11, 10, 12, 0);
+  const blank = { due_date: null, remind_at: null, event_start: null };
+  assert.equal(receiptLine({ ...blank, due_date: "2026-12-11", type: "todo" }, now), "Comes back tomorrow");
+  assert.equal(receiptLine({ ...blank, due_date: "2026-12-11", type: "todo" }, now, { whenGuessed: true }), "Comes back tomorrow (picked for you)");
+  assert.equal(receiptLine({ ...blank, person: "Aman", place: "Jaipur", type: "todo" }, now), "Aman · @ Jaipur");
+  assert.equal(receiptLine({ ...blank, type: "list_item" }, now), null);
 });

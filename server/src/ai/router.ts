@@ -5,16 +5,49 @@ import { fastPath } from "./fastpath.js";
  * Cheapest tier that can do the job:
  *   0. plain code for "add X to watch", "buy milk, eggs" (no model call)
  *   1. Haiku for everyday captures: reminders, todos, a voice note, a shared link, one photo
- *   2. Sonnet when it's genuinely harder: long brain dumps, several photos, or Haiku's answer
- *      didn't validate / was declined
+ *   2. Sonnet when it's genuinely harder: long brain dumps, several photos, a message with more
+ *      than one ask in it ("remind me to X and also Y, then Z"), a long voice note, or Haiku's
+ *      answer didn't validate / was declined
  * Opus is not used for captures at all.
  */
 export const LONG_INPUT_CHARS = 600;
 
+/** A voice note longer than about 20 seconds (people speak ~2.5 words a second). */
+export const LONG_VOICE_WORDS = 50;
+
 export function needsSmart(input: BrainInput): string | null {
-  if ((input.text?.length ?? 0) > LONG_INPUT_CHARS) return "long";
+  const text = input.text ?? "";
+  if (text.length > LONG_INPUT_CHARS) return "long";
   if (input.images.length > 1) return "photos";
+  if (input.via === "voice" && wordCount(text) > LONG_VOICE_WORDS) return "long-voice";
+  if (countAsks(text) >= 2) return "multi";
   return null;
+}
+
+const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length;
+
+/** Words that mark something to act on or keep, in English and Hinglish. */
+const ASK = new RegExp(
+  "\\b(remind|reminder|buy|get|book|call|add|need to|needs to|have to|has to|must|pay|send|schedule|plan|fix|clean|complete|finish|" +
+  "order|email|mail|message|text|watch|read|deadline|meeting|appointment|todo|to do|note|save|list|bring|pick up|return|renew|" +
+  "cancel|submit|apply|prepare|prep|practice|practise|rupees|rs|inr|karna|karni|karne|lena|leni|lana|lani|dekhna|dekhni|bhejna|kharidna|yaad)\\b|₹\\s?\\d|\\d+\\s?(rs|rupees|k)\\b",
+  "i",
+);
+
+/**
+ * How many separate asks a message seems to hold: it is cut into clauses at sentence ends, commas
+ * and joining words ("and", "also", "then", "aur", "phir"), and each clause with an action word counts.
+ * Cheap and rough on purpose: it only decides which model reads the message.
+ */
+export function countAsks(text: string): number {
+  if (!text.trim()) return 0;
+  const clauses = text
+    .replace(/\b([ap])\.\s?m\.?/gi, "$1m") // "2:00 p.m." is one clause
+    .replace(/(\d)\.(\d)/g, "$1$2")
+    .split(/[.\n;!?]+|,|\b(?:and also|and then|after that|and|also|then|plus|aur|phir|uske baad)\b/i)
+    .map((c) => (c ?? "").trim())
+    .filter((c) => c.length > 2);
+  return clauses.filter((c) => ASK.test(c)).length;
 }
 
 export class RoutedBrain implements Brain {

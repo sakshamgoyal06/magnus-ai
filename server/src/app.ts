@@ -51,6 +51,8 @@ import type { LinkPreview } from "./domain/linkPreview.js";
 import { guessShareList, shareLists } from "./domain/share.js";
 import { listLists } from "./domain/lists.js";
 import { closeRoutes } from "./routes/close.js";
+import { yearRoutes } from "./routes/newYear.js";
+import type { YearCoach } from "./ai/newYear.js";
 
 export interface AppDeps {
   db: Db;
@@ -77,6 +79,8 @@ export interface AppDeps {
   photos?: PhotoStore | null;
   /** Haiku: tap options for a new Board card's two questions. */
   boardCoach?: BoardCoach | null;
+  /** Haiku: breaks a year goal down in the New Year journey. Null: the app's built-in breakdown. */
+  yearCoach?: YearCoach | null;
   /** What now's why line, item tags and weekly summary (Haiku; Sonnet weekly). Null: code-only whys. */
   whatNow?: WhatNowWriter | null;
   /** Reads a shared link's title and caption (Share to LifeOS). Null: links are filed from the URL alone. */
@@ -879,6 +883,7 @@ export function createApp(deps: AppDeps) {
   organizeRoutes(r, h, { db, today });
   comebackRoutes(r, h, { db, today, tz, now });
   closeRoutes(r, h, { db, today, timeZone: tz, now });
+  yearRoutes(r, h, { db, coach: deps.yearCoach ?? null, today, timeZone: tz, now, limit: () => limit("captures") });
   boardRoutes(r, h, { db, photos: deps.photos ?? null, coach: deps.boardCoach ?? null, today, userId: () => me().id, limit: () => limit("captures") });
 
   // Gmail drafts: LifeOS writes, Saksham sends from Gmail. There is no send permission.

@@ -6,6 +6,9 @@ import { ItemRow } from "../../components/ItemRow";
 import { BoardTodayCard } from "../../components/BoardTodayCard";
 import { Body, Button, Card, H1, H2, H3, Label, Mono, Muted, PillarDot, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
+import { NewYearPrompt } from "../../components/NewYearPrompt";
+import { journeyYear } from "../../lib/newYear";
+import { yearApi, type JourneyState } from "../../lib/newYearApi";
 import { markDone } from "../../lib/actions";
 import { api } from "../../lib/api";
 import { eventsBetween, type CalEvent } from "../../lib/calendar";
@@ -39,6 +42,8 @@ export default function Today() {
   const season = useCached<{ season: Season | null }>("seasonWrap", () => api.season());
   const week = useCached<Week>("week", () => api.week(), ["items", "week"]);
   const unsorted = useCached<{ items: Item[] }>("unsorted", () => api.unsorted(), ["items", "today"]);
+  // The New Year journey: a pop-up once a day until done, and a card on top while it is open (15 Dec to 31 Jan).
+  const yearJ = useCached<JourneyState | null>("yearJourney", () => (journeyYear(ymd(new Date())) ? yearApi.journey() : Promise.resolve(null)), ["year"]);
   const [events, setEvents] = useState<CalEvent[]>([]);
   const [showWeek, setShowWeek] = useState(false);
 
@@ -134,6 +139,19 @@ export default function Today() {
         </Pressable>
         <ProfileButton />
       </Row>
+      <NewYearPrompt state={yearJ.data} />
+      {yearJ.data?.year && journeyYear(today) && !["done", "skipped"].includes(yearJ.data.review?.status ?? "") ? (
+        <Card edge={t.action} onPress={() => router.push("/new-year")} style={{ backgroundColor: t.dark ? "#2A2414" : "#FFF6E0" }}>
+          <Row>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Label color={t.action === "#161A17" ? t.pillar.wealth : t.action}>✦ New year</Label>
+              <H3>Close out {yearJ.data.year - 1}, set up {yearJ.data.year}</H3>
+              <Muted>Look back, pick your goals, make them hold. About 8 min.</Muted>
+            </View>
+            <Feather name="arrow-right" size={22} color={t.ink} />
+          </Row>
+        </Card>
+      ) : null}
 
       {/* 1. Catch up: only when something needs you. */}
       {toClose || data.comingBack ? (

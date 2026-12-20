@@ -3,6 +3,7 @@ import { getConnection, request, setConnection } from "./api";
 import { getKv, setKv } from "./db";
 import { CAT_COMEBACK, CH } from "./notify";
 import { loadConnection } from "./settings";
+import { call } from "./sync";
 import type { Item } from "./types";
 
 /**
@@ -49,14 +50,16 @@ export async function syncPings() {
     const id = pingId(p);
     want.add(id);
     const prev = have.get(id);
-    const sameText = prev && prev.content.title === p.title && (prev.content.body ?? null) === p.body;
-    if (prev && sameText) continue;
+    // Same words at the same time: leave it. A moved time or new words: schedule it again.
+    const same = prev && prev.content.title === p.title && (prev.content.body || null) === (p.body || null)
+      && (prev.content.data as Record<string, unknown> | undefined)?.at === p.at;
+    if (same) continue;
     await Notifications.scheduleNotificationAsync({
       identifier: id,
       content: {
         title: p.title,
         body: p.body ?? "",
-        data: { pingId: p.id, itemId: p.item_id, url: p.url ?? "lifeos://today" },
+        data: { pingId: p.id, itemId: p.item_id, at: p.at, url: p.url ?? "lifeos://today" },
         ...(p.kind === "person" ? { categoryIdentifier: CAT_COMEBACK } : {}),
       },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(p.at), channelId: p.kind === "brief" ? CH.rhythm : CH.reminders },
@@ -76,7 +79,8 @@ export async function handlePingAction(actionId: string, data: Record<string, un
   const action: PingAction | null = actionId === "cb_done" ? "done" : actionId === "cb_later" ? "later" : actionId === "cb_stop" ? "stop" : null;
   if (!action) return false;
   if (!getConnection()) setConnection(await loadConnection());
-  await comebacksApi.act(id, action).catch(() => {});
+  // Through the outbox, so a tap with no signal is sent when the phone is back online.
+  await call({ method: "POST", path: `/v1/pings/${id}/act`, json: { action } }).catch(() => {});
   return true;
 }
 

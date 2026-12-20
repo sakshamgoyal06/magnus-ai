@@ -493,6 +493,9 @@ export async function actOnPing(db: Db, id: string, action: PingAction, now = ne
   const [p] = await db.query<Ping>(`select * from pings where id = $1`, [id]);
   if (!p) return null;
   const state: PingState = action === "stop" ? "stopped" : action;
+  // A second tap (or a queued retry) changes nothing: the first one already counted. "opened" after a
+  // real answer is ignored too.
+  if (p.acted_at && (p.state === state || action === "opened")) return p;
   const [row] = await db.query<Ping>(`update pings set state = $2, acted_at = now() where id = $1 returning *`, [id, state]);
   const c = p.comeback_id ? (await db.query<Comeback>(`select * from comebacks where id = $1`, [p.comeback_id]))[0] : null;
   if (c) {

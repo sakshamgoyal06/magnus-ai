@@ -174,6 +174,9 @@ describe("pings and the brief", () => {
     const check = pings.find((p) => p.kind === "person")!;
     expect(check.title).toBe("For Maa: Ask about the recipe");
     await actOnPing(db, check.id, "done", new Date("2026-12-21T08:00:00Z"));
+    await actOnPing(db, check.id, "done", new Date("2026-12-21T08:01:00Z"));
+    await actOnPing(db, check.id, "opened", new Date("2026-12-21T08:02:00Z"));
+    expect((await db.query<{ acted_count: number }>(`select acted_count from comebacks where kind = 'person'`))[0]!.acted_count).toBe(1);
     expect((await getItem(db, recipe.id))!.status).toBe("done");
     expect((await comebackStats(db, day)).actedRate).toBe(100);
   });

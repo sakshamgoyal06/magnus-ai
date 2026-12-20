@@ -88,12 +88,14 @@ export default function ItemScreen() {
   /** Repeat: same time of day as the current reminder (or 9:00). The reminder moves to the next time. */
   async function changeRepeat(every: RepeatEvery | null) {
     if (!every) {
-      await comebacksApi.stopRepeat(item!.id).catch(() => {});
+      const r = await comebacksApi.stopRepeat(item!.id).catch(() => null);
+      if (!r) { Alert.alert("Couldn't stop the repeat", "Check your connection and try again."); return; }
     } else {
       const at = item!.remind_at ? new Date(item!.remind_at) : null;
       const time = at ? `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}` : "09:00";
       const r = await comebacksApi.setRepeat(item!.id, { every, time }).catch(() => null);
-      if (r?.item) { patchCachedItem(r.item); void scheduleReminder(r.item); }
+      if (!r) { Alert.alert("Couldn't set the repeat", "Check your connection and try again."); return; }
+      patchCachedItem(r.item); void scheduleReminder(r.item);
     }
     emit("items", "today");
     await load(); setSheet(null);

@@ -37,6 +37,7 @@ export function headline(c: Card): string {
     case "updated": return ACTION_LABEL[c.action] ?? "Updated";
     case "mode": return `${c.mode.label} until ${c.mode.ends_on}`;
     case "moment_fallback": return "Kept as a moment";
+    case "journal": return "Kept in your journal";
     case "spend": return SPEND_HEADLINE[c.outcome];
   }
 }
@@ -51,7 +52,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
   const item = placed ?? ("item" in card ? card.item : null);
   // A guess: filed where Magnus thought best, with the other places one tap away.
   const guess = !!item && card.kind === "saved" && !placed && !item.needs_sort && item.confidence != null && item.confidence < 0.8;
-  const edge = item?.pillar ? t.pillar[item.pillar] : card.kind === "spend" ? t.pillar.wealth : card.kind === "mode" ? t.muted : t.line;
+  const edge = item?.pillar ? t.pillar[item.pillar] : card.kind === "spend" ? t.pillar.wealth : card.kind === "mode" || card.kind === "journal" ? t.muted : t.line;
   const when = item ? whenLabel(item, new Date()) : null;
   // Receipt: where it went (headline) and when it comes back, saying if Magnus picked the date.
   const whenGuessed = card.kind === "saved" && !!card.whenGuessed && !placed;
@@ -106,6 +107,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
       {item ? (
         <Text style={{ fontFamily: font.bodySemi, fontSize: 16, color: t.ink, textDecorationLine: undone ? "line-through" : "none" }}>{item.title}</Text>
       ) : null}
+      {card.kind === "journal" ? <Muted numberOfLines={3} style={{ fontStyle: "italic", textDecorationLine: undone ? "line-through" : "none" }}>“{card.text}”</Muted> : null}
       {card.kind === "spend" ? <SpendBody card={card} undone={!!undone} /> : null}
       {card.kind === "mode" ? <Muted>{card.pausedCount ? `${card.pausedCount} item${card.pausedCount > 1 ? "s" : ""} paused till then.` : "Nothing needed pausing."}</Muted> : null}
       {card.kind === "duplicate" && !card.people ? <Muted>You already have “{card.existing.title}”.</Muted> : null}
@@ -133,6 +135,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
               <Link label="Different" disabled={busy} onPress={() => void spendAnswer(() => spendsApi.separate(card.spend.id))} />
             </>
           ) : null}
+          {card.kind === "journal" ? <Link label="Open journal" onPress={() => router.push("/journal")} /> : null}
           {item?.type === "moment" ? <Link label="See moments" onPress={() => router.push("/moments")} /> : null}
           {card.kind === "duplicate" && !card.people ? <Link label="Keep only the old one" onPress={() => void keepOriginal()} disabled={busy} /> : null}
           {onUndo ? <Link label={busy ? "Undoing…" : "Undo"} onPress={() => void undoOne()} disabled={busy} /> : null}

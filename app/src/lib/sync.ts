@@ -261,6 +261,12 @@ export async function undoCapture(chatId: string, captureId: string, cards: Card
   await api.undo(captureId);
   updateChat(chatId, { undone: true });
   for (const c of cards) if ("item" in c) void cancelReminder(c.item.id);
+  // A day write-up kept in the journal is gone from the server now: take the phone's copy too.
+  if (cards.some((c) => c.kind === "journal")) {
+    const { removeChatEntries } = await import("./journal");
+    removeChatEntries(captureId);
+    emit("journal");
+  }
   await refreshItems();
   emit("chat", "items", "today");
 }

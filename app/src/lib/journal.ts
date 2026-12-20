@@ -161,6 +161,8 @@ export function setLocalState(clientId: string, state: LocalEntry["state"]) {
   local().runSync("update journal set state = ? where client_id = ?", [state, clientId]);
 }
 export function removeLocal(clientId: string) { local().runSync("delete from journal where client_id = ?", [clientId]); }
+/** Entries a chat message became (client ids chat-<captureId>-<n>), for when that message is undone. */
+export function removeChatEntries(captureId: string) { local().runSync("delete from journal where client_id like ?", [`chat-${captureId}-%`]); }
 export function clearLocalJournal() { local().runSync("delete from journal where state = 'sent'"); }
 
 /** After an edit: keep the phone's copy in step. */

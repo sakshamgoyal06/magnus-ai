@@ -7,7 +7,8 @@ import type { Db } from "../db/db.js";
 import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete } from "./items.js";
 import { activeMode, endMode, MODE_RULES, startMode } from "./modes.js";
 import { resumeForPerson } from "./resume.js";
-import { todayMood } from "./journal.js";
+import { createEntry, todayMood } from "./journal.js";
+import type { Journaler } from "../ai/journal.js";
 import { chatContext } from "./chatContext.js";
 import { askEverything, describeRecall, looksLikeQuestion, type AskResult } from "./ask.js";
 import { moneyContext } from "./money.js";
@@ -55,6 +56,8 @@ export type Card =
   | { kind: "updated"; item: Item; action: string }
   | { kind: "mode"; mode: { id: string; kind: string; ends_on: string; label: string }; pausedCount: number }
   | { kind: "moment_fallback"; item: Item }
+  /** A write-up of their day, kept straight in the journal. */
+  | { kind: "journal"; text: string }
   | {
       kind: "spend"; spend: Spend; outcome: "added" | "merged" | "possible_duplicate" | "edited" | "deleted";
       /** merged: what the bank said vs what they said, and which bank */
@@ -65,7 +68,8 @@ export type Card =
 
 interface UndoStep {
   op: "delete" | "restore_state" | "end_mode" | "spend_delete" | "spend_restore" | "spend_undelete"
-    | "list_archive" | "person_delete" | "person_restore" | "untag" | "retag" | "placement";
+    | "list_archive" | "person_delete" | "person_restore" | "untag" | "retag" | "placement" | "journal_delete";
+  /** journal_delete: the entry's client id. */
   id: string;
   state?: Partial<Item>;
   spend?: Spend;
@@ -101,6 +105,10 @@ export interface CaptureDeps {
   preview?: ((url: string) => Promise<LinkPreview>) | null;
   /** Haiku tidies voice notes (misheard Hinglish, names, punctuation) before filing. Null: filed as heard. */
   tidier?: VoiceTidier | null;
+  /** Haiku structures a day write-up said in chat into a journal entry. Null: the entry is kept unstructured. */
+  journaler?: Journaler | null;
+  /** The app shows a "Kept in your journal" card (it sends x-lifeos-features: journal). Older apps get the entry only. */
+  journalCard?: boolean;
 }
 
 /**
@@ -245,7 +253,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       : [],
   );
 
-  const journalCandidates: string[] = [];
+  const journalCandidates: { text: string; state: "pending" | "kept" }[] = [];
   const canCreateLists = !!organize?.canCreateLists;
   const peopleUndo = (itemId: string, changes: PeopleChange[]) => {
     for (const c of changes) {
@@ -416,7 +424,15 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
         undo.push(r.before ? { op: "person_restore", id: r.person.id, person: r.before } : { op: "person_delete", id: r.person.id });
         cards.push({ kind: "person", person: r.person, created: !r.before });
       } else if (action.tool === "journal_candidate") {
-        if (journalCandidates.length < 3) journalCandidates.push(action.input.text);
+        // A write-up of the day goes straight into the journal; a feeling in passing waits for tonight's keep-or-skip.
+        const whole = !!action.input.whole_entry && !journalCandidates.some((c) => c.state === "kept");
+        if (journalCandidates.length < 3) {
+          journalCandidates.push({ text: action.input.text, state: whole ? "kept" : "pending" });
+          if (whole) {
+            undo.push({ op: "journal_delete", id: journalClientId(capture.id, journalCandidates.length - 1) });
+            if (deps.journalCard) cards.push({ kind: "journal", text: action.input.text });
+          }
+        }
       } else if (action.tool === "set_mode") {
         const a = action.input;
         const r = await startMode(tx, today, a.kind, { endsOn: a.ends_on ?? undefined, place: a.place ?? undefined });
@@ -448,9 +464,31 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     await tx.query(
       `update captures set status = 'processed', reply = $2, result = $3::jsonb, error = null,
          journal_candidates = $4::jsonb where id = $1`,
-      [capture.id, reply, JSON.stringify({ cards, undo, ...modelInfo, ...(preview ? { preview } : {}), ...(heard ? { heard } : {}) }), journalCandidates.length ? JSON.stringify(journalCandidates.map((text) => ({ text, state: "pending" }))) : null],
+      [capture.id, reply, JSON.stringify({ cards, undo, ...modelInfo, ...(preview ? { preview } : {}), ...(heard ? { heard } : {}) }), journalCandidates.length ? JSON.stringify(journalCandidates) : null],
     );
   });
+
+  // After the capture is saved, so a failure here never loses it: write the kept entry and let Haiku structure it.
+  for (const [index, c] of journalCandidates.entries()) {
+    if (c.state !== "kept") continue;
+    const clientId = journalClientId(capture.id, index);
+    try {
+      if (deps.journaler) {
+        await createEntry(
+          { db, journaler: deps.journaler, transcriber: null, timeZone: deps.timeZone, now: deps.now },
+          { clientId, kind: "text", text: c.text, capturedAt: now.toISOString() },
+        );
+      } else {
+        await db.query(
+          `insert into journal_entries (client_id, entry_date, kind, original_text, captured_at)
+           select $1, $2, 'text', $3, $4 where not exists (select 1 from journal_entries where client_id = $1)`,
+          [clientId, today, c.text, now.toISOString()],
+        );
+      }
+    } catch (err) {
+      console.error("journal entry from chat failed", err);
+    }
+  }
 
   return { captureId: capture.id, status: "processed", transcript, reply, cards, ...(heard ? { tidied: input.text ?? undefined } : {}) };
 }
@@ -562,6 +600,7 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
         await restoreSpend(tx, step.spend, step.evidenceId);
       }
       else if (step.op === "end_mode") await endMode(tx, step.id, today);
+      else if (step.op === "journal_delete") await deleteJournalByClientId(tx, step.id);
       else if (step.op === "list_archive") await archiveList(tx, step.id);
       else if (step.op === "person_delete") await tx.query(`delete from people where id = $1`, [step.id]);
       else if (step.op === "person_restore" && step.person) {
@@ -589,6 +628,26 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
     await tx.query(`update captures set undone_at = now() where id = $1`, [captureId]);
   });
   return true;
+}
+
+/** The journal entry a chat message's candidate becomes: the same id a keep tap would use. */
+export const journalClientId = (captureId: string, index: number) => `chat-${captureId}-${index}`;
+
+/** Removes an entry by its client id, and any thread it started that nothing else mentions. */
+async function deleteJournalByClientId(tx: Db, clientId: string) {
+  const [e] = await tx.query<{ id: string; structured: { createdThreadIds?: string[] } | null }>(
+    `select id, structured from journal_entries where client_id = $1`, [clientId],
+  );
+  if (!e) return;
+  await tx.query(`delete from journal_entries where id = $1`, [e.id]);
+  const created = e.structured?.createdThreadIds ?? [];
+  if (created.length) {
+    await tx.query(
+      `delete from journal_threads t where t.id = any($1::uuid[])
+       and not exists (select 1 from journal_mentions m where m.thread_id = t.id)`,
+      [created],
+    );
+  }
 }
 
 /** Kinds that are "the thing itself" (go on the picked list); reminders, todos and events stay as they are. */

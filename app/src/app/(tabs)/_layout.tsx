@@ -16,6 +16,9 @@ import { font, useTheme } from "../../lib/theme";
  * (widgets and old links open them) but not tabs: journal entries live under Lists, the week under
  * Today's Coming up.
  */
+/** Reachable by link but not shown on the tab bar. */
+const OFF_BAR = { tabBarButton: () => null, tabBarItemStyle: { display: "none" as const } };
+
 export default function TabsLayout() {
   const t = useTheme();
   const bar = useRef<CaptureBarHandle>(null);
@@ -76,8 +79,9 @@ export default function TabsLayout() {
       <Tabs.Screen name="today" options={{ title: "Today", tabBarIcon: icon("sun") }} />
       <Tabs.Screen name="chat" options={{ title: "Chat", tabBarIcon: icon("message-circle") }} />
       <Tabs.Screen name="lists" options={{ title: "Lists", tabBarIcon: icon("bookmark") }} />
-      <Tabs.Screen name="journal" options={{ title: "Journal", href: null }} />
-      <Tabs.Screen name="week" options={{ title: "Week", href: null }} />
+      {/* Not `href: null`: expo-router 58 sends you to the first tab when a screen hidden that way is opened. */}
+      <Tabs.Screen name="journal" options={{ title: "Journal", ...OFF_BAR }} />
+      <Tabs.Screen name="week" options={{ title: "Week", ...OFF_BAR }} />
     </Tabs>
   );
 }

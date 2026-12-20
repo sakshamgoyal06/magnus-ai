@@ -16,6 +16,7 @@ import { askGoogle, cachedGoogle, googleStatus } from "../../lib/google";
 import { addDaysYmd, atTime, playUrl, snoozeTime, whenLabel, ymd } from "../../lib/logic";
 import { cancelReminder, scheduleReminder } from "../../lib/notify";
 import { comebacksApi, type Repeat, type RepeatEvery } from "../../lib/comebacks";
+import { hhmm, pickDate, pickDateTime, pickTime } from "../../lib/pickTime";
 import { PILLAR_LABEL, PILLARS, useTheme } from "../../lib/theme";
 import { PAUSE_LABEL, TYPE_LABEL, type Item, type PauseReason, type Rating, type ResumeTrigger } from "../../lib/types";
 
@@ -85,14 +86,38 @@ export default function ItemScreen() {
     await load(); setSheet(null);
   }
 
+  /** Exact day for Due, exact day and time for Remind me, from the phone's own pickers. */
+  async function pickDue() {
+    const d = await pickDate(item!.due_date ? new Date(`${item!.due_date}T12:00:00`) : new Date());
+    if (!d) return;
+    await editItem(item!.id, { dueDate: ymd(d) });
+    await load(); setSheet(null);
+  }
+  async function pickRemind() {
+    const at = await pickDateTime(item!.remind_at ? new Date(item!.remind_at) : atTime(new Date(), "09:00", 1));
+    if (!at) return;
+    if (at.getTime() < Date.now()) { Alert.alert("That time has passed", "Pick a time later than now."); return; }
+    await editItem(item!.id, { remindAt: at.toISOString() });
+    void scheduleReminder({ ...item!, remind_at: at.toISOString() });
+    if (repeat) await comebacksApi.setRepeat(item!.id, { every: repeat.every, on: repeat.on ?? null, day_of_month: repeat.day_of_month ?? null, time: hhmm(at) }).catch(() => null);
+    await load(); setSheet(null);
+  }
+  /** Repeats ask what time first (starting from the current one). */
+  async function repeatAt(every: RepeatEvery) {
+    const base = repeat ? new Date(`2000-01-01T${repeat.time}:00`) : item!.remind_at ? new Date(item!.remind_at) : atTime(new Date(), "09:00", 0);
+    const t = await pickTime(base);
+    if (!t) return;
+    await changeRepeat(every, hhmm(t));
+  }
+
   /** Repeat: same time of day as the current reminder (or 9:00). The reminder moves to the next time. */
-  async function changeRepeat(every: RepeatEvery | null) {
+  async function changeRepeat(every: RepeatEvery | null, pickedTime?: string) {
     if (!every) {
       const r = await comebacksApi.stopRepeat(item!.id).catch(() => null);
       if (!r) { Alert.alert("Couldn't stop the repeat", "Check your connection and try again."); return; }
     } else {
       const at = item!.remind_at ? new Date(item!.remind_at) : null;
-      const time = at ? `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}` : "09:00";
+      const time = pickedTime ?? (at ? hhmm(at) : "09:00");
       const r = await comebacksApi.setRepeat(item!.id, { every, time }).catch(() => null);
       if (!r) { Alert.alert("Couldn't set the repeat", "Check your connection and try again."); return; }
       patchCachedItem(r.item); void scheduleReminder(r.item);
@@ -206,22 +231,25 @@ export default function ItemScreen() {
         <Label>Due</Label>
         <Row style={{ flexWrap: "wrap" }}>
           <Chip label="Today" onPress={() => void setWhen("today")} /><Chip label="Tomorrow" onPress={() => void setWhen("tomorrow")} />
-          <Chip label="Next week" onPress={() => void setWhen("week")} /><Chip label="No date" onPress={() => void setWhen("clearDue")} />
+          <Chip label="Next week" onPress={() => void setWhen("week")} /><Chip label="Pick date…" onPress={() => void pickDue()} />
+          <Chip label="No date" onPress={() => void setWhen("clearDue")} />
         </Row>
         <Label>Remind me</Label>
         <Row style={{ flexWrap: "wrap" }}>
           <Chip label="In 1 hour" onPress={() => void setWhen("hour")} /><Chip label="Tonight" onPress={() => void setWhen("tonight")} />
-          <Chip label="Tomorrow 9:00" onPress={() => void setWhen("morning")} /><Chip label="No reminder" onPress={() => void setWhen("clearRemind")} />
+          <Chip label="Tomorrow 9:00" onPress={() => void setWhen("morning")} /><Chip label="Pick date & time…" onPress={() => void pickRemind()} />
+          <Chip label="No reminder" onPress={() => void setWhen("clearRemind")} />
         </Row>
         <Label>Repeat</Label>
         <Row style={{ flexWrap: "wrap" }}>
-          <Chip label="Every day" selected={repeat?.every === "day"} onPress={() => void changeRepeat("day")} />
-          <Chip label="Weekdays" selected={repeat?.every === "weekday"} onPress={() => void changeRepeat("weekday")} />
-          <Chip label="Every week" selected={repeat?.every === "week"} onPress={() => void changeRepeat("week")} />
-          <Chip label="Every month" selected={repeat?.every === "month"} onPress={() => void changeRepeat("month")} />
+          <Chip label="Every day" selected={repeat?.every === "day"} onPress={() => void repeatAt("day")} />
+          <Chip label="Weekdays" selected={repeat?.every === "weekday"} onPress={() => void repeatAt("weekday")} />
+          <Chip label="Every week" selected={repeat?.every === "week"} onPress={() => void repeatAt("week")} />
+          <Chip label="Every month" selected={repeat?.every === "month"} onPress={() => void repeatAt("month")} />
+          {repeat ? <Chip label={`Time: ${repeat.time}…`} onPress={() => void repeatAt(repeat.every)} /> : null}
           {repeat ? <Chip label="Don't repeat" onPress={() => void changeRepeat(null)} /> : null}
         </Row>
-        <Muted>For an exact time, just say it: “move this to Friday 6pm” or “every Monday at 7”.</Muted>
+        <Muted>Or just say it: “move this to Friday 6pm”, “every Monday at 7”.</Muted>
       </Sheet>
       <Sheet visible={sheet === "more"} onClose={() => setSheet(null)} title="More">
         <Label>Pillar</Label>

@@ -130,6 +130,23 @@ export async function moveItem(
   return { before, item: item!, createdList };
 }
 
+/**
+ * An edit that changes where something lives (its list or kind) is a fix to Magnus's filing too:
+ * it is saved as a lesson and the item counts as placed by you, the same as Move.
+ */
+export async function lessonFromEdit(db: Db, before: Item, after: Item): Promise<Item> {
+  if (before.list === after.list && before.type === after.type) return after;
+  if (before.routed_by === "you" || before.source === "app") return after;
+  await recordLesson(db, {
+    words: before.original_text ?? before.title, fromType: before.type, fromList: before.needs_sort ? null : before.list,
+    toType: after.type, toList: after.list,
+  });
+  const [row] = await db.query<Item>(
+    `update items set routed_by = 'you', needs_sort = false, confidence = 1 where id = $1 returning *`, [after.id],
+  );
+  return row ?? after;
+}
+
 /** Put a moved item back as it was (Undo). */
 export async function restorePlacement(db: Db, s: Pick<Item, "id" | "list" | "type" | "pillar" | "routed_by" | "needs_sort" | "confidence">): Promise<void> {
   await db.query(

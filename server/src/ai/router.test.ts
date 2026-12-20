@@ -71,3 +71,24 @@ describe("router", () => {
     expect((await new RoutedBrain({ fast: silent.brain, smart: smart.brain }).process(at("kya karun yaar"))).model).toBe("claude-sonnet-5-5");
   });
 });
+
+describe("multi-ask and long voice go to Sonnet", () => {
+  it("counts separate asks", async () => {
+    const { countAsks } = await import("./router.js");
+    expect(countAsks("remind me to optimise my CV and send it to Divyani by 9 then give me a reminder at 7")).toBeGreaterThanOrEqual(2);
+    expect(countAsks("kal subah 9 baje mummy ko call karna hai, aur Oppenheimer dekhni hai weekend pe")).toBeGreaterThanOrEqual(2);
+    expect(countAsks("remind me to pay rent on the 5th")).toBe(1);
+    expect(countAsks("get chiku's lens and also charger cable for Chiku")).toBe(1);
+    expect(countAsks("I just woke up")).toBe(0);
+    expect(countAsks("remind me at 2:00 p.m. to call Aman")).toBe(1);
+  });
+
+  it("routes by asks and voice length", async () => {
+    const fast = fake("claude-haiku-5-5"); const smart = fake("claude-sonnet-5-5");
+    const r = new RoutedBrain({ fast: fast.brain, smart: smart.brain });
+    expect((await r.process(at("remind me to call the CA tomorrow and also book the train tickets for Jaipur"))).model).toBe("claude-sonnet-5-5");
+    expect((await r.process(at("remind me to call the CA tomorrow"))).model).toBe("claude-haiku-5-5");
+    const long = "so today I was thinking about the house and the light in the bathroom is still not working and I keep forgetting it ".repeat(3);
+    expect((await r.process(at(long, { via: "voice" }))).model).toBe("claude-sonnet-5-5");
+  });
+});

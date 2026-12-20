@@ -15,6 +15,7 @@ import { LIST_PILLAR, LISTS, type Item, type ListName } from "./types.js";
 import { applyPeople, GUESS_BELOW, moveItem, organizeContext, placeOnList, rememberPerson, restorePlacement, SORT_BELOW, type PeopleChange } from "./organize.js";
 import { archiveList, findList } from "./lists.js";
 import { describePreview, type LinkPreview } from "./linkPreview.js";
+import { checkReasons, closestOpen, ensureWhen, type CheckReason } from "./filing.js";
 import { peopleFor, tagPerson, untagPerson, type ItemPerson, type Person, type PersonRole } from "./people.js";
 
 export interface CaptureInput {
@@ -35,7 +36,16 @@ export interface CardPerson { name: string; role: PersonRole; added: boolean }
 
 /** One action card in the app. Edit opens the item; Undo reverses the whole capture. */
 export type Card =
-  | { kind: "saved"; item: Item; people?: ItemPerson[]; newList?: { slug: string; name: string } | null; repeat?: string | null; bringUp?: string | null }
+  | {
+      kind: "saved"; item: Item; people?: ItemPerson[]; newList?: { slug: string; name: string } | null;
+      /** Why this filing is worth a look (rule-based): close call, new person or list, date picked for you. */
+      check?: CheckReason[];
+      /** They didn't say when; Magnus picked the date shown. */
+      whenGuessed?: boolean;
+      /** Comebacks: how it repeats ("every day at 08:00"), and who to bring it up with. */
+      repeat?: string | null;
+      bringUp?: string | null;
+    }
   | { kind: "duplicate"; item: Item; existing: Item; people?: CardPerson[] }
   | { kind: "moved"; item: Item; from: { list: string | null; type: string }; newList?: { slug: string; name: string } | null }
   | { kind: "people"; item: Item; changes: CardPerson[] }
@@ -154,10 +164,8 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
   }
 
   const mode = await activeMode(db, today);
-  const openItems = await db.query<{ id: string; title: string; type: string; list: string | null; status: string }>(
-    `select id, title, type, list, status from items where deleted_at is null and status in ('active','doing','paused')
-     order by updated_at desc limit 150`,
-  );
+  // Match before make: only the open items closest to these words, not every open item.
+  const openItems = await closestOpen(db, words, today, deps.timeZone);
   const seeds = await db.query<{ title: string }>(
     `select title from items where list = 'poetry' and parent_id is null and deleted_at is null order by updated_at desc limit 40`,
   );
@@ -229,7 +237,8 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
   await db.transaction(async (tx) => {
     for (const action of actions) {
       if (action.tool === "save_item") {
-        const a = action.input;
+        // Every action gets a when: a todo or reminder said without one gets a sensible date.
+        const { item: a, guessed: whenGuessed } = ensureWhen(action.input, today);
         // Where it goes: with organize, any of their lists or one they just named; otherwise a starter list.
         let list: ListName | null;
         let newList: { slug: string; name: string } | null = null;
@@ -274,18 +283,29 @@ export async function processCapture(deps: CaptureDeps, input: CaptureInput, str
         }
         const comeback = { ...(repeat ? { repeat } : {}), ...(bringUp ? { bringUp } : {}) };
         if (organize) {
-          const confidence = a.confidence ?? (modelInfo.model === "code" ? 1 : 0.85);
-          const needsSort = confidence < SORT_BELOW || (a.type === "list_item" && !list);
+          const modelConfidence = a.confidence ?? (modelInfo.model === "code" ? 1 : null);
+          const needsSort = (modelConfidence ?? 1) < SORT_BELOW || (a.type === "list_item" && !list);
           const alternatives = (a.alternatives ?? []).filter((x) => x.list !== list || x.type !== a.type).slice(0, 2);
-          [item] = await tx.query<Item>(
-            `update items set confidence = $2, routed_by = $3, alternatives = $4::jsonb, needs_sort = $5 where id = $1 returning *`,
-            [item.id, Math.round(confidence * 100) / 100, modelInfo.model, alternatives.length ? JSON.stringify(alternatives) : null, needsSort],
-          );
           const changes = a.people?.length ? await applyPeople(tx, item, a.people) : [];
           for (const c of changes) if (c.createdPerson) undo.push({ op: "person_delete", id: c.personId });
+          // The unsure mark comes from rules, not the model's own number.
+          const check = modelInfo.model === "code"
+            ? { reasons: [] as CheckReason[], confidence: 1 }
+            : checkReasons({
+                modelConfidence, alternatives: alternatives.length, createdList: !!newList,
+                createdPerson: changes.some((c) => c.createdPerson), whenGuessed,
+              });
+          [item] = await tx.query<Item>(
+            `update items set confidence = $2, routed_by = $3, alternatives = $4::jsonb, needs_sort = $5 where id = $1 returning *`,
+            [item.id, needsSort ? Math.min(modelConfidence ?? 0, 0.49) : check.confidence, modelInfo.model, alternatives.length ? JSON.stringify(alternatives) : null, needsSort],
+          );
           const people = changes.length ? (await peopleFor(tx, [item.id])).get(item.id) ?? [] : [];
-          if (changes.length) item = (await getItem(tx, item.id)) ?? item;
-          cards.push({ kind: "saved", item, people, newList, ...comeback });
+          cards.push({
+            kind: "saved", item, people, newList,
+            ...(check.reasons.length ? { check: check.reasons } : {}),
+            ...(whenGuessed ? { whenGuessed: true } : {}),
+            ...comeback,
+          });
         } else {
           cards.push({ kind: "saved", item, ...comeback });
         }

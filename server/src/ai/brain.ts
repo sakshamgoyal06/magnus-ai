@@ -55,6 +55,8 @@ export const SaveItem = z.object({
   confidence: z.number().min(0).max(1).nullable().optional(),
   /** Up to two other places it could go. */
   alternatives: z.array(z.object({ type: z.enum(ITEM_TYPES), list: z.string().max(60).nullable() })).max(2).nullable().optional(),
+  /** True when they didn't say when and Magnus picked the date or time. */
+  when_guessed: z.boolean().nullable().optional(),
   /** People this thing is with, for, about, owed by, seen or wanted by. */
   people: z.array(z.object({ name: z.string().min(1).max(80), role: z.enum(PERSON_ROLES) })).max(6).nullable().optional(),
   // ---- comebacks (optional) ----

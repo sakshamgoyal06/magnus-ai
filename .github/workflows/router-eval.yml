@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       smart:
-        description: "Score the smart model (Sonnet) instead of Haiku"
+        description: "Force the smart model (Sonnet) for every case instead of the real router"
         type: boolean
         default: false
   pull_request:
-    paths: ["server/src/ai/**", "server/src/domain/organize.ts", "server/src/domain/captures.ts", "server/src/scripts/evalRouter.ts"]
+    paths: ["server/src/ai/**", "server/src/domain/organize.ts", "server/src/domain/filing.ts", "server/src/domain/captures.ts", "server/src/scripts/evalRouter.ts"]
 
 jobs:
   eval:

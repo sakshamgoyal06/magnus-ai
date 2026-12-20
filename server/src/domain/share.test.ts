@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Brain, BrainInput, BrainOutput, SaveItem } from "../ai/brain.js";
 import type { Db } from "../db/db.js";
@@ -5,7 +7,7 @@ import { createTestDb } from "../db/testDb.js";
 import { processCapture, type CaptureDeps } from "./captures.js";
 import { createItem, listItems } from "./items.js";
 import { listLists } from "./lists.js";
-import { instagramCaption, isPrivateAddress, previewLink, readMeta, siteName, type Fetcher, type LinkPreview } from "./linkPreview.js";
+import { guardedLookup, pinnedFetch, instagramCaption, isPrivateAddress, previewLink, readMeta, siteName, type Fetcher, type LinkPreview } from "./linkPreview.js";
 import { guessShareList, shareLists } from "./share.js";
 
 const html = (meta: Record<string, string>, title = "") =>
@@ -55,6 +57,28 @@ describe("link preview", () => {
     expect(f.seen).toHaveLength(0);
   });
 
+  it("refuses a connection whose own DNS answer is private", async () => {
+    const err = await new Promise<NodeJS.ErrnoException | null>((r) => guardedLookup("localhost", {}, (e) => r(e)));
+    expect(err?.code).toBe("EPRIVATE");
+  });
+
+  it("reads a page and a redirect through its own connection", async () => {
+    const server = createServer((req, res) => {
+      if (req.url === "/go") { res.writeHead(301, { location: "/page" }); res.end(); return; }
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(html({ "og:title": "Masala dosa" }));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const hop = await pinnedFetch(`${base}/go`, { headers: {} });
+      expect(hop.status).toBe(301);
+      expect(hop.headers.get("location")).toBe("/page");
+      const page = await pinnedFetch(`${base}/page`, { headers: {} });
+      expect(readMeta(await page.text())["og:title"]).toBe("Masala dosa");
+    } finally { server.close(); }
+  });
+
   it("follows a short link but stops at a redirect into the private network", async () => {
     const f = fakeFetch({
       "https://93.184.216.34/s": { status: 302, location: "https://93.184.216.35/dish" },
@@ -94,6 +118,8 @@ describe("share lists", () => {
     expect(guessShareList(p("Instagram"), null, lists)).toBeNull();
     const own = [...lists, { slug: "date-ideas", name: "Date ideas", description: null }];
     expect(guessShareList(p("Instagram", "Cute date ideas in Mumbai"), null, own)).toBe("date-ideas");
+    const pens = [...lists, { slug: "pens", name: "Pens", description: null }];
+    expect(guessShareList(p("Instagram", "Expensive habits I quit"), null, pens)).toBeNull();
   });
 
   it("offers the lists they share to most, with the guess first", async () => {

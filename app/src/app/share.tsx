@@ -1,7 +1,7 @@
 import Feather from "@expo/vector-icons/Feather";
 import { Image } from "expo-image";
 import { router } from "expo-router";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -37,17 +37,21 @@ export default function Share() {
   const [share] = useState<PendingShare | null>(() => takePendingShare());
   const [data, setData] = useState<SharePreview | null | undefined>(share?.url ? undefined : null);
   const [list, setList] = useState<string | null>(null);
-  const [touched, setTouched] = useState(false);
+  const [touched, setTouchedState] = useState(false);
+  // The preview can arrive after a chip was tapped: the tap wins over the guess.
+  const touchedRef = useRef(false);
+  const setTouched = (v: boolean) => { touchedRef.current = v; setTouchedState(v); };
   const [more, setMore] = useState(false);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const dict = useDictation({ quiet: true });
 
   useEffect(() => {
     if (!share) { router.back(); return; }
     let live = true;
     api.sharePreview({ url: share.url, text: share.words })
-      .then((r) => { if (!live) return; setData(r); setList((cur) => (touched ? cur : r.guess)); })
+      .then((r) => { if (!live) return; setData(r); if (!touchedRef.current) setList(r.guess); })
       .catch(() => { if (live) setData(null); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -78,10 +82,16 @@ export default function Share() {
     let said = note.trim();
     if (dict.listening) said = [said, (await dict.stop()).trim()].filter(Boolean).join(" ");
     const text = [share!.words, said].filter(Boolean).join("\n") || null;
-    await capture({
-      kind: share!.imageUris.length && !share!.url ? "photo" : "share",
-      text, sharedUrl: share!.url, sharedApp: share!.app, imageUris: share!.imageUris, listSlug: list,
-    });
+    try {
+      await capture({
+        kind: share!.imageUris.length && !share!.url ? "photo" : "share",
+        text, sharedUrl: share!.url, sharedApp: share!.app, imageUris: share!.imageUris, listSlug: list,
+      });
+    } catch (e) {
+      setSaving(false);
+      setError(e instanceof Error ? `Couldn't save: ${e.message}` : "Couldn't save. Try again.");
+      return;
+    }
     router.back();
     router.navigate("/chat");
   }
@@ -160,6 +170,7 @@ export default function Share() {
           {dict.listening ? <Muted>Listening… tap ■ when you're done.</Muted> : null}
           {dict.error ? <Muted>{dict.error.message}</Muted> : null}
 
+          {error ? <Muted color={t.critical}>{error}</Muted> : null}
           <Button title={list ? `Save to ${chips.top.concat(chips.rest).find((l) => l.slug === list)?.name ?? "list"}` : "Save"} onPress={() => void save()} busy={saving} />
         </KeyboardAwareScrollView>
       </View>

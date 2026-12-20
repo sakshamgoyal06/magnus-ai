@@ -37,7 +37,11 @@ export function guessShareList(p: Pick<LinkPreview, "site" | "title" | "caption"
   }
   // Their own lists by name ("Date ideas", "Skincare") before the starter word rules.
   const lower = words.toLowerCase();
-  const own = lists.find((l) => !DEFAULT_ORDER.includes(l.slug) && l.name.length > 2 && lower.includes(l.name.toLowerCase()));
+  const own = lists.find((l) => {
+    if (DEFAULT_ORDER.includes(l.slug) || l.name.length < 3) return false;
+    const name = l.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[^\\p{L}\\p{N}])${name}($|[^\\p{L}\\p{N}])`, "u").test(lower);
+  });
   if (own) return own.slug;
   for (const r of RULES) {
     if (!have.has(r.list)) continue;

@@ -1,5 +1,9 @@
+import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import http from "node:http";
+import https from "node:https";
+import { isIP, type LookupFunction } from "node:net";
+import { Readable } from "node:stream";
 
 /**
  * Share to LifeOS: what a shared link is, read on the server so the phone doesn't have to.
@@ -77,6 +81,39 @@ async function safeUrl(raw: string): Promise<URL | null> {
   } catch { return null; }
   return u;
 }
+
+/**
+ * The connection's own DNS answer is checked too, not only the one safeUrl saw: a name that
+ * resolves to a public address for the check and a private one for the connection is refused.
+ */
+export const guardedLookup: LookupFunction = (hostname, options, callback) => {
+  dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
+    if (err) return callback(err, "", 0);
+    const list = (Array.isArray(addresses) ? addresses : [{ address: addresses as unknown as string, family: 4 }]) as LookupAddress[];
+    const bad = !list.length || list.some((a) => isPrivateAddress(a.address));
+    if (bad) return callback(Object.assign(new Error(`Refusing private address for ${hostname}`), { code: "EPRIVATE" }), "", 0);
+    if ((options as { all?: boolean }).all) return (callback as unknown as (e: null, a: LookupAddress[]) => void)(null, list);
+    callback(null, list[0]!.address, list[0]!.family);
+  });
+};
+
+/** fetch, but every connection goes through guardedLookup. Redirects are left to the caller. */
+export const pinnedFetch: Fetcher = (url, init) => new Promise<Response>((resolve, reject) => {
+  const u = new URL(url);
+  const mod = u.protocol === "https:" ? https : http;
+  const req = mod.request(u, {
+    method: "GET", headers: init.headers as Record<string, string>, lookup: guardedLookup, signal: init.signal ?? undefined,
+  }, (res) => {
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(res.headers)) if (v != null) headers.set(k, Array.isArray(v) ? v.join(", ") : String(v));
+    const status = res.statusCode ?? 500;
+    const body = status === 204 || status === 304 || (status >= 300 && status < 400) ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>);
+    if (!body) res.resume();
+    resolve(new Response(body, { status, headers }));
+  });
+  req.on("error", reject);
+  req.end();
+});
 
 /** GET with a timeout, a size cap and redirects checked one hop at a time. */
 async function get(raw: string, fetcher: Fetcher, check: boolean): Promise<{ url: string; type: string; body: string } | null> {
@@ -164,7 +201,7 @@ async function oembed(endpoint: string, url: string, fetcher: Fetcher): Promise<
   try { return JSON.parse(res.body) as { title?: string; author_name?: string; thumbnail_url?: string }; } catch { return null; }
 }
 
-export async function previewLink(url: string, fetcher: Fetcher = fetch): Promise<LinkPreview> {
+export async function previewLink(url: string, fetcher: Fetcher = pinnedFetch): Promise<LinkPreview> {
   const site = siteName(url);
   const empty: LinkPreview = { url, site, title: null, caption: null, author: null, image: null, limited: true };
   const host = hostOf(url);
@@ -185,7 +222,7 @@ export async function previewLink(url: string, fetcher: Fetcher = fetch): Promis
     if (finalSite === "Instagram") {
       const { caption, author } = instagramCaption(meta);
       const title = caption ? clip(caption.split("\n")[0], 120) : null;
-      return { ...empty, site: finalSite, title, caption: clip(caption, 1500), author: clip(author, 100), image: caption ? image : null, limited: !caption };
+      return { ...empty, site: finalSite, title, caption: clip(caption, 1500), author: clip(author, 100), image: caption && image && /^https?:\/\//.test(image) ? image : null, limited: !caption };
     }
     const title = meta["og:title"] ?? meta["twitter:title"] ?? meta["html:title"] ?? null;
     const caption = meta["og:description"] ?? meta["twitter:description"] ?? meta["description"] ?? null;
@@ -201,10 +238,12 @@ export async function previewLink(url: string, fetcher: Fetcher = fetch): Promis
 /** Previews are kept for a while so the share sheet and the capture that follows read the page once. */
 const cache = new Map<string, { at: number; preview: LinkPreview }>();
 const CACHE_MS = 15 * 60_000;
+/** A page that gave nothing may have been down for a moment: try it again sooner. */
+const LIMITED_CACHE_MS = 2 * 60_000;
 
-export async function cachedPreview(url: string, fetcher: Fetcher = fetch): Promise<LinkPreview> {
+export async function cachedPreview(url: string, fetcher: Fetcher = pinnedFetch): Promise<LinkPreview> {
   const hit = cache.get(url);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.preview;
+  if (hit && Date.now() - hit.at < (hit.preview.limited ? LIMITED_CACHE_MS : CACHE_MS)) return hit.preview;
   const preview = await previewLink(url, fetcher);
   cache.set(url, { at: Date.now(), preview });
   if (cache.size > 500) cache.delete(cache.keys().next().value!);

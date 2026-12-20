@@ -552,7 +552,7 @@ export function onChosenList(
     return { ...a, input: { ...a.input, type: "list_item", list: slug, new_list: null, confidence: 1, alternatives: null, url: a.input.url ?? shared.url } };
   });
   if (placed) return out;
-  const title = (shared.preview?.title ?? shared.words?.split("\n")[0] ?? shared.url ?? "Shared link").slice(0, 120);
+  const title = (shared.preview?.title ?? shared.words?.split("\n")[0] ?? shared.url ?? "Photo").slice(0, 120);
   const item: SaveItem = {
     type: "list_item", title, list: slug, original_text: shared.words, pillar: null, due_date: null, remind_at: null,
     event_start: null, event_end: null, person: null, place: null,

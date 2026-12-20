@@ -8,7 +8,7 @@ import { getConnection } from "../lib/api";
 import { account, cachedUser, DELETE_PHRASE, deviceTimeZone, type Me } from "../lib/auth";
 import { useTopic } from "../lib/bus";
 import { getKv, outboxCount } from "../lib/db";
-import { setVoiceEngine, setVoiceLang, VOICE_LANGS, voiceEngine, voiceLang, type VoiceEngine, type VoiceLang } from "../lib/dictation";
+import { setVoiceLang, VOICE_LANGS, voiceLang, type VoiceLang } from "../lib/dictation";
 import { font, useTheme } from "../lib/theme";
 
 /** Version from app.json; build is the GitHub Actions run number that made this APK (same as the APK's file name). */
@@ -39,7 +39,6 @@ export default function Profile() {
   const [name, setName] = useState(me?.user.name ?? "");
   const [tz, setTz] = useState(me?.user.timeZone ?? deviceTimeZone());
   const [lang, setLang] = useState<VoiceLang>(voiceLang());
-  const [engine, setEngineState] = useState<VoiceEngine>(voiceEngine());
   const [busy, setBusy] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [typed, setTyped] = useState("");
@@ -117,14 +116,6 @@ export default function Profile() {
         <Row gap={8} style={{ flexWrap: "wrap" }}>
           {VOICE_LANGS.map((l) => <Chip key={l.code} label={l.label} selected={lang === l.code} onPress={() => { setVoiceLang(l.code); setLang(l.code); }} />)}
         </Row>
-        <Row gap={8} style={{ flexWrap: "wrap" }}>
-          {([["auto", "Live (best for Hinglish)"], ["phone", "Phone only"]] as const).map(([k, label]) => (
-            <Chip key={k} label={label} selected={engine === k} onPress={() => { setVoiceEngine(k); setEngineState(k); }} />
-          ))}
-        </Row>
-        <Muted>{engine === "auto"
-          ? "Live voice streams to Soniox when you're online (Hindi words come out in Hindi script). Offline, the phone's Google voice takes over."
-          : "Uses only the phone's Google voice: free and works offline, weaker at Hinglish."}</Muted>
       </Card>
 
       {me?.usage ? (

@@ -57,31 +57,6 @@ describe("API", () => {
     expect(() => assertNotHealthDatabase("postgres://x@db.uktsxijrewbqjcjnrfdv.supabase.co/postgres")).toThrow(/health app/);
   });
 
-  it("live voice: 404 without SONIOX_API_KEY, a temporary key for the signed-in user with it", async () => {
-    const off = await call("/v1/voice/key", { method: "POST" });
-    expect(off.status).toBe(404);
-    expect((await call("/v1/status")).body.liveVoice).toBe(false);
-
-    const refs: string[] = [];
-    const app = createApp({
-      db: db.root, brain, journaler: { async structure() { return { structured: null, invalid: true }; } }, transcriber: null,
-      ownerToken: TOKEN, timeZone: "Asia/Kolkata",
-      voiceKey: async (ref) => { refs.push(ref); return { apiKey: "snx_temp_x", expiresAt: "2026-12-20T12:00:00Z", url: "wss://stt-rt.soniox.com/transcribe-websocket", model: "stt-rt-v6" }; },
-    });
-    const s2 = app.listen(0);
-    try {
-      const url = `http://127.0.0.1:${(s2.address() as AddressInfo).port}`;
-      const res = await fetch(`${url}/v1/voice/key`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}` } });
-      expect(res.status).toBe(200);
-      expect((await res.json() as { apiKey: string }).apiKey).toBe("snx_temp_x");
-      expect(refs).toHaveLength(1);
-      const st = await fetch(`${url}/v1/status`, { headers: { authorization: `Bearer ${TOKEN}` } });
-      expect((await st.json() as { liveVoice: boolean }).liveVoice).toBe(true);
-      const anon = await fetch(`${url}/v1/voice/key`, { method: "POST" });
-      expect(anon.status).toBe(401);
-    } finally { s2.close(); }
-  });
-
   it("captures text via multipart and lists it on the shelf", async () => {
     const form = new FormData();
     form.append("clientId", "client-0001");

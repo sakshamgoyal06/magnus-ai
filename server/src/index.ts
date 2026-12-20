@@ -2,7 +2,6 @@ import { ClaudeBrain } from "./ai/claude.js";
 import { ClaudeJournaler, RoutedJournaler } from "./ai/journal.js";
 import { RoutedBrain } from "./ai/router.js";
 import { ElevenLabsTranscriber } from "./ai/transcribe.js";
-import { sonioxMinter } from "./ai/soniox.js";
 import { createApp } from "./app.js";
 import { cachedPreview } from "./domain/linkPreview.js";
 import { createPgDb } from "./db/db.js";
@@ -60,7 +59,6 @@ const app = createApp({
   }),
   journaler,
   google,
-  voiceKey: env.SONIOX_API_KEY ? sonioxMinter(env.SONIOX_API_KEY, { model: env.SONIOX_MODEL }) : null,
   transcriber: env.ELEVENLABS_API_KEY ? new ElevenLabsTranscriber(env.ELEVENLABS_API_KEY) : null,
   ownerToken: env.LIFEOS_OWNER_TOKEN ?? null,
   ownerEmail: env.LIFEOS_OWNER_EMAIL ?? null,

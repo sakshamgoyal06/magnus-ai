@@ -122,7 +122,7 @@ export interface Week {
   focus: { pillar: Pillar | null; minutes: number; rounds: number }[];
 }
 
-export interface Status_ { ok: boolean; today: string; timeZone: string; items: number; imported: number; lists: number; goals: number; setupDone: boolean; speechToText: boolean; liveVoice?: boolean }
+export interface Status_ { ok: boolean; today: string; timeZone: string; items: number; imported: number; lists: number; goals: number; setupDone: boolean; speechToText: boolean }
 
 export const LIST_META: Record<StarterList, { label: string; pillar: Pillar; verb: string; unit?: string }> = {
   watch: { label: "Watch", pillar: "joy", verb: "Watching" },

@@ -28,9 +28,15 @@ export function isTaskDump(input: Pick<BrainInput, "text" | "sharedUrl">): boole
   return countAsks(input.text ?? "") >= DUMP_ASKS;
 }
 
+/** "Talk me through my day", "help me plan": they're asking for the coaching on what's already there. */
+export function wantsCoaching(text: string | null): boolean {
+  return /\b(talk me through|walk me through|help me (plan|prioriti[sz]e|organi[sz]e)|plan my (day|week)|organi[sz]e my (day|tasks|todos|to-dos)|prioriti[sz]e my)\b/i.test(text ?? "");
+}
+
 export function needsSmart(input: BrainInput): string | null {
   const text = input.text ?? "";
-  if (input.coach || isTaskDump(input)) return "dump";
+  if (input.coach === "start" || input.coach === "continue" || isTaskDump(input)) return "dump";
+  if (input.coach === "quick") return "multi";
   if (text.length > LONG_INPUT_CHARS) return "long";
   if (input.images.length > 1) return "photos";
   if (input.via === "voice" && wordCount(text) > LONG_VOICE_WORDS) return "long-voice";

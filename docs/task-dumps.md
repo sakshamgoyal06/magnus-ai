@@ -1,5 +1,22 @@
 # Task dumps: Magnus coaches you through them
 
+**How big the message is decides the path** (`countAsks` in `server/src/ai/router.ts`):
+
+| Asks | Path |
+| --- | --- |
+| 1 | Saved as usual. |
+| 2-3 | `coach: "quick"` (`COACH_QUICK`): saved at once with best-guess days, a 2-4 line reply, and at most two simple questions that would change a date. Answers move items with `reschedule`. |
+| 4+, or "talk me through my day / help me plan" (`wantsCoaching`) | The full coaching below. |
+
+An open coaching always comes first, so answers that list several things continue it instead of starting over.
+"Take a breath" opens only their first two coachings (`CALM_FIRST`, counted by `result.coachStart`) or a dump of
+8+ asks (`CALM_ASKS`). After that it opens with a short plain line.
+
+**Open load** (`openLoad`): every message sees open to-dos in all, for today, and slipped. When today plus slipped
+is 8 or more, or 25 or more are open, the first message that saves something that day ends with one line pointing
+it out and offering to talk them through or put dates on them. It's recorded as `result.loadNudge = <day>`, so it
+happens once a day.
+
 When a message holds four or more separate things to do (`isTaskDump` in `server/src/ai/router.ts`,
 built on `countAsks`, never for shared links), Magnus works like a coach instead of filing a card per line.
 

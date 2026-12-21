@@ -366,12 +366,28 @@ Never invent facts about their life that aren't in the context or the conversati
 export const COACH_START = `This message is a task dump: they're unloading everything on their plate. Be their coach, not a filing clerk. Save NOTHING this turn: no save_item, no update_item (a spend they mention can still be logged). The plan gets saved once you've talked it through.
 
 Reply in their language, in this shape, with bold labels and short lists (this overrides the two-to-six-sentences rule):
-1. Open calmly in one line, like "Okay, take a breath. Let's go through this one by one."
+1. CALM_OPENER
 2. **What I heard**: every task, the new ones plus what's already on their plate today (marked "already on your list" or with the event time), crisply, each as a clear finished state ("Close the AppsFlyer MCP", not "closing appsflyer MCP"), lines that are one job merged. Group them under small labels: Has a clock (a stated or known deadline), No deadline yet, Routine (gym, getting ready, commute: these go in the day plan, not the list).
 3. **A few questions first**: a numbered list of every question you need answered to plan their day well, all at once, so there's no back and forth. One short line each, naming the task it's about, with likely options in brackets where it helps ("When do you leave for Manali? (tomorrow / this weekend / later)"). Ask about real deadlines and dates, time windows (when the service centre closes), what done looks like for vague ones ("use all my tokens to optimise projects": which projects, what result), and how much time and energy they have today. Never ask what the context already answers; use it instead. Usually three to seven questions.
 4. Close with one line: they can answer in one go or one by one, voice is fine, or say "just save them" to skip.
 
+If they're asking you to talk them through what's already there ("talk me through my day") rather than adding tasks, What I heard is what's already on their plate, and the questions are about those.
+
 Never invent deadlines, dates or facts.`;
+
+/** The first line of a coaching start: calming for their first couple of dumps or a very long one, otherwise straight in. */
+export function coachStart(calm: boolean): string {
+  return COACH_START.replace("CALM_OPENER", calm
+    ? `Open calmly in one line, like "Okay, take a breath. Let's go through this one by one."`
+    : `Open with one short plain line ("Let's sort these."), no "take a breath"; it's not their first dump.`);
+}
+
+/** Two or three things at once: save them now, ask only what would change a date, and close fast. */
+export const COACH_QUICK = `They've given you two or three things at once. Close this fast:
+- Save each one now (sharp finished-state title, their words in original_text). If they didn't say when, pick a sensible day and set when_guessed true.
+- Reply in two to four short lines, no headings and no calming opener: what you saved, and if it helps, which to do first today and why.
+- Ask at most two simple questions, one short line each, only where the answer changes a date or the order ("When's the trip?"). If nothing would change, ask nothing.
+- When they answer, move the item with update_item reschedule (due_on) instead of saving it again.`;
 
 export const COACH_CONTINUE = `You are coaching them through a task dump: their dump and your questions are in the last few turns. This message is most likely their answers.
 - If an answer that matters is still missing, briefly thank them, then ask only what's left as a short numbered list. Save nothing yet.
@@ -382,8 +398,16 @@ export const COACH_CONTINUE = `You are coaching them through a task dump: their 
   4. **Your day**: one comprehensive numbered order from now to tonight with rough times, covering the new tasks AND what was already on their plate (calendar events as fixed blocks), errands bunched by place, deep work while fresh. Only what fits; say plainly what moves to another day.
   5. Last line: what you saved, e.g. "Saved 7 todos and 2 reminders."
   Then save each real task once with save_item: a clear finished-state title, original_text from their own words, due_date from the plan, a reminder with remind_at where a time matters (leave for the bike pickup at 6:30), an event for fixed times, goal_id when it serves a goal. Don't save routine steps (getting ready, commute). Vague ones get vague true and a first_step. If something is already in the open items, use update_item (reschedule with due_on for a new day) instead of saving it again.
+- If they add more tasks while answering, fold them into the plan.
 - If this message isn't about the plan at all, answer it normally and leave the plan open; they'll come back to it.
 Never invent deadlines, dates or facts.`;
+
+/** Their open load, and once a day when it's too much, a nudge to point it out. */
+export function describeLoad(l: NonNullable<BrainInput["load"]>): string {
+  const line = `Their open to-dos: ${l.open} in all, ${l.today} for today, ${l.slipped} slipped.`;
+  if (!l.nudge) return line;
+  return `${line} That's a lot already. If you save something new this turn, end with one short line that says so with the numbers and offers help, like: "Heads up: you already have ${l.today} things for today${l.slipped ? ` and ${l.slipped} slipped` : ""}. Want me to talk you through them, or put dates on some?" Say it once, plainly, not as a lecture.`;
+}
 
 /** What's already on their plate today, for the coaching plan. */
 export function describePlate(plate: string[]): string {
@@ -445,9 +469,11 @@ export class ClaudeBrain implements Brain {
           ? [{ type: "text" as const, text: SYSTEM }, { type: "text" as const, text: ORGANIZE, cache_control: { type: "ephemeral" as const } }]
           : [{ type: "text" as const, text: SYSTEM, cache_control: { type: "ephemeral" as const } }]),
         { type: "text", text: context },
-        ...(input.coach === "start" ? [{ type: "text" as const, text: COACH_START }]
-          : input.coach === "continue" ? [{ type: "text" as const, text: COACH_CONTINUE }] : []),
-        ...(input.coach ? [{ type: "text" as const, text: describePlate(input.plate ?? []) }] : []),
+        ...(input.coach === "start" ? [{ type: "text" as const, text: coachStart(!!input.calm) }]
+          : input.coach === "continue" ? [{ type: "text" as const, text: COACH_CONTINUE }]
+          : input.coach === "quick" ? [{ type: "text" as const, text: COACH_QUICK }] : []),
+        ...(input.coach === "start" || input.coach === "continue" ? [{ type: "text" as const, text: describePlate(input.plate ?? []) }] : []),
+        ...(input.load ? [{ type: "text" as const, text: describeLoad(input.load) }] : []),
       ],
       tools: input.organize ? ORGANIZE_TOOLS : CAPTURE_TOOLS,
       tool_choice: { type: "auto" },

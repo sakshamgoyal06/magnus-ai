@@ -215,7 +215,11 @@ export interface BrainInput {
    * Coaching through a task dump: "start" when this message is the dump (ask everything first, save
    * nothing), "continue" while they're answering (ask what's left, then give the plan and save it).
    */
-  coach?: "start" | "continue" | null;
+  coach?: "start" | "continue" | "quick" | null;
+  /** Coaching start: open with "take a breath" (their first couple of dumps, or a very long one). */
+  calm?: boolean | null;
+  /** How much is already open, and whether to point it out once today (they're over the limit). */
+  load?: { open: number; today: number; slipped: number; nudge: boolean } | null;
   /** While coaching: what's already on their plate today (open items due or slipped, today's events), one line each. */
   plate?: string[] | null;
 }

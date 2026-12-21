@@ -1,10 +1,10 @@
 import { recordUsage } from "./usage.js";
 import { bringUpWith, describeRepeat, setRepeat } from "./comebacks.js";
-import type { Brain, BrainAction, BrainStream, SaveItem } from "../ai/brain.js";
+import type { Brain, BrainAction, BrainInput, BrainStream, SaveItem } from "../ai/brain.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import { shouldTidy, type VoiceTidier } from "../ai/tidy.js";
 import type { Db } from "../db/db.js";
-import { isTaskDump } from "../ai/router.js";
+import { countAsks, isTaskDump, wantsCoaching } from "../ai/router.js";
 import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete, updateItem } from "./items.js";
 import { activeMode, endMode, MODE_RULES, startMode } from "./modes.js";
 import { resumeForPerson } from "./resume.js";
@@ -209,8 +209,15 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     : null;
 
   // Coaching a task dump: the dump itself asks everything first; the next messages finish the plan.
-  const coach = isTaskDump({ text: words, sharedUrl: input.sharedUrl ?? null }) ? "start" as const
-    : await coachOpen(db, capture.id) ? "continue" as const : null;
+  // 4+ things (or "talk me through my day") start a coaching; 2-3 things get a quick version that saves at once.
+  const asks = input.sharedUrl ? 0 : countAsks(words ?? "");
+  // An open coaching comes first: answers often hold several things too and must not restart it.
+  const coach = await coachOpen(db, capture.id) ? "continue" as const
+    : isTaskDump({ text: words, sharedUrl: input.sharedUrl ?? null }) || wantsCoaching(words) ? "start" as const
+    : asks >= 2 ? "quick" as const : null;
+  // "Take a breath" for their first couple of dumps, or a really long one; after that, straight in.
+  const calm = coach === "start" ? asks >= CALM_ASKS || (await coachStarts(db)) < CALM_FIRST : null;
+  const load = await openLoad(db, today, deps.timeZone, coach === "quick" || coach === null);
 
   let actions: BrainAction[] = [];
   let reply: string | null = null;
@@ -237,7 +244,9 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       recall,
       stream: stream ?? null,
       coach,
-      plate: coach ? await onThePlate(db, today, deps.timeZone, input.calendar ?? null) : null,
+      calm,
+      load,
+      plate: coach === "start" || coach === "continue" ? await onThePlate(db, today, deps.timeZone, input.calendar ?? null) : null,
     });
     // The dump turn only asks: the plan is saved once it's talked through.
     actions = coach === "start" ? out.actions.filter((a) => !COACH_HOLD.has(a.tool)) : out.actions;
@@ -482,7 +491,10 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       [capture.id, reply, JSON.stringify({
         cards, undo, ...modelInfo, ...(preview ? { preview } : {}), ...(heard ? { heard } : {}),
         // "asking" keeps the coaching open for the next message; saving the plan closes it.
-        ...(coach ? { coach: cards.some((c) => c.kind !== "spend") ? "done" : "asking" } : {}),
+        ...(coach === "start" || coach === "continue" ? { coach: cards.some((c) => c.kind !== "spend") ? "done" : "asking" } : {}),
+        ...(coach === "start" ? { coachStart: true } : {}),
+        // Pointed out the open load: once a day is enough.
+        ...(load?.nudge && cards.some((c) => c.kind !== "spend") ? { loadNudge: today } : {}),
       }), journalCandidates.length ? JSON.stringify(journalCandidates) : null],
     );
   });
@@ -765,4 +777,37 @@ export async function onThePlate(
     lines.push(`calendar | event | ${when} | ${e.title.slice(0, 120)}`);
   }
   return lines;
+}
+
+/** A dump this long always gets the calming opener. */
+export const CALM_ASKS = 8;
+/** Their first this-many dumps get it too. */
+export const CALM_FIRST = 2;
+/** Past this many things for today (due plus slipped), or this many open in all, Magnus points it out once a day. */
+export const HEAVY_TODAY = 8;
+export const HEAVY_OPEN = 25;
+
+async function coachStarts(db: Db): Promise<number> {
+  const [r] = await db.query<{ n: number }>(`select count(*)::int as n from captures where (result ->> 'coachStart') = 'true' and undone_at is null`);
+  return r?.n ?? 0;
+}
+
+/** Open to-dos in all, for today, and slipped; nudge when it's too much and they haven't been told today. */
+export async function openLoad(db: Db, today: string, timeZone: string, mayNudge: boolean): Promise<NonNullable<BrainInput["load"]>> {
+  const [r] = await db.query<{ open: number; today: number; slipped: number }>(
+    `select count(*)::int as open,
+       count(*) filter (where coalesce(due_date, (remind_at at time zone $2)::date) = $1::date)::int as today,
+       count(*) filter (where coalesce(due_date, (remind_at at time zone $2)::date) < $1::date)::int as slipped
+     from items where deleted_at is null and status in ('active','doing') and not someday
+       and type in ('todo','follow_up','reminder','waiting_on')`,
+    [today, timeZone],
+  );
+  const load = { open: r?.open ?? 0, today: r?.today ?? 0, slipped: r?.slipped ?? 0 };
+  const heavy = load.today + load.slipped >= HEAVY_TODAY || load.open >= HEAVY_OPEN;
+  let nudge = false;
+  if (heavy && mayNudge) {
+    const [told] = await db.query(`select 1 from captures where (result ->> 'loadNudge') = $1 and undone_at is null limit 1`, [today]);
+    nudge = !told;
+  }
+  return { ...load, nudge };
 }

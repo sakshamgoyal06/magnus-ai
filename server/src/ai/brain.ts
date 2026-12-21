@@ -107,7 +107,7 @@ export type JournalCandidate = z.infer<typeof JournalCandidate>;
 
 export const UpdateItem = z.object({
   item_id: z.string(),
-  action: z.enum(["start", "done", "pause", "resume", "drop", "progress"]),
+  action: z.enum(["start", "done", "pause", "resume", "drop", "progress", "reschedule"]),
   rating: z.enum(["loved", "fine", "not_for_me"]).nullable(),
   note: z.string().nullable(),
   pause_reason: z.enum(PAUSE_REASONS).nullable(),
@@ -116,6 +116,8 @@ export const UpdateItem = z.object({
   progress_add: z.number().nullable(),
   progress_set: z.number().nullable(),
   progress_stage: z.string().nullable(),
+  /** reschedule: the new due day. Missing on older calls. */
+  due_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
 });
 export type UpdateItem = z.infer<typeof UpdateItem>;
 

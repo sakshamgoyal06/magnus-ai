@@ -3,6 +3,7 @@ import { ITEM_TYPES, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.
 import { PERSON_ROLES } from "../domain/people.js";
 import { REPEAT_EVERY, WEEKDAYS } from "../domain/comebacks.js";
 import { describeContext } from "../domain/chatContext.js";
+import { isTaskDump } from "./router.js";
 import { parseToolCall, SPEND_CATEGORY_NAMES, type Brain, type BrainAction, type BrainInput, type BrainOutput, type OrganizeContext } from "./brain.js";
 
 const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
@@ -130,18 +131,18 @@ const UPDATE_ITEM = {
   name: "update_item",
   description:
     "Change an existing item from the open items list: start it, finish it (with a rating for Joy items), pause it with a reason and when to resume, " +
-    "resume it, drop it, or log progress (\"read 20 pages of Sapiens\").",
+    "resume it, drop it, log progress (\"read 20 pages of Sapiens\"), or reschedule it to a new due day (due_on).",
   strict: true,
   input_schema: {
     type: "object",
     additionalProperties: false,
     required: [
       "item_id", "action", "rating", "note", "pause_reason", "resume_on", "resume_when_person",
-      "progress_add", "progress_set", "progress_stage",
+      "progress_add", "progress_set", "progress_stage", "due_on",
     ],
     properties: {
       item_id: { type: "string", description: "An id from the open items list." },
-      action: { type: "string", enum: ["start", "done", "pause", "resume", "drop", "progress"] },
+      action: { type: "string", enum: ["start", "done", "pause", "resume", "drop", "progress", "reschedule"] },
       rating: nullable({ type: "string", enum: ["loved", "fine", "not_for_me"] }),
       note: nullable(str),
       pause_reason: nullable({ type: "string", enum: [...PAUSE_REASONS] }),
@@ -150,6 +151,7 @@ const UPDATE_ITEM = {
       progress_add: nullable({ type: "number" }),
       progress_set: nullable({ type: "number" }),
       progress_stage: nullable(str),
+      due_on: nullable({ ...date, description: "Only for reschedule: the new due day, YYYY-MM-DD." }),
     },
   },
 } as const;
@@ -357,6 +359,26 @@ Voice notes come from the phone's speech recognition and can contain misheard wo
 Pillars: health (body), wealth (money, work, career), wisdom (learning, reading, mind), joy (relationships, fun, creativity).
 Never invent facts about their life that aren't in the context or the conversation.`;
 
+/**
+ * Sent when the message is a task dump ("gym, office, close the MCP, bike from service, pack for
+ * Manali..."). Filing every line as a todo and saying nothing leaves them as foggy as before; a chief
+ * of staff sorts it with them and says where to start.
+ */
+export const TASK_DUMP = `This message is a task dump: they're unloading everything on their plate. Filing alone is not enough here. Help them clear their head. For this message, a short structured reply with bold labels and lists is right, and it overrides the two-to-six-sentences rule.
+
+Do both:
+
+A. File, but crystallise first. Each real task gets one save_item with a sharp title that says the finished state ("Close the AppsFlyer MCP", not "closing appsflyer MCP"). Merge lines that are one job. Don't file plain routine or travel steps ("get ready", "go to office"); they belong in the plan, not the list. A recurring habit already on their open items (the gym, say) is update_item or nothing, not a new todo. A vague one ("use all my tokens to optimise my projects") gets vague true and a concrete first_step. Set due_date only from what they said or the context (a "today", an event coming up, a trip date); when you guess, set when_guessed true. Use goal_id when a task clearly serves a goal. Match before you make: never save something already in the open items.
+
+B. Talk it through, in this shape, in their language, under about 220 words:
+1. First line: one sentence with the move for right now, given the time and what you know ("It's 9:20, so: gym now, then straight into the referral analysis."). The app shows this line alone on the receipt, so it must stand by itself.
+2. **Has a clock**: the things with a deadline or a real time limit, each with when and why it can't slide (shops close, a trip, an interview round, something due at work). Use the context: what's coming up, their goals, their work.
+3. **No deadline, still matters**: the rest, in a line each, saying which one moves a goal forward.
+4. **Your day**: a numbered order from now to tonight, with rough times, that fits their day (work hours, errands bunched by place and on the way, energy: deep work while fresh, errands when tired). Put no more on today than fits; say plainly what moves to another day.
+5. At most two short questions, only ones whose answer would change the plan (when is the trip? when is the next round?). If nothing would change, ask nothing.
+
+Never invent deadlines, dates or facts. If a date isn't known, say so and ask, or treat it as having no deadline. When they reply with an answer ("Manali is on the 24th", "bike shop closes at 7"), update the items you filed (update_item with ids from the open items) and give the adjusted order in a few lines.`;
+
 export class ClaudeBrain implements Brain {
   private client: Anthropic;
   constructor(private opts: { apiKey?: string; model: string; effort: "low" | "medium" | "high" }) {
@@ -408,6 +430,7 @@ export class ClaudeBrain implements Brain {
           ? [{ type: "text" as const, text: SYSTEM }, { type: "text" as const, text: ORGANIZE, cache_control: { type: "ephemeral" as const } }]
           : [{ type: "text" as const, text: SYSTEM, cache_control: { type: "ephemeral" as const } }]),
         { type: "text", text: context },
+        ...(isTaskDump(input) ? [{ type: "text" as const, text: TASK_DUMP }] : []),
       ],
       tools: input.organize ? ORGANIZE_TOOLS : CAPTURE_TOOLS,
       tool_choice: { type: "auto" },

@@ -4,7 +4,7 @@ import type { Brain, BrainAction, BrainStream, SaveItem } from "../ai/brain.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import { shouldTidy, type VoiceTidier } from "../ai/tidy.js";
 import type { Db } from "../db/db.js";
-import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete } from "./items.js";
+import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete, updateItem } from "./items.js";
 import { activeMode, endMode, MODE_RULES, startMode } from "./modes.js";
 import { resumeForPerson } from "./resume.js";
 import { createEntry, todayMood } from "./journal.js";
@@ -357,6 +357,11 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
             });
           } else if (a.action === "done") {
             after = await changeStatus(tx, before.id, { action: "done", rating: a.rating ?? undefined, note: a.note ?? undefined });
+          } else if (a.action === "reschedule") {
+            if (!a.due_on) continue;
+            const moved = await updateItem(tx, before.id, { dueDate: a.due_on });
+            if (!moved) continue;
+            after = moved;
           } else {
             after = await changeStatus(tx, before.id, { action: a.action, note: a.note ?? undefined } as never);
           }
@@ -623,6 +628,11 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
            s.pause_reason ?? null, s.pause_note ?? null, s.resume_trigger == null ? null : JSON.stringify(s.resume_trigger),
            s.paused_at ?? null, s.completed_at ?? null],
         );
+        // A reschedule moved the day: put it back (older undo states may not carry it).
+        if ("due_date" in s) {
+          await tx.query(`update items set due_date = $2::date, moved_count = coalesce($3, moved_count) where id = $1`,
+            [step.id, s.due_date ?? null, s.moved_count ?? null]);
+        }
       }
     }
     await tx.query(`update captures set undone_at = now() where id = $1`, [captureId]);

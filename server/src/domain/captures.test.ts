@@ -158,6 +158,19 @@ describe("capture pipeline", () => {
     expect(await undoCapture(db, r.captureId, "Asia/Kolkata", now())).toBe(false);
   });
 
+  it("reschedules an item to a new day, and Undo puts the old day back", async () => {
+    const pack = await createItem(db, { type: "todo", title: "Pack for the trip", dueDate: "2026-12-03" });
+    const brain = new FakeBrain(() => ({
+      reply: "Moved packing to the 5th.", invalid: 0,
+      actions: [{ tool: "update_item", input: { item_id: pack.id, action: "reschedule", rating: null, note: null, pause_reason: null, resume_on: null, resume_when_person: null, progress_add: null, progress_set: null, progress_stage: null, due_on: "2026-12-05" } }],
+    }));
+    const r = await processCapture(deps(brain), { clientId: "rs1", kind: "text", text: "the trip is on the 6th" });
+    expect(r.cards[0]).toMatchObject({ kind: "updated", action: "reschedule" });
+    expect((await getItem(db, pack.id))!.due_date).toBe("2026-12-05");
+    expect(await undoCapture(db, r.captureId, "Asia/Kolkata", now())).toBe(true);
+    expect((await getItem(db, pack.id))!.due_date).toBe("2026-12-03");
+  });
+
   it("talks back without filing anything, and remembers the conversation and what's coming up", async () => {
     await createItem(db, { type: "event", title: "Quarterly review", eventStart: "2026-12-03T05:30:00Z" });
     const brain = new FakeBrain((i) => ({

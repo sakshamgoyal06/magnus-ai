@@ -377,8 +377,11 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
           } else if (a.action === "done") {
             after = await changeStatus(tx, before.id, { action: "done", rating: a.rating ?? undefined, note: a.note ?? undefined });
           } else if (a.action === "reschedule") {
-            if (!a.due_on) continue;
-            const moved = await updateItem(tx, before.id, { dueDate: a.due_on });
+            if (!a.due_on && !a.remind_at) continue;
+            const moved = await updateItem(tx, before.id, {
+              ...(a.due_on ? { dueDate: a.due_on } : {}),
+              ...(a.remind_at ? { remindAt: new Date(a.remind_at).toISOString() } : {}),
+            });
             if (!moved) continue;
             after = moved;
           } else {
@@ -659,6 +662,7 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
           await tx.query(`update items set due_date = $2::date, moved_count = coalesce($3, moved_count) where id = $1`,
             [step.id, s.due_date ?? null, s.moved_count ?? null]);
         }
+        if ("remind_at" in s) await tx.query(`update items set remind_at = $2 where id = $1`, [step.id, s.remind_at ?? null]);
       }
     }
     await tx.query(`update captures set undone_at = now() where id = $1`, [captureId]);

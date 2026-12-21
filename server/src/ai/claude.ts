@@ -130,14 +130,14 @@ const UPDATE_ITEM = {
   name: "update_item",
   description:
     "Change an existing item from the open items list: start it, finish it (with a rating for Joy items), pause it with a reason and when to resume, " +
-    "resume it, drop it, log progress (\"read 20 pages of Sapiens\"), or reschedule it to a new due day (due_on).",
+    "resume it, drop it, log progress (\"read 20 pages of Sapiens\"), or reschedule it to a new due day (due_on) and, for a reminder, a new remind_at.",
   strict: true,
   input_schema: {
     type: "object",
     additionalProperties: false,
     required: [
       "item_id", "action", "rating", "note", "pause_reason", "resume_on", "resume_when_person",
-      "progress_add", "progress_set", "progress_stage", "due_on",
+      "progress_add", "progress_set", "progress_stage", "due_on", "remind_at",
     ],
     properties: {
       item_id: { type: "string", description: "An id from the open items list." },
@@ -151,6 +151,7 @@ const UPDATE_ITEM = {
       progress_set: nullable({ type: "number" }),
       progress_stage: nullable(str),
       due_on: nullable({ ...date, description: "Only for reschedule: the new due day, YYYY-MM-DD." }),
+      remind_at: nullable({ type: "string", description: "Only for reschedule of a reminder: the new time, ISO 8601 with offset." }),
     },
   },
 } as const;
@@ -345,7 +346,7 @@ Filing rules:
 - A photo: read it. A book cover is a read item, a poster is a watch item, a receipt or note becomes todos or shopping. Any other photo: talk about it.
 - A shared link: use the URL and app to choose the list. Put the URL in url.
 - To change something they already have (finish, pause, progress, drop), use update_item with an id from the open items list. Never invent ids.
-- When only filing, don't ask questions; every card can be edited.
+- When only filing, don't ask questions; every card can be edited. One exception: a thing tied to a trip, event, interview or deadline whose date you can't see ("for the Manali trip", "before the interview"; not in coming up, open items or related things). Save it with a guessed when (when_guessed true) and ask one short question: "When's the Manali trip?". When they answer, save the trip or event itself (an event with event_start, or a todo with due_date for a deadline) and move what's tied to it with update_item reschedule so it fits (packing and things to take: the day before; booking and buying: a few days before). Once you know the date, use it; don't ask again.
 
 Money:
 - A spend they tell you about ("450 lunch with Rohan", "petrol 1200", "kal 2k ka grocery") is a log_spend call, never a todo or moment. Several spends in one message are several calls. Keep it quiet: one short line ("Noted ₹450 for lunch."). Add a sentence only if something is worth saying, like a category running well over their usual.

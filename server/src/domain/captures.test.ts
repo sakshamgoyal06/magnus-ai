@@ -230,6 +230,16 @@ describe("capture pipeline", () => {
     expect((await getItem(db, pack.id))!.due_date).toBe("2026-12-05");
     expect(await undoCapture(db, r.captureId, "Asia/Kolkata", now())).toBe(true);
     expect((await getItem(db, pack.id))!.due_date).toBe("2026-12-03");
+
+    const take = await createItem(db, { type: "reminder", title: "Take tissues for the trip", remindAt: "2026-12-03T03:30:00Z" });
+    const brain2 = new FakeBrain(() => ({
+      reply: "Moved.", invalid: 0,
+      actions: [{ tool: "update_item", input: { item_id: take.id, action: "reschedule", rating: null, note: null, pause_reason: null, resume_on: null, resume_when_person: null, progress_add: null, progress_set: null, progress_stage: null, due_on: null, remind_at: "2026-12-05T20:00:00+05:30" } }],
+    }));
+    const r2 = await processCapture(deps(brain2), { clientId: "rs2", kind: "text", text: "trip is on the 6th morning" });
+    expect(new Date((await getItem(db, take.id))!.remind_at!).toISOString()).toBe("2026-12-05T14:30:00.000Z");
+    expect(await undoCapture(db, r2.captureId, "Asia/Kolkata", now())).toBe(true);
+    expect(new Date((await getItem(db, take.id))!.remind_at!).toISOString()).toBe("2026-12-03T03:30:00.000Z");
   });
 
   it("talks back without filing anything, and remembers the conversation and what's coming up", async () => {

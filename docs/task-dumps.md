@@ -38,3 +38,8 @@ built on `countAsks`, never for shared links), Magnus works like a coach instead
 
 Server changes go live on deploy. Sending the phone calendar needs the next APK. Until then the plan uses
 LifeOS items and events only.
+
+**Dates Magnus can't see.** A single task tied to a trip, event, interview or deadline that has no date anywhere
+in LifeOS ("tissue rolls for the Manali trip") is still saved with a guessed day, but Magnus asks one short
+question ("When's the Manali trip?"). With the answer he saves the trip itself and moves what's tied to it with
+`reschedule` (`due_on`, or `remind_at` for a reminder). Undo puts both back.

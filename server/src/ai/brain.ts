@@ -118,6 +118,8 @@ export const UpdateItem = z.object({
   progress_stage: z.string().nullable(),
   /** reschedule: the new due day. Missing on older calls. */
   due_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+  /** reschedule of a reminder: the new time. */
+  remind_at: z.string().datetime({ offset: true }).nullish(),
 });
 export type UpdateItem = z.infer<typeof UpdateItem>;
 

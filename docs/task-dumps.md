@@ -1,21 +1,23 @@
-# Task dumps: Magnus talks them through
+# Task dumps: Magnus coaches you through them
 
 When a message holds four or more separate things to do (`isTaskDump` in `server/src/ai/router.ts`,
-built on `countAsks`), Magnus does more than file a card per line:
+built on `countAsks`, never for shared links), Magnus works like a coach instead of filing a card per line.
 
-- **Model:** the message goes to the smart tier (Sonnet), as other multi-ask messages already do.
-- **Prompt:** `TASK_DUMP` in `server/src/ai/claude.ts` is added after the context for that message only.
-- **Filing, sharpened:** each real task is saved once with a clear finished-state title. Routine steps
-  ("get ready", "go to office") are left out of the list. Vague ones get a first step. Due dates come
-  only from what was said or the context, and guesses are marked `when_guessed`.
-- **Reply, in this shape (Markdown, already rendered by the chat):**
-  1. one line with the move for right now (shown alone on the receipt),
-  2. **Has a clock**: things with a deadline and why,
-  3. **No deadline, still matters**: the rest, saying which one moves a goal,
-  4. **Your day**: a numbered order from now to tonight with rough times,
-  5. at most two questions, only ones whose answer changes the plan.
-- **Follow-ups:** an answer such as "the trip is on the 24th" can move a filed task with the new
-  `update_item` action `reschedule` (`due_on`). Undo puts the old day back.
+1. **The dump turn (`coach: "start"`)** saves nothing. The `COACH_START` prompt asks for a calm opener
+   ("Okay, take a breath. Let's go through this one by one."), **What I heard** (every task as a clear
+   finished state, grouped: has a clock / no deadline yet / routine), and **A few questions first**: every
+   question needed to plan, all at once, numbered, with likely options. Code also drops any save or
+   update the model makes on this turn (`COACH_HOLD`). The capture's `result.coach` is `asking`.
+2. **The answers (`coach: "continue"`)**: while the latest capture (under 12 hours old) is `asking`, the next
+   message gets `COACH_CONTINUE`. Magnus asks only what's still missing, or gives the final plan: the move for
+   right now (first line, shown on the receipt), **Has a clock**, **No deadline, still matters**, **Your day**
+   (a numbered order with times), and "Saved N things". Then he saves todos, reminders and events. Once
+   something is saved, `result.coach` is `done` and the coaching ends.
+3. **What's already on the plate** (`onThePlate` in `server/src/domain/captures.ts`): while coaching, Magnus also
+   sees open items that are due today or slipped, items in progress, today's LifeOS events, and today's phone
+   calendar. The chat sends that calendar as `calendar` on `/v1/captures/stream` (app `lib/api.ts`). These go
+   into What I heard and the day plan, and are never saved again. Existing items can be moved with
+   `update_item` action `reschedule` (`due_on`). Undo puts the old day back.
 
-Server only. No new APK is needed: the app already renders Markdown replies and shows unknown update
-actions as "Updated".
+Server changes go live on deploy. Sending the phone calendar needs the next APK. Until then the plan uses
+LifeOS items and events only.

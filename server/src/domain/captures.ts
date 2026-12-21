@@ -4,6 +4,7 @@ import type { Brain, BrainAction, BrainStream, SaveItem } from "../ai/brain.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import { shouldTidy, type VoiceTidier } from "../ai/tidy.js";
 import type { Db } from "../db/db.js";
+import { isTaskDump } from "../ai/router.js";
 import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete, updateItem } from "./items.js";
 import { activeMode, endMode, MODE_RULES, startMode } from "./modes.js";
 import { resumeForPerson } from "./resume.js";
@@ -32,6 +33,8 @@ export interface CaptureInput {
   /** Share sheet: the list they tapped. The shared thing is filed there whatever Magnus guessed. */
   listSlug?: string | null;
   capturedAt?: string | null;
+  /** Today's events from the phone's calendar, sent by the chat so a task-dump plan can fit around them. */
+  calendar?: { title: string; start: string; end?: string | null; allDay?: boolean | null }[] | null;
 }
 
 /** A person linked or unlinked by a capture, as the card shows it. */
@@ -205,6 +208,10 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     ? describeRecall(await askEverything(db, words!, { limit: 6 }).catch(() => null) ?? EMPTY_ASK, { includeItems: !organize })
     : null;
 
+  // Coaching a task dump: the dump itself asks everything first; the next messages finish the plan.
+  const coach = isTaskDump({ text: words, sharedUrl: input.sharedUrl ?? null }) ? "start" as const
+    : await coachOpen(db, capture.id) ? "continue" as const : null;
+
   let actions: BrainAction[] = [];
   let reply: string | null = null;
   let modelInfo: { model: string | null; usage: unknown } = { model: null, usage: null };
@@ -229,8 +236,11 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       organize,
       recall,
       stream: stream ?? null,
+      coach,
+      plate: coach ? await onThePlate(db, today, deps.timeZone, input.calendar ?? null) : null,
     });
-    actions = out.actions;
+    // The dump turn only asks: the plan is saved once it's talked through.
+    actions = coach === "start" ? out.actions.filter((a) => !COACH_HOLD.has(a.tool)) : out.actions;
     reply = out.reply;
     modelInfo = { model: out.model ?? null, usage: out.usage ?? null };
     await recordUsage(db, "capture", out.model, out.usage, today);
@@ -469,7 +479,11 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     await tx.query(
       `update captures set status = 'processed', reply = $2, result = $3::jsonb, error = null,
          journal_candidates = $4::jsonb where id = $1`,
-      [capture.id, reply, JSON.stringify({ cards, undo, ...modelInfo, ...(preview ? { preview } : {}), ...(heard ? { heard } : {}) }), journalCandidates.length ? JSON.stringify(journalCandidates) : null],
+      [capture.id, reply, JSON.stringify({
+        cards, undo, ...modelInfo, ...(preview ? { preview } : {}), ...(heard ? { heard } : {}),
+        // "asking" keeps the coaching open for the next message; saving the plan closes it.
+        ...(coach ? { coach: cards.some((c) => c.kind !== "spend") ? "done" : "asking" } : {}),
+      }), journalCandidates.length ? JSON.stringify(journalCandidates) : null],
     );
   });
 
@@ -699,4 +713,56 @@ async function voiceTerms(db: Db): Promise<string[]> {
      union (select place from items where place is not null and deleted_at is null and updated_at > now() - interval '90 days')`,
   );
   return rows.map((r) => r.t).filter(Boolean);
+}
+
+/** Tools held back on the dump turn, so nothing is saved before the plan is talked through. */
+const COACH_HOLD = new Set<BrainAction["tool"]>(["save_item", "update_item", "move_item", "tag_people"]);
+
+/** How long a coaching conversation stays open after Magnus's last question. */
+export const COACH_OPEN_HOURS = 12;
+
+/** Is a task-dump coaching still waiting on answers? True when the latest message before this one left it asking. */
+export async function coachOpen(db: Db, excludeCaptureId: string): Promise<boolean> {
+  const [last] = await db.query<{ coach: string | null }>(
+    `select result ->> 'coach' as coach from captures
+     where status = 'processed' and undone_at is null and id <> $1
+       and captured_at > now() - ($2 || ' hours')::interval
+     order by captured_at desc limit 1`,
+    [excludeCaptureId, String(COACH_OPEN_HOURS)],
+  );
+  return last?.coach === "asking";
+}
+
+/**
+ * What's already on their plate today, for a task-dump plan: open things due today or slipped,
+ * things in progress, today's events (LifeOS and the phone's calendar). One line each, with ids so
+ * the plan can move them instead of saving them again.
+ */
+export async function onThePlate(
+  db: Db, today: string, timeZone: string,
+  calendar: CaptureInput["calendar"],
+): Promise<string[]> {
+  const rows = await db.query<{ id: string; type: string; title: string; status: string; due_date: string | null; at: string | null }>(
+    `select id, type, title, status, due_date::text, coalesce(event_start, remind_at) as at from items
+     where deleted_at is null and status in ('active','doing') and not someday
+       and (status = 'doing'
+            or (type <> 'event' and coalesce(due_date, (remind_at at time zone $2)::date) <= $1::date)
+            or (type = 'event' and (event_start at time zone $2)::date = $1::date))
+     order by coalesce(event_start, remind_at, due_date::timestamptz) nulls last limit 30`,
+    [today, timeZone],
+  );
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hour12: false });
+  const lines = rows.map((r) => {
+    const when = r.at ? time.format(new Date(r.at))
+      : r.due_date && r.due_date < today ? `slipped, was due ${r.due_date}` : r.due_date ? "due today" : r.status;
+    return `${r.id} | ${r.type} | ${when} | ${r.title}`;
+  });
+  for (const e of (calendar ?? []).slice(0, 30)) {
+    const start = new Date(e.start);
+    if (Number.isNaN(start.getTime())) continue;
+    const end = e.end ? new Date(e.end) : null;
+    const when = e.allDay ? "all day" : `${time.format(start)}${end && !Number.isNaN(end.getTime()) ? `-${time.format(end)}` : ""}`;
+    lines.push(`calendar | event | ${when} | ${e.title.slice(0, 120)}`);
+  }
+  return lines;
 }

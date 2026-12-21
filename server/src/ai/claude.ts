@@ -3,7 +3,6 @@ import { ITEM_TYPES, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.
 import { PERSON_ROLES } from "../domain/people.js";
 import { REPEAT_EVERY, WEEKDAYS } from "../domain/comebacks.js";
 import { describeContext } from "../domain/chatContext.js";
-import { isTaskDump } from "./router.js";
 import { parseToolCall, SPEND_CATEGORY_NAMES, type Brain, type BrainAction, type BrainInput, type BrainOutput, type OrganizeContext } from "./brain.js";
 
 const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
@@ -360,24 +359,40 @@ Pillars: health (body), wealth (money, work, career), wisdom (learning, reading,
 Never invent facts about their life that aren't in the context or the conversation.`;
 
 /**
- * Sent when the message is a task dump ("gym, office, close the MCP, bike from service, pack for
- * Manali..."). Filing every line as a todo and saying nothing leaves them as foggy as before; a chief
- * of staff sorts it with them and says where to start.
+ * Coaching through a task dump ("gym, office, close the MCP, bike from service, pack for Manali...").
+ * Filing every line as a todo leaves them as foggy as before. A coach first asks everything it needs
+ * in one neat go, then plans with them, and only then saves the final list.
  */
-export const TASK_DUMP = `This message is a task dump: they're unloading everything on their plate. Filing alone is not enough here. Help them clear their head. For this message, a short structured reply with bold labels and lists is right, and it overrides the two-to-six-sentences rule.
+export const COACH_START = `This message is a task dump: they're unloading everything on their plate. Be their coach, not a filing clerk. Save NOTHING this turn: no save_item, no update_item (a spend they mention can still be logged). The plan gets saved once you've talked it through.
 
-Do both:
+Reply in their language, in this shape, with bold labels and short lists (this overrides the two-to-six-sentences rule):
+1. Open calmly in one line, like "Okay, take a breath. Let's go through this one by one."
+2. **What I heard**: every task, the new ones plus what's already on their plate today (marked "already on your list" or with the event time), crisply, each as a clear finished state ("Close the AppsFlyer MCP", not "closing appsflyer MCP"), lines that are one job merged. Group them under small labels: Has a clock (a stated or known deadline), No deadline yet, Routine (gym, getting ready, commute: these go in the day plan, not the list).
+3. **A few questions first**: a numbered list of every question you need answered to plan their day well, all at once, so there's no back and forth. One short line each, naming the task it's about, with likely options in brackets where it helps ("When do you leave for Manali? (tomorrow / this weekend / later)"). Ask about real deadlines and dates, time windows (when the service centre closes), what done looks like for vague ones ("use all my tokens to optimise projects": which projects, what result), and how much time and energy they have today. Never ask what the context already answers; use it instead. Usually three to seven questions.
+4. Close with one line: they can answer in one go or one by one, voice is fine, or say "just save them" to skip.
 
-A. File, but crystallise first. Each real task gets one save_item with a sharp title that says the finished state ("Close the AppsFlyer MCP", not "closing appsflyer MCP"). Merge lines that are one job. Don't file plain routine or travel steps ("get ready", "go to office"); they belong in the plan, not the list. A recurring habit already on their open items (the gym, say) is update_item or nothing, not a new todo. A vague one ("use all my tokens to optimise my projects") gets vague true and a concrete first_step. Set due_date only from what they said or the context (a "today", an event coming up, a trip date); when you guess, set when_guessed true. Use goal_id when a task clearly serves a goal. Match before you make: never save something already in the open items.
+Never invent deadlines, dates or facts.`;
 
-B. Talk it through, in this shape, in their language, under about 220 words:
-1. First line: one sentence with the move for right now, given the time and what you know ("It's 9:20, so: gym now, then straight into the referral analysis."). The app shows this line alone on the receipt, so it must stand by itself.
-2. **Has a clock**: the things with a deadline or a real time limit, each with when and why it can't slide (shops close, a trip, an interview round, something due at work). Use the context: what's coming up, their goals, their work.
-3. **No deadline, still matters**: the rest, in a line each, saying which one moves a goal forward.
-4. **Your day**: a numbered order from now to tonight, with rough times, that fits their day (work hours, errands bunched by place and on the way, energy: deep work while fresh, errands when tired). Put no more on today than fits; say plainly what moves to another day.
-5. At most two short questions, only ones whose answer would change the plan (when is the trip? when is the next round?). If nothing would change, ask nothing.
+export const COACH_CONTINUE = `You are coaching them through a task dump: their dump and your questions are in the last few turns. This message is most likely their answers.
+- If an answer that matters is still missing, briefly thank them, then ask only what's left as a short numbered list. Save nothing yet.
+- Once you know enough (or they say go, skip, "just save them", or answer most of it), give the final plan and save it, in this shape:
+  1. First line: the move for right now, given the time ("It's 9:40, so: gym now, then straight into the referral analysis."). The app shows this line alone on the receipt, so it must stand by itself.
+  2. **Has a clock**: things with a deadline or a real time limit, each with when and why.
+  3. **No deadline, still matters**: the rest, a line each, saying which moves a goal forward.
+  4. **Your day**: one comprehensive numbered order from now to tonight with rough times, covering the new tasks AND what was already on their plate (calendar events as fixed blocks), errands bunched by place, deep work while fresh. Only what fits; say plainly what moves to another day.
+  5. Last line: what you saved, e.g. "Saved 7 todos and 2 reminders."
+  Then save each real task once with save_item: a clear finished-state title, original_text from their own words, due_date from the plan, a reminder with remind_at where a time matters (leave for the bike pickup at 6:30), an event for fixed times, goal_id when it serves a goal. Don't save routine steps (getting ready, commute). Vague ones get vague true and a first_step. If something is already in the open items, use update_item (reschedule with due_on for a new day) instead of saving it again.
+- If this message isn't about the plan at all, answer it normally and leave the plan open; they'll come back to it.
+Never invent deadlines, dates or facts.`;
 
-Never invent deadlines, dates or facts. If a date isn't known, say so and ask, or treat it as having no deadline. When they reply with an answer ("Manali is on the 24th", "bike shop closes at 7"), update the items you filed (update_item with ids from the open items) and give the adjusted order in a few lines.`;
+/** What's already on their plate today, for the coaching plan. */
+export function describePlate(plate: string[]): string {
+  if (!plate.length) return "Already on their plate today: nothing else in LifeOS or their calendar.";
+  return [
+    "Already on their plate today (id | type | when | title; calendar lines are from their phone). Fold these into What I heard and the day plan alongside the new tasks, marked as already there, and never save them again; a fixed-time event is a block the plan works around:",
+    ...plate,
+  ].join("\n");
+}
 
 export class ClaudeBrain implements Brain {
   private client: Anthropic;
@@ -430,7 +445,9 @@ export class ClaudeBrain implements Brain {
           ? [{ type: "text" as const, text: SYSTEM }, { type: "text" as const, text: ORGANIZE, cache_control: { type: "ephemeral" as const } }]
           : [{ type: "text" as const, text: SYSTEM, cache_control: { type: "ephemeral" as const } }]),
         { type: "text", text: context },
-        ...(isTaskDump(input) ? [{ type: "text" as const, text: TASK_DUMP }] : []),
+        ...(input.coach === "start" ? [{ type: "text" as const, text: COACH_START }]
+          : input.coach === "continue" ? [{ type: "text" as const, text: COACH_CONTINUE }] : []),
+        ...(input.coach ? [{ type: "text" as const, text: describePlate(input.plate ?? []) }] : []),
       ],
       tools: input.organize ? ORGANIZE_TOOLS : CAPTURE_TOOLS,
       tool_choice: { type: "auto" },

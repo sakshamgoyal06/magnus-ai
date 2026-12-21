@@ -211,6 +211,13 @@ export interface BrainInput {
   recall?: string[] | null;
   /** Live reply text for the app's streaming chat. Leave out for a plain request. */
   stream?: BrainStream | null;
+  /**
+   * Coaching through a task dump: "start" when this message is the dump (ask everything first, save
+   * nothing), "continue" while they're answering (ask what's left, then give the plan and save it).
+   */
+  coach?: "start" | "continue" | null;
+  /** While coaching: what's already on their plate today (open items due or slipped, today's events), one line each. */
+  plate?: string[] | null;
 }
 
 export interface OrganizeContext {

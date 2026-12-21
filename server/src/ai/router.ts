@@ -30,7 +30,7 @@ export function isTaskDump(input: Pick<BrainInput, "text" | "sharedUrl">): boole
 
 export function needsSmart(input: BrainInput): string | null {
   const text = input.text ?? "";
-  if (isTaskDump(input)) return "dump";
+  if (input.coach || isTaskDump(input)) return "dump";
   if (text.length > LONG_INPUT_CHARS) return "long";
   if (input.images.length > 1) return "photos";
   if (input.via === "voice" && wordCount(text) > LONG_VOICE_WORDS) return "long-voice";

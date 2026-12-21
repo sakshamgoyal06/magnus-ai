@@ -22,8 +22,8 @@ export const CLOSEST_OPEN = 15;
 export async function closestOpen(db: Db, words: string | null, today: string, timeZone: string, limit = CLOSEST_OPEN): Promise<OpenItem[]> {
   const open = `deleted_at is null and status in ('active','doing','paused')`;
   const terms = words ? searchTerms(words) : [];
-  const matched = terms.length
-    ? await db.query<OpenItem>(
+  const [matched, due, recent] = await Promise.all([terms.length
+    ? db.query<OpenItem>(
         `select id, title, type, list, status from items
          where ${open}
            and to_tsvector('simple', coalesce(title, '') || ' ' || coalesce(original_text, '') || ' ' || coalesce(notes, '')) @@ to_tsquery('simple', $1)
@@ -32,17 +32,17 @@ export async function closestOpen(db: Db, words: string | null, today: string, t
          limit $2`,
         [terms.map((t) => `${t}:*`).join(" | "), 10],
       )
-    : [];
-  const due = await db.query<OpenItem>(
+    : Promise.resolve([] as OpenItem[]),
+  db.query<OpenItem>(
     `select id, title, type, list, status from items
      where ${open} and type <> 'event'
        and coalesce(due_date, (remind_at at time zone $2)::date) <= $1::date
      order by coalesce(due_date, (remind_at at time zone $2)::date) desc limit 5`,
     [today, timeZone],
-  );
-  const recent = await db.query<OpenItem>(
+  ),
+  db.query<OpenItem>(
     `select id, title, type, list, status from items where ${open} order by created_at desc limit 5`,
-  );
+  )]);
   const seen = new Set<string>();
   const out: OpenItem[] = [];
   for (const i of [...matched, ...due, ...recent]) {

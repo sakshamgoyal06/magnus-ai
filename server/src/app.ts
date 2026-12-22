@@ -86,6 +86,8 @@ export interface AppDeps {
   boardCoach?: BoardCoach | null;
   /** Haiku: breaks a year goal down in the New Year journey. Null: the app's built-in breakdown. */
   yearCoach?: YearCoach | null;
+  /** Stock pictures for New Year goals. Default: Openverse. */
+  stockPictures?: (queries: string[]) => Promise<import("./domain/stockPictures.js").StockPicture[]>;
   /** What now's why line, item tags and weekly summary (Haiku; Sonnet weekly). Null: code-only whys. */
   whatNow?: WhatNowWriter | null;
   /** Reads a shared link's title and caption (Share to LifeOS). Null: links are filed from the URL alone. */
@@ -923,7 +925,7 @@ export function createApp(deps: AppDeps) {
   comebackRoutes(r, h, { db, today, tz, now });
   placeRoutes(r, h, { db, finder: deps.maps ?? null, today, tz, now, limit: mapLimit });
   closeRoutes(r, h, { db, today, timeZone: tz, now });
-  yearRoutes(r, h, { db, coach: deps.yearCoach ?? null, today, timeZone: tz, now, limit: () => limit("captures") });
+  yearRoutes(r, h, { db, coach: deps.yearCoach ?? null, today, timeZone: tz, now, limit: () => limit("captures"), pictures: deps.stockPictures ?? undefined });
   boardRoutes(r, h, { db, photos: deps.photos ?? null, coach: deps.boardCoach ?? null, today, userId: () => me().id, limit: () => limit("captures") });
 
   // Gmail drafts: LifeOS writes, Saksham sends from Gmail. There is no send permission.

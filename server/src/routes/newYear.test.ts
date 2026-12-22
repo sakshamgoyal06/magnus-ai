@@ -6,6 +6,7 @@ import { createApp } from "../app.js";
 import type { ScopedDb } from "../db/db.js";
 import { createTestDb } from "../db/testDb.js";
 import { journeyYear, longestRun, shouldOffer, type YearReview } from "../domain/newYear.js";
+import { clearStockCache, fallbackQueries, stockPictures, toPicture } from "../domain/stockPictures.js";
 
 const TOKEN = "test-token-that-is-long-enough-123";
 let db: ScopedDb;
@@ -33,6 +34,7 @@ beforeEach(async () => {
     db: db.root, brain: { async process() { return { invalid: 0, reply: null, actions: [] }; } } as never,
     journaler: { async structure() { return { structured: null, invalid: true }; } }, transcriber: null, ownerToken: TOKEN,
     timeZone: "Asia/Kolkata", now: () => now,
+    stockPictures: async (q) => [{ id: "p1", thumb: "https://t/1", url: "https://u/1", title: q[0] ?? null, credit: "Ana", license: "CC BY 4.0", landing: null }],
     yearCoach: { breakdown: (i) => coach ? coach.breakdown(i) : Promise.resolve({ breakdown: null, model: null, usage: null }) },
   });
   server = app.listen(0);
@@ -169,5 +171,67 @@ describe("New Year journey API", () => {
     const next = (await call("/v1/year/journey")).body;
     expect(next).toMatchObject({ year: 2028, offer: true });
     expect(next.letter).toMatchObject({ text: "Dear me, did you ship it?", year: 2027 });
+  });
+});
+
+describe("Stock pictures for a goal", () => {
+  it("searches the goal's own words when Magnus gave none", () => {
+    expect(fallbackQueries("Run 1 full round of Agara lake", "health")).toEqual(["run agara lake", "fitness outdoors"]);
+  });
+
+  it("keeps landscape, safe pictures with their credit, across queries without repeats", async () => {
+    clearStockCache();
+    const calls: string[] = [];
+    const fetch = async (url: string) => {
+      calls.push(url);
+      const results = url.includes("lake")
+        ? [{ id: "a", url: "https://x/a.jpg", thumbnail: "https://x/a_t.jpg", creator: "Ana", license: "by", license_version: "4.0", width: 1600, height: 900 },
+           { id: "b", url: "https://x/b.jpg", width: 600, height: 900 }, { id: "c", url: "https://x/c.jpg", mature: true }]
+        : [{ id: "a", url: "https://x/a.jpg", width: 1600, height: 900 }, { id: "d", url: "https://x/d.jpg", license: "cc0", width: 1200, height: 800 }];
+      return { ok: true, status: 200, async json() { return { results }; } };
+    };
+    const pics = await stockPictures(["lake run", "sunrise trail"], { fetch });
+    expect(pics.map((p) => p.id)).toEqual(["a", "d"]);
+    expect(pics[0]).toMatchObject({ credit: "Ana", license: "CC BY 4.0", thumb: "https://x/a_t.jpg" });
+    expect(pics[1]!.license).toBe("CC0");
+    expect(calls[0]).toContain("q=lake%20run");
+    // Cached: the same search doesn't go out again.
+    await stockPictures(["lake run"], { fetch });
+    expect(calls).toHaveLength(2);
+    expect(toPicture({ id: "x" })).toBeNull();
+  });
+
+  it("serves pictures for a goal, and Magnus's breakdown carries searches", async () => {
+    const res = await call("/v1/year/pictures", { method: "POST", json: { pillar: "health", title: "Run a 10k", queries: ["finish line race"] } });
+    expect(res.status).toBe(200);
+    expect(res.body.pictures[0]).toMatchObject({ id: "p1", title: "finish line race" });
+    const b = cleanBreakdown({
+      measure: "m", milestones: ["a"], habit: { action: "Run", every: "day", on: null }, minimum: "Walk", failSafe: { if: "x", then: "y" },
+      pictureQueries: ["Finish line race.", "finish line race", "sunrise trail", "mountain", "extra"],
+    });
+    expect(b.pictureQueries).toEqual(["Finish line race", "sunrise trail", "mountain"]);
+  });
+});
+
+describe("Last time, for a goal carried on", () => {
+  it("tells Magnus what happened with the old goal, and passes on what worked and what didn't", async () => {
+    const old = await goal("health", "Lose 7 kgs");
+    await db.query(`insert into items (type, title, goal_id, status, completed_at) values ('todo', 'Gym Monday', $1, 'done', now())`, [old.id]);
+    await db.query(`insert into items (type, title, goal_id, status, due_date) values ('todo', 'Log food', $1, 'active', '2026-11-01')`, [old.id]);
+    let seen: string[] | undefined;
+    coach = { async breakdown(i) {
+      seen = i.history;
+      return { breakdown: { measure: "10k", milestones: ["a", "b", "c", "d"], habit: { action: "Run", every: "day", on: null }, minimum: "Walk", failSafe: { if: "x", then: "y" },
+        lastTime: { worked: ["Gym on Mondays stuck"], didnt: ["Food logging slipped"] } }, model: "claude-haiku-5-5", usage: { input: 1, output: 1 } };
+    } };
+    const res = await call("/v1/year/breakdown", { method: "POST", json: { pillar: "health", title: "Run a 10k", year: 2027, fromGoalId: old.id } });
+    expect(res.body.breakdown.lastTime).toEqual({ worked: ["Gym on Mondays stuck"], didnt: ["Food logging slipped"] });
+    expect(seen?.[0]).toContain("Lose 7 kgs");
+    expect(seen?.[1]).toContain("1 done, 1 still open (1 past their day)");
+    expect(seen?.join("\n")).toContain("slipped or dropped: Log food");
+
+    // A new goal sends no history.
+    await call("/v1/year/breakdown", { method: "POST", json: { pillar: "health", title: "Run a 10k", year: 2027 } });
+    expect(seen).toBeUndefined();
   });
 });

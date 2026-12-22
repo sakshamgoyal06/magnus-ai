@@ -3,10 +3,11 @@ import { z } from "zod";
 import type { YearCoach } from "../ai/newYear.js";
 import type { Db } from "../db/db.js";
 import { WEEKDAYS } from "../domain/comebacks.js";
-import { finishJourney, journeyState, snoozeJourney } from "../domain/newYear.js";
+import { describeHistory, finishJourney, goalHistory, journeyState, snoozeJourney } from "../domain/newYear.js";
 import { listProfile } from "../domain/profile.js";
 import { Pillar } from "../domain/types.js";
 import { recordUsage } from "../domain/usage.js";
+import { fallbackQueries, stockPictures, type StockPicture } from "../domain/stockPictures.js";
 
 type Handler = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) => void;
 
@@ -14,6 +15,8 @@ export interface YearRouteDeps {
   db: Db; coach: YearCoach | null; today: () => string; timeZone: () => string; now: () => Date;
   /** 429 when this user or LifeOS is at today's AI limit. */
   limit: () => Promise<void>;
+  /** Stock pictures for some searches (Openverse by default; tests pass their own). */
+  pictures?: (queries: string[]) => Promise<StockPicture[]>;
 }
 
 const line = z.string().max(300);
@@ -51,19 +54,28 @@ export function yearRoutes(r: Router, h: Handler, deps: YearRouteDeps) {
 
   // Magnus's breakdown of one goal. The app has its own built-in breakdown and never waits on this.
   r.post("/year/breakdown", h(async (req, res) => {
-    const b = z.object({ pillar: Pillar, title: z.string().trim().min(1).max(200), why: line.nullish(), measure: line.nullish(), year: z.number().int() }).parse(req.body);
+    const b = z.object({ pillar: Pillar, title: z.string().trim().min(1).max(200), why: line.nullish(), measure: line.nullish(), year: z.number().int(), fromGoalId: z.string().uuid().nullish() }).parse(req.body);
     if (!deps.coach) { res.json({ breakdown: null }); return; }
     try { await deps.limit(); } catch { res.json({ breakdown: null }); return; }
     const note = (await listProfile(db)).find((n) => n.topic === b.pillar);
     const context = [note?.now_text, note?.matters].filter((s): s is string => !!s?.trim()).map((s) => s.slice(0, 400));
+    const past = b.fromGoalId ? await goalHistory(db, b.fromGoalId, today()) : null;
     try {
-      const out = await deps.coach.breakdown({ ...b, context });
+      const { fromGoalId: _from, ...goal } = b;
+      const out = await deps.coach.breakdown({ ...goal, context, history: past ? describeHistory(past) : undefined });
       await recordUsage(db, "new_year", out.model, out.usage, today());
       res.json({ breakdown: out.breakdown });
     } catch (e) {
       console.error("year breakdown failed", e);
       res.json({ breakdown: null });
     }
+  }));
+
+  // Pictures picked for a goal: Magnus's searches when the app has them, else the goal's own words.
+  r.post("/year/pictures", h(async (req, res) => {
+    const b = z.object({ pillar: Pillar, title: z.string().trim().min(1).max(200), queries: z.array(z.string().max(60)).max(3).nullish() }).parse(req.body);
+    const queries = [...(b.queries ?? []).filter((q) => q.trim()), ...fallbackQueries(b.title, b.pillar)];
+    res.json({ pictures: await (deps.pictures ?? ((q) => stockPictures(q)))(queries) });
   }));
 
   r.post("/year/finish", h(async (req, res) => {

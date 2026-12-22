@@ -18,6 +18,7 @@ import { call } from "../../lib/sync";
 import { MODE_ICON } from "../../lib/icons/pick";
 import { font, PILLAR_LABEL, PILLARS, radius, tabular, useTheme } from "../../lib/theme";
 import type { Goal, Item, Season, Today as TodayT, Week } from "../../lib/types";
+import { cachedItems } from "../../lib/db";
 import { updateTodayWidget } from "../../widgets/update";
 
 /** After this hour the evening link reads "Close the day" instead of sitting quietly at the bottom. */
@@ -55,6 +56,12 @@ export default function Today() {
     void eventsBetween(s, e).then(setEvents).catch(() => setEvents([]));
   }, [now.getHours(), data?.today]);
   useEffect(() => { if (data) void updateTodayWidget(data); }, [data]);
+
+  // Today's things with a place, plus calendar events with an address still ahead: the Route button shows when there are any.
+  const todayYmd = ymd(now);
+  const stopsToday = cachedItems().filter((i) => i.place_id && (i.status === "active" || i.status === "doing")
+    && ((i.due_date && i.due_date <= todayYmd && i.type !== "event") || [i.remind_at, i.event_start].some((s) => s && ymd(new Date(s)) === todayYmd))).length
+    + events.filter((e) => !e.allDay && e.location && e.end > now && ymd(e.start) === todayYmd).length;
 
   if (!data) {
     return (
@@ -258,6 +265,11 @@ export default function Today() {
           <Tool big icon="compass" label="What now?" onPress={() => router.push({ pathname: "/what-now", params: { free: String(free) } })} />
           <Tool big icon="timer" label="Pomodoro" onPress={() => router.push("/focus")} />
         </Row>
+        {stopsToday ? (
+          <Row gap={8}>
+            <Tool icon="path" label={`Today's route · ${stopsToday} stop${stopsToday > 1 ? "s" : ""}`} onPress={() => router.push("/route")} />
+          </Row>
+        ) : null}
         <Row gap={8}>
           <Tool icon="cloud-rain" label={data.mode ? "Change mode" : "Rough day?"} onPress={() => router.push("/modes")} />
           <Tool icon="brain" label="On my mind" onPress={() => router.push("/mind")} />

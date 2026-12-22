@@ -101,6 +101,8 @@ export interface Item {
   event_end: string | null;
   person: string | null;
   place: string | null;
+  /** The saved place this happens at (places table), when there is one. */
+  place_id?: string | null;
   source: Source;
   source_detail: string | null;
   url: string | null;

@@ -21,6 +21,7 @@ import { archiveList, findList } from "./lists.js";
 import { describePreview, type LinkPreview } from "./linkPreview.js";
 import { checkReasons, closestOpen, ensureWhen, type CheckReason } from "./filing.js";
 import { peopleFor, tagPerson, untagPerson, type ItemPerson, type Person, type PersonRole } from "./people.js";
+import { deletePlace, describePlaces, listPlaces, restorePlace, savePlace, type LatLng, type Place, type PlaceFinder, type PlaceHit } from "./places.js";
 
 export interface CaptureInput {
   clientId: string;
@@ -35,6 +36,11 @@ export interface CaptureInput {
   capturedAt?: string | null;
   /** Today's events from the phone's calendar, sent by the chat so a task-dump plan can fit around them. */
   calendar?: { title: string; start: string; end?: string | null; allDay?: boolean | null }[] | null;
+  /**
+   * Where the phone was when this was sent (its last known position, never a fresh fix). Used only to pin a
+   * spot ("this is where I parked") and to search near them; it is never stored otherwise.
+   */
+  here?: LatLng | null;
 }
 
 /** A person linked or unlinked by a capture, as the card shows it. */
@@ -67,11 +73,18 @@ export type Card =
       bankAmount?: number; saidAmount?: number; sender?: string | null;
       /** possible_duplicate: the earlier spend it may be the same as */
       duplicateOf?: Spend | null;
-    };
+    }
+  /** A spot pinned where the phone was ("this is where I parked"). moved: an earlier pin of that name moved here. */
+  | { kind: "place"; place: Place; created: boolean; item?: Item }
+  /** "Pin this" without a position from the phone: the card asks them to tap Pin where I am. */
+  | { kind: "place_pin"; name: string; note: string | null; itemId: string | null }
+  /** Map matches to pick from ("Is it this one?"). Nothing is saved until they tap one. */
+  | { kind: "place_choices"; query: string; near: string | null; choices: PlaceHit[]; itemId: string | null; itemTitle: string | null; error?: string | null };
 
 interface UndoStep {
   op: "delete" | "restore_state" | "end_mode" | "spend_delete" | "spend_restore" | "spend_undelete"
-    | "list_archive" | "person_delete" | "person_restore" | "untag" | "retag" | "placement" | "journal_delete";
+    | "list_archive" | "person_delete" | "person_restore" | "untag" | "retag" | "placement" | "journal_delete"
+    | "place_delete" | "place_restore";
   /** journal_delete: the entry's client id. */
   id: string;
   state?: Partial<Item>;
@@ -80,6 +93,8 @@ interface UndoStep {
   personId?: string;
   role?: PersonRole;
   person?: Person;
+  /** place_restore: the pin as it was before it moved. */
+  place?: Place;
 }
 
 export interface CaptureResult {
@@ -112,6 +127,12 @@ export interface CaptureDeps {
   journaler?: Journaler | null;
   /** The app shows a "Kept in your journal" card (it sends x-lifeos-features: journal). Older apps get the entry only. */
   journalCard?: boolean;
+  /**
+   * The app shows place cards (it sends x-lifeos-features: places): Magnus can pin spots and look places up.
+   * finder is the map service; null when GOOGLE_MAPS_SERVER_KEY isn't set (pins still work, search doesn't).
+   * allowSearch says whether this user is under today's search limit.
+   */
+  places?: { finder: PlaceFinder | null; allowSearch?: () => Promise<boolean> } | null;
 }
 
 /**
@@ -229,6 +250,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   const calm = coach === "start" ? asks >= CALM_ASKS || (await coachStarts(db)) < CALM_FIRST : null;
   const load = await openLoad(db, today, deps.timeZone, coach === "quick" || coach === null);
 
+  const savedPlaces = deps.places ? await listPlaces(db, { limit: 60 }).catch(() => [] as Place[]) : [];
   let actions: BrainAction[] = [];
   let reply: string | null = null;
   let modelInfo: { model: string | null; usage: unknown } = { model: null, usage: null };
@@ -257,6 +279,9 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       calm,
       load,
       plate: coach === "start" || coach === "continue" ? await onThePlate(db, today, deps.timeZone, input.calendar ?? null) : null,
+      places: deps.places
+        ? { lines: describePlaces(savedPlaces, input.here ?? null), canSearch: !!deps.places.finder, here: !!input.here }
+        : null,
     });
     // The dump turn only asks: the plan is saved once it's talked through.
     actions = coach === "start" ? out.actions.filter((a) => !COACH_HOLD.has(a.tool)) : out.actions;
@@ -268,6 +293,12 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     const message = err instanceof Error ? err.message : String(err);
     await db.query(`update captures set status = 'failed', error = $2 where id = $1`, [capture.id, message]);
     return { captureId: capture.id, status: "failed", transcript, reply: null, cards: [], error: message };
+  }
+
+  // Map searches run before the save (network calls never sit inside the transaction). At most two per message.
+  const searches = new Map<FindPlaceAction, { hits: PlaceHit[]; error: string | null }>();
+  for (const a of actions.filter((x): x is FindPlaceAction => x.tool === "find_place").slice(0, 2)) {
+    searches.set(a, await searchPlaces(db, deps, a.input.query, a.input.near, input.here ?? null, today));
   }
 
   const source = input.kind === "share" ? "share" : input.kind;
@@ -328,6 +359,13 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
         }
         let item = await saveFromAction(tx, a, list, capture.id, source, input, groupIds, goalIds);
         undo.push({ op: "delete", id: item.id });
+        // "Buy atta at DMart" with DMart saved: point the item at it. A made-up id is ignored.
+        if (deps.places && a.place_id && savedPlaces.some((p) => p.id === a.place_id)) {
+          const place = savedPlaces.find((p) => p.id === a.place_id)!;
+          [item] = await tx.query<Item>(
+            `update items set place_id = $2, place = coalesce(nullif(place, ''), $3) where id = $1 returning *`, [item.id, place.id, place.name],
+          );
+        }
         // Comebacks: "every morning" repeats the reminder; "next time I see Maa" ties it to her.
         let repeat: string | null = null;
         let bringUp: string | null = null;
@@ -479,6 +517,55 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
           mode: { id: r.mode.id, kind: r.mode.kind, ends_on: r.mode.ends_on, label: MODE_RULES[r.mode.kind].label },
           pausedCount: r.pausedIds.length,
         });
+      }
+    }
+
+    // Places come last so "for_item" can point at something saved in this same message.
+    if (deps.places) {
+      const forItem = (ref: string | null): Item | null => {
+        if (!ref) return null;
+        const key = ref.trim().toLowerCase();
+        const fromCards = cards.flatMap((c) => (c.kind === "saved" || c.kind === "duplicate" || c.kind === "updated" ? [c.item] : []));
+        return fromCards.find((i) => i.id === ref || i.title.trim().toLowerCase() === key) ?? null;
+      };
+      const forItemId = async (ref: string | null): Promise<{ id: string; title: string } | null> => {
+        const here = forItem(ref);
+        if (here) return { id: here.id, title: here.title };
+        if (ref && /^[0-9a-f-]{36}$/i.test(ref.trim())) {
+          const it = await getItem(tx, ref.trim());
+          if (it) return { id: it.id, title: it.title };
+        }
+        return null;
+      };
+      for (const action of actions) {
+        if (action.tool === "pin_place") {
+          const a = action.input;
+          const target = await forItemId(a.for_item);
+          if (!input.here) {
+            cards.push({ kind: "place_pin", name: a.name, note: a.note, itemId: target?.id ?? null });
+            continue;
+          }
+          const r = await savePlace(tx, { name: a.name, note: a.note, source: "pin", kind: "pin", lat: input.here.lat, lng: input.here.lng });
+          undo.push(r.created ? { op: "place_delete", id: r.place.id } : { op: "place_restore", id: r.place.id, place: r.before! });
+          let item: Item | null = null;
+          if (target) {
+            const before = await getItem(tx, target.id);
+            [item] = await tx.query<Item>(
+              `update items set place_id = $2, place = coalesce(nullif(place, ''), $3), updated_at = now() where id = $1 returning *`,
+              [target.id, r.place.id, r.place.name],
+            );
+            if (before) undo.push({ op: "restore_state", id: before.id, state: before });
+          }
+          cards.push({ kind: "place", place: r.place, created: r.created, ...(item ? { item } : {}) });
+        } else if (action.tool === "find_place") {
+          const found = searches.get(action);
+          if (!found) continue;
+          const target = await forItemId(action.input.for_item);
+          cards.push({
+            kind: "place_choices", query: action.input.query, near: action.input.near, choices: found.hits,
+            itemId: target?.id ?? null, itemTitle: target?.title ?? null, ...(found.error ? { error: found.error } : {}),
+          });
+        }
       }
     }
 
@@ -645,6 +732,11 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
       }
       else if (step.op === "end_mode") await endMode(tx, step.id, today);
       else if (step.op === "journal_delete") await deleteJournalByClientId(tx, step.id);
+      else if (step.op === "place_delete") await deletePlace(tx, step.id);
+      else if (step.op === "place_restore" && step.place) {
+        await restorePlace(tx, step.id);
+        await tx.query(`update places set lat = $2, lng = $3, note = $4, updated_at = now() where id = $1`, [step.id, step.place.lat, step.place.lng, step.place.note]);
+      }
       else if (step.op === "list_archive") await archiveList(tx, step.id);
       else if (step.op === "person_delete") await tx.query(`delete from people where id = $1`, [step.id]);
       else if (step.op === "person_restore" && step.person) {
@@ -824,4 +916,24 @@ export async function openLoad(db: Db, today: string, timeZone: string, mayNudge
     nudge = !told;
   }
   return { ...load, nudge };
+}
+
+type FindPlaceAction = Extract<BrainAction, { tool: "find_place" }>;
+
+/** One map search for find_place: near the area they named, else near them. Never throws: an error shows on the card. */
+async function searchPlaces(
+  db: Db, deps: CaptureDeps, query: string, near: string | null, here: LatLng | null, today: string,
+): Promise<{ hits: PlaceHit[]; error: string | null }> {
+  const finder = deps.places?.finder;
+  if (!finder) return { hits: [], error: "Map search isn't set up yet." };
+  if (deps.places?.allowSearch && !(await deps.places.allowSearch())) return { hits: [], error: "That's enough map searches for today. Try again tomorrow." };
+  try {
+    // "Toit" + "Indiranagar" reads better to Google as one query; their own position biases the rest.
+    const q = near && !query.toLowerCase().includes(near.toLowerCase()) ? `${query} ${near}` : query;
+    const hits = await finder.search(q, near ? null : here, 3);
+    await recordUsage(db, "place_search", "google-places", { input: 1, output: 0 }, today);
+    return { hits, error: hits.length ? null : "Nothing matched on the map." };
+  } catch (e) {
+    return { hits: [], error: e instanceof Error ? e.message : String(e) };
+  }
 }

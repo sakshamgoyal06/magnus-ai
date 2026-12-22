@@ -22,12 +22,13 @@ const THINGS = `
   pizza shopping-bag taxi gas-pump receipt key wrench first-aid scissors popcorn graduation-cap hand-coins trend-up arrows-left-right money tag
   thermometer-hot lightning suitcase-rolling battery-low coffee fire flag mountains shield-check warning-circle check-circle x-circle thumbs-up thumbs-down
   lock google-logo device-mobile translate identification-card envelope-simple cloud-slash archive path stop play pause dice-five
+  house briefcase map-trifold motorcycle car person-simple-walk
   person-simple-run cloud-lightning cloud cloud-sun chart-bar bank piggy-bank eye broadcast tray confetti sliders-horizontal wind plant
 `;
 const ACTIONS = `
   arrow-left arrow-right arrow-up arrow-down arrow-up-right arrow-down-left caret-left caret-right caret-up caret-down x plus minus check copy
   text-t pencil-simple arrow-clockwise share-network dots-three-vertical trash magnifying-glass link-simple arrow-square-out circle circle-notch
-  repeat arrow-counter-clockwise funnel-simple sort-ascending list
+    navigation-arrow repeat arrow-counter-clockwise funnel-simple sort-ascending list
 `;
 
 const words = (s) => s.trim().split(/\s+/);

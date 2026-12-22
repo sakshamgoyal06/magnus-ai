@@ -5,6 +5,7 @@ import { Icon, Tile } from "../../components/Icon";
 import { GmailDraftButton } from "../../components/GmailDraftButton";
 import { MoveSheet } from "../../components/MoveSheet";
 import { PeopleCard } from "../../components/PeopleCard";
+import { ItemPlaceRow } from "../../components/PlaceCards";
 import { listMeta as metaFor } from "../../lib/lists";
 import { itemIcon, ItemRow } from "../../components/ItemRow";
 import { Body, Button, Card, Chip, Field, Label, Muted, ProgressBar, Row, Screen, Sheet, TapRow } from "../../components/ui";
@@ -166,7 +167,7 @@ export default function ItemScreen() {
           </Row>
         ) : null}
         {item.person ? <Body>With {item.person}</Body> : null}
-        {item.place ? <Body>At {item.place}</Body> : null}
+        <ItemPlaceRow item={item} />
         {item.status === "paused" ? <Muted>Paused: {item.pause_reason ? PAUSE_LABEL[item.pause_reason] : ""}{item.pause_note ? ` · ${item.pause_note}` : ""}{resumeText(item.resume_trigger)}</Muted> : null}
         {item.fit?.minutes || item.fit?.energy || item.fit?.with ? <Muted>{[item.fit.minutes ? `${item.fit.minutes} min` : null, item.fit.energy ? `${item.fit.energy} energy` : null, item.fit.with ? `with ${item.fit.with}` : null, item.fit.where].filter(Boolean).join(" · ")}</Muted> : null}
         {item.url ? (

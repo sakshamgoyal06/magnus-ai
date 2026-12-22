@@ -102,12 +102,13 @@ export interface ItemPatch {
   progress?: Progress | null;
   someday?: boolean;
   goalId?: string | null;
+  placeId?: string | null;
 }
 
 const PATCH_COLUMNS: Record<keyof ItemPatch, string> = {
   title: "title", notes: "notes", pillar: "pillar", list: "list", type: "type", dueDate: "due_date",
   remindAt: "remind_at", eventStart: "event_start", eventEnd: "event_end", person: "person", place: "place",
-  fit: "fit", progress: "progress", someday: "someday", goalId: "goal_id",
+  fit: "fit", progress: "progress", someday: "someday", goalId: "goal_id", placeId: "place_id",
 };
 
 export async function updateItem(db: Db, id: string, patch: ItemPatch): Promise<Item | null> {

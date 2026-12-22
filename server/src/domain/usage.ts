@@ -6,7 +6,7 @@ import type { Db } from "../db/db.js";
  * stops every AI call if crossed.
  */
 
-export const LIMITS = { captures: 150, journal: 30, aiReads: 20, drafts: 10 } as const;
+export const LIMITS = { captures: 150, journal: 30, aiReads: 20, drafts: 10, placeSearches: 80, routes: 40 } as const;
 export type LimitKind = keyof typeof LIMITS;
 
 // USD per million tokens (input, output). Estimates for limits and the admin page, not billing.
@@ -38,15 +38,17 @@ export async function recordUsage(
 
 /** The current user's counts over the last 24 hours. */
 export async function usageToday(db: Db): Promise<Record<LimitKind, number> & { costUsd: number }> {
-  const [r] = await db.query<{ captures: number; journal: number; ai_reads: number; drafts: number; cost: number }>(
+  const [r] = await db.query<{ captures: number; journal: number; ai_reads: number; drafts: number; place_searches: number; routes: number; cost: number }>(
     `select
        (select count(*)::int from captures where created_at > now() - interval '24 hours') as captures,
        (select count(*)::int from journal_entries where created_at > now() - interval '24 hours') as journal,
        (select count(*)::int from ai_usage where kind = 'spend_read' and created_at > now() - interval '24 hours') as ai_reads,
        (select count(*)::int from ai_usage where kind = 'draft' and created_at > now() - interval '24 hours') as drafts,
+       (select count(*)::int from ai_usage where kind = 'place_search' and created_at > now() - interval '24 hours') as place_searches,
+       (select count(*)::int from ai_usage where kind = 'route' and created_at > now() - interval '24 hours') as routes,
        (select coalesce(sum(cost_usd), 0)::float8 from ai_usage where created_at > now() - interval '24 hours') as cost`,
   );
-  return { captures: r.captures, journal: r.journal, aiReads: r.ai_reads, drafts: r.drafts, costUsd: r.cost };
+  return { captures: r.captures, journal: r.journal, aiReads: r.ai_reads, drafts: r.drafts, placeSearches: r.place_searches, routes: r.routes, costUsd: r.cost };
 }
 
 /** Everyone's AI spend over the last 24 hours (server connection). */
@@ -64,7 +66,7 @@ export async function checkLimit(db: Db, kind: LimitKind, budgetUsd: number | nu
   }
   const u = await usageToday(db);
   if (u[kind] >= LIMITS[kind]) {
-    const what = { captures: "captures", journal: "journal entries", aiReads: "email reads", drafts: "drafts" }[kind];
+    const what = { captures: "captures", journal: "journal entries", aiReads: "email reads", drafts: "drafts", placeSearches: "map searches", routes: "routes" }[kind];
     throw new LimitError(`You've reached today's limit of ${LIMITS[kind]} ${what}. It resets within 24 hours, and anything on your phone waits till then.`, kind);
   }
 }

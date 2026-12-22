@@ -56,6 +56,8 @@ import { listLists } from "./domain/lists.js";
 import { closeRoutes } from "./routes/close.js";
 import { yearRoutes } from "./routes/newYear.js";
 import type { YearCoach } from "./ai/newYear.js";
+import { placeRoutes } from "./routes/places.js";
+import type { PlaceFinder } from "./domain/places.js";
 
 export interface AppDeps {
   db: Db;
@@ -88,6 +90,8 @@ export interface AppDeps {
   whatNow?: WhatNowWriter | null;
   /** Reads a shared link's title and caption (Share to LifeOS). Null: links are filed from the URL alone. */
   preview?: ((url: string) => Promise<LinkPreview>) | null;
+  /** Google Maps search and routes. Null when GOOGLE_MAPS_SERVER_KEY isn't set: pins still work, search doesn't. */
+  maps?: PlaceFinder | null;
   /** Fallback time zone; each user has their own. */
   timeZone: string;
   now?: () => Date;
@@ -159,6 +163,18 @@ export function createApp(deps: AppDeps) {
   const organizeOn = (req: Request) => /\borganize\b/.test(req.get("x-lifeos-features") ?? "");
   /** Newer apps send x-lifeos-features: journal and show a "Kept in your journal" card; older ones would show a blank card, so they get none. */
   const journalCardOn = (req: Request) => /\bjournal\b/.test(req.get("x-lifeos-features") ?? "");
+  /** Apps with maps send x-lifeos-features: places and show pin and "Is it this one?" cards; older ones get neither. */
+  const placesOn = (req: Request) => /\bplaces\b/.test(req.get("x-lifeos-features") ?? "");
+  /** Map calls aren't AI: only the per-person daily caps apply, not the AI budget. */
+  const mapLimit = (kind: "placeSearches" | "routes") => checkLimit(db, kind, null, async () => 0);
+  const capturePlaces = (req: Request) => placesOn(req)
+    ? { finder: deps.maps ?? null, allowSearch: () => mapLimit("placeSearches").then(() => true, () => false) }
+    : null;
+  /** Where the phone was, sent with a chat message: JSON {lat, lng} (multipart sends it as text). */
+  const Here = z.preprocess(
+    (v) => (typeof v === "string" ? (() => { try { return JSON.parse(v); } catch { return null; } })() : v),
+    z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).nullish(),
+  );
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -295,6 +311,7 @@ export function createApp(deps: AppDeps) {
       sharedApp: z.string().max(100).optional(),
       listSlug: z.string().max(60).optional(),
       capturedAt: z.string().optional(),
+      here: Here,
     }).parse(req.body);
     const [seen] = await db.query(`select 1 from captures where client_id = $1`, [body.clientId]);
     if (!seen) await limit("captures");
@@ -302,7 +319,7 @@ export function createApp(deps: AppDeps) {
     const audio = files.audio?.[0];
     const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
     const result = await processCapture(
-      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req) },
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), places: capturePlaces(req) },
       {
         ...body,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
@@ -337,6 +354,7 @@ export function createApp(deps: AppDeps) {
       calendar: z.array(z.object({
         title: z.string().max(300), start: z.string().max(40), end: z.string().max(40).nullish(), allDay: z.boolean().nullish(),
       })).max(60).nullish(),
+      here: Here,
     }).parse(req.body);
     const user = res.locals.user as AuthUser;
     const key = `${user.id}:${body.clientId}`;
@@ -366,7 +384,7 @@ export function createApp(deps: AppDeps) {
     try {
       res.write(sse("start", {}));
       const result = await processCapture(
-        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req) },
+        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), places: capturePlaces(req) },
         { ...body, audio: null, images: [] },
         {
           signal: stop.signal,
@@ -903,6 +921,7 @@ export function createApp(deps: AppDeps) {
   youtubeRoutes(r, h, { db, google, googleFor: () => googleFor(db), today, now, tz });
   organizeRoutes(r, h, { db, today });
   comebackRoutes(r, h, { db, today, tz, now });
+  placeRoutes(r, h, { db, finder: deps.maps ?? null, today, tz, now, limit: mapLimit });
   closeRoutes(r, h, { db, today, timeZone: tz, now });
   yearRoutes(r, h, { db, coach: deps.yearCoach ?? null, today, timeZone: tz, now, limit: () => limit("captures") });
   boardRoutes(r, h, { db, photos: deps.photos ?? null, coach: deps.boardCoach ?? null, today, userId: () => me().id, limit: () => limit("captures") });

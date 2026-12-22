@@ -2,6 +2,7 @@ import { fetch as streamingFetch } from "expo/fetch";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 import { parseSse } from "./chatLogic";
+import { hereNow } from "./here";
 import { File } from "expo-file-system";
 import { blocksQueue, failCause, failMessage, multipartBody, type MultipartPart } from "./logic";
 import type { Connection } from "./settings";
@@ -80,7 +81,7 @@ export function setConnection(c: Connection | null) { conn = c; }
 export function getConnection() { return conn; }
 
 /** Tells the server what this app can show: own lists, people and the new kinds (older apps get starter lists only). */
-const FEATURES = { "x-lifeos-features": "organize journal" } as const;
+const FEATURES = { "x-lifeos-features": "organize journal places" } as const;
 
 /** Called when the server says this session is no longer valid (401). The root layout sends the user to sign-in. */
 let unauthorized: (() => void) | null = null;
@@ -231,12 +232,14 @@ async function captureStream(
     let res: Awaited<ReturnType<typeof streamingFetch>>;
     // Today's phone calendar, so a task-dump plan can fit around it. Never blocks sending.
     const calendar = await todaysCalendar();
+    // Where the phone is (last known, no wait), so "this is where I parked" can pin it. Kept only for a pin.
+    const here = await hereNow();
     try {
       res = await streamingFetch(c.serverUrl + "/v1/captures/stream", {
         method: "POST",
         signal: ctrl.signal,
         headers: { authorization: `Bearer ${c.token}`, "content-type": "application/json", accept: "text/event-stream", ...FEATURES },
-        body: JSON.stringify({ clientId: u.clientId, kind: u.kind, text: u.text, capturedAt: u.capturedAt, ...(calendar.length ? { calendar } : {}) }),
+        body: JSON.stringify({ clientId: u.clientId, kind: u.kind, text: u.text, capturedAt: u.capturedAt, ...(calendar.length ? { calendar } : {}), ...(here ? { here } : {}) }),
       });
     } catch (e) {
       if (on.signal.aborted) throw new StoppedError();
@@ -306,6 +309,8 @@ export const api = {
       ...(u.listSlug ? [{ name: "listSlug", value: u.listSlug }] : []),
       { name: "capturedAt", value: u.capturedAt },
     ];
+    const here = u.kind === "text" || u.kind === "voice" ? await hereNow() : null;
+    if (here) parts.push({ name: "here", value: JSON.stringify(here) });
     if (u.audioUri) parts.push({ name: "audio", filename: "voice.m4a", type: "audio/mp4", bytes: await readFile(u.audioUri, "voice recording") });
     for (const [i, uri] of (u.imageUris ?? []).entries()) {
       parts.push({ name: "images", filename: `photo-${i}.jpg`, type: "image/jpeg", bytes: await readFile(uri, "photo") });

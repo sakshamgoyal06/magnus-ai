@@ -122,6 +122,7 @@ const SAVE_ITEM = {
         },
       }),
       bring_up: nullable({ ...str, description: "Only for \"next time I see / talk to / meet <person>\" (\"agli baar Maa se baat ho\"): that person's name. The thing then comes back whenever they do; leave remind_at null." }),
+      place_id: nullable({ ...str, description: "Only when Saved places are listed: the id of the saved place this happens at (\"buy atta at DMart\" when DMart is saved). Never invent ids." }),
     },
   },
 } as const;
@@ -304,6 +305,59 @@ const JOURNAL_CANDIDATE = {
   },
 } as const;
 
+const FIND_PLACE = {
+  name: "find_place",
+  description:
+    "Look a place up on the map when they need one and it isn't in their saved places: \"where's the nearest Honda service center?\", " +
+    "\"get the car serviced\" (which service center?), \"dinner at Toit tonight\", \"a good dentist near office\". The app shows up to three matches " +
+    "under your reply and they tap the right one. Call it at most once per place, and never for a place already in Saved places (use its place_id).",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["query", "near", "for_item"],
+    properties: {
+      query: { ...str, description: "What to search, the way you'd type it into Google Maps: \"Honda service center\", \"Toit Indiranagar\", \"dentist\"." },
+      near: nullable({ ...str, description: "An area they named (\"Koramangala\", \"near office\" with office's area if known). Null searches near where they are." }),
+      for_item: nullable({ ...str, description: "What the place is for: the exact title of a save_item in this same message, or an id from the open items or related things. Null when they only asked where something is." }),
+    },
+  },
+} as const;
+
+const PIN_PLACE = {
+  name: "pin_place",
+  description:
+    "Save where they are right now under a name, when they say so: \"this is where I parked\", \"car is here\", \"this is the service center\", " +
+    "\"remember this chai stall\", \"yahan wali dukaan save karo\". The phone's position is attached by the app. Saying the same name again moves the pin " +
+    "(today's parking replaces yesterday's). Don't also save a memory item for the same thing.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["name", "note", "for_item"],
+    properties: {
+      name: { ...str, description: "Short name as they'd say it: \"Car parking\", \"Sharma service center\", \"Chai stall\"." },
+      note: nullable({ ...str, description: "Any detail they gave, in their words: \"B2 near pillar 14\"." }),
+      for_item: nullable({ ...str, description: "An item this spot belongs to: the title of a save_item in this message or an id from the open items. Usually null." }),
+    },
+  },
+} as const;
+
+/** How Magnus uses places, sent only to apps that show place cards. */
+export function describePlacesBlock(p: NonNullable<BrainInput["places"]>): string {
+  const out = [
+    "Places (this app shows maps):",
+    p.lines.length ? "Saved places (id | name | kind | address | note | distance | saved on):" : "No saved places yet.",
+    ...p.lines,
+    "- A thing that happens at a saved place gets that place_id on save_item. \"Where did I park?\" and \"that service center?\" are answered from Saved places (name, note, when saved); the app shows a Take me there button.",
+    p.here
+      ? "- \"This is where I parked\", \"car is here\", \"remember this place\": pin_place. The phone sent where it is."
+      : "- \"This is where I parked\": still call pin_place; the phone didn't send where it is, so the card asks them to tap Pin where I am. Say so in a few words.",
+    p.canSearch
+      ? "- When a to-do needs a place they haven't saved and the place matters (a service center, a restaurant, a doctor, a shop for something specific), or they ask where something is, call find_place. Say briefly that the matches are below to pick from; never name places, addresses, ratings or distances yourself, you don't know them. Don't search for everyday errands that need no particular place (\"buy milk\")."
+      : "- Map search is not set up yet: if they ask where a place is, say you can't look places up yet; they can pin a place by standing there.",
+  ];
+  return out.join("\n");
+}
+
 export const CAPTURE_TOOLS = [SAVE_ITEM, UPDATE_ITEM, SET_MODE, LOG_SPEND, EDIT_SPEND];
 /** With the organize context: moving, people and journal candidates too. */
 export const ORGANIZE_TOOLS = [...CAPTURE_TOOLS, MOVE_ITEM, TAG_PEOPLE, REMEMBER_PERSON, JOURNAL_CANDIDATE];
@@ -312,13 +366,14 @@ export const ORGANIZE_TOOLS = [...CAPTURE_TOOLS, MOVE_ITEM, TAG_PEOPLE, REMEMBER
 const ORGANIZE = `Organizing (this app knows your lists, people and fixes):
 - Whatever they dump, at any time, gets filed in the right shape. Talk-first still holds for the reply, but any concrete thing inside a chatty message (a film to watch, a fact to remember, something to do) is filed alongside it.
 - Kinds beyond the usual: memory (a fact to recall later: "car is at B2-14", "Rohan's son is Aarav", "mom's wifi is on the router sticker"; put the person in people with role about), principle (a rule or belief they live by: "never decide big things tired"), question (an open question to think over: "should we move to Bangalore?"). Never store card numbers, PINs or passwords: say you won't keep those, kindly, and suggest where it already lives.
-- Lists: use a slug from Lists. Choose by each list's description. If they name a list that doesn't exist ("add to my Goa list"), use new_list (only when allowed below). Never make a list they didn't name.
+- Lists: use a slug from Lists. Choose by each list's description. If they name a list that doesn't exist ("add to my Goa list"), use new_list (only when allowed below). Never make a list they didn't name. A loose name for a list they have is that list: "cook list", "recipes", "khana" mean food; "movies", "films to see" mean watch.
 - Match before you make: if one of the related things or open items is the same thing, don't save it again. Use update_item or tag_people on it ("watched it" is update_item done; "she wants it too" is tag_people wants).
 - People: name them in people with the right role. Use the known people list; "she", "wife", "biwi", "maa" mean the known person with that relation or alias. Watching or going together means role with on the plan and role seen once done. When they tell you who someone is, call remember_person.
 - Every save_item gets a confidence and, under 0.9, one or two alternatives. Be honest: a bare title like "Dune" could be a book or a film; pick by what's on their lists and give the other as an alternative.
 - Every todo, follow_up, waiting_on and reminder gets a when, so nothing is left with no way back. If they didn't say one, pick a sensible one and set when_guessed true: tonight (today) for a quick thing on the phone, tomorrow for work, the coming Saturday for errands and things at home, 3 days out to check on a follow_up or waiting_on.
 - "Done", "paid", "booked", "sent" about something in the open items is update_item on that item, not a new save. "I've booked Roxie for the 19th" finishes the "book Roxie" todo (and can save the event too).
-- Corrections: "no, that's for X", "that was a book" is move_item on the thing you just filed (from the open items list).
+- Corrections: "no, that's for X", "that was a book", "make it a reminder" is move_item on the thing you just filed (from the open items list), and nothing else: don't also update, finish or re-save it.
+- A fact about a person ("Rohan's son is Aarav, he turns 5 in March") is one save_item memory with them in people (role about). Call remember_person only when they say who someone is to them (relation, nickname), their birthday, or their tastes.
 - Recent fixes show how they want things filed. Follow them.
 - Questions like "where did I park?", "what did I want to gift Aman?", "that biryani place in Goa?": answer from the related things in the context, briefly, quoting their words. If nothing matches, say you don't have it.
 - A feeling or reflection they share while talking is a journal_candidate, never a moment, unless they ask you to note it. When the whole message is them telling you how their day went (a day write-up, a diary entry), it is one journal_candidate with whole_entry true; still talk back as usual.`;
@@ -342,7 +397,7 @@ Filing rules:
 - Poetry: a line like "poem line: ..." is a list_item on the poetry list with the line in original_text, filed under the best matching known seed, or a new seed name if none fits.
 - Todos, follow-ups and waiting-ons get fit too: minutes (a realistic guess), energy, needs, and vague with a first_step when there is no clear finished state. This is what lets "What now?" pick the right thing later without asking them.
 - Joy lists: films and shows go to watch, songs and music to learn to songs, books and articles to read, places to travel, dishes and restaurants to food, things to buy someday to wishlist. Fill fit from what you know (runtime, energy, home or out, cost, tags).
-- Dates and times are in their time zone. "kal" means tomorrow, "parso" the day after. A reminder needs remind_at. "Every morning / roz / har Monday" is ONE reminder with repeat (and remind_at the first time), never several items. "Next time I see X" is one todo with bring_up. A todo with a day gets due_date. If a date is ambiguous, pick the nearer one; they can edit it.
+- Dates and times are in their time zone. "kal" means tomorrow, "parso" the day after. A reminder needs remind_at. "Remind me to…" is always a reminder, never a todo, even with no time said or with a deadline ("by 9" means remind_at 9): if no time was said, pick a sensible one and set when_guessed. "Every morning / roz / har Monday" is ONE reminder with repeat (and remind_at the first time), never several items. "Next time I see X" is one todo with bring_up. A todo with a day gets due_date. If a date is ambiguous, pick the nearer one; they can edit it.
 - A photo: read it. A book cover is a read item, a poster is a watch item, a receipt or note becomes todos or shopping. Any other photo: talk about it.
 - A shared link: use the URL and app to choose the list. Put the URL in url.
 - To change something they already have (finish, pause, progress, drop), use update_item with an id from the open items list. Never invent ids.
@@ -499,8 +554,12 @@ export class ClaudeBrain implements Brain {
           : input.coach === "quick" ? [{ type: "text" as const, text: COACH_QUICK }] : []),
         ...(input.coach === "start" || input.coach === "continue" ? [{ type: "text" as const, text: describePlate(input.plate ?? []) }] : []),
         ...(input.load ? [{ type: "text" as const, text: describeLoad(input.load) }] : []),
+        ...(input.places ? [{ type: "text" as const, text: describePlacesBlock(input.places) }] : []),
       ],
-      tools: input.organize ? ORGANIZE_TOOLS : CAPTURE_TOOLS,
+      tools: [
+        ...(input.organize ? ORGANIZE_TOOLS : CAPTURE_TOOLS),
+        ...(input.places ? [PIN_PLACE, ...(input.places.canSearch ? [FIND_PLACE] : [])] : []),
+      ],
       tool_choice: { type: "auto" },
       messages: [
         // Earlier turns as a real conversation, so a follow-up ("and what about Friday?") makes sense.

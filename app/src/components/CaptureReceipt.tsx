@@ -36,7 +36,7 @@ export function CaptureReceipt({ clientId, onClose }: { clientId: string; onClos
 
   const openChat = () => { onClose(); router.navigate("/chat"); };
   const one = cards.length === 1 ? cards[0]! : null;
-  const item = one && "item" in one ? one.item : null;
+  const item = one && "item" in one ? one.item ?? null : null;
 
   let line: string;
   if (failed) line = "Didn't go through. Open Chat to try again.";

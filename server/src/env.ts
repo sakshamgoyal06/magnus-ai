@@ -21,6 +21,8 @@ const schema = z.object({
   LIFEOS_MODEL_FAST: z.string().default("claude-haiku-5-5"),
   LIFEOS_MODEL_SMART: z.string().default("claude-sonnet-5-5"),
   LIFEOS_CAPTURE_EFFORT: z.enum(["low", "medium", "high"]).default("low"),
+  /** Haiku (the everyday chat tier) answers without thinking first: about 3x fewer tokens to wait for. "adaptive" turns it back on. */
+  LIFEOS_FAST_THINKING: z.enum(["off", "adaptive"]).default("off"),
   LIFEOS_TZ: z.string().default("Asia/Kolkata"),
   // Goal check: how many days between Magnus's reviews of goals vs. what actually happened. 0 turns it off.
   LIFEOS_REVIEW_EVERY_DAYS: z.coerce.number().int().min(0).max(30).default(3),
@@ -34,6 +36,10 @@ const schema = z.object({
   LIFEOS_SUPABASE_SERVICE_KEY: z.string().optional(),
   // Places: Google Maps Platform key for Places API (New) and Routes API, restricted to those two APIs.
   GOOGLE_MAPS_SERVER_KEY: z.string().optional(),
+  // Magnus Health link: a read-only `lifeos` token from the health app (You › Health Connect › Link LifeOS).
+  // Set, LifeOS reads the owner's 7-day health summary every 30 minutes. Never the health database.
+  HEALTH_APP_TOKEN: z.string().startsWith("mgt_", "HEALTH_APP_TOKEN is the health app's LifeOS token (mgt_…)").optional(),
+  HEALTH_APP_URL: z.string().url().default("https://crewai-production-c221.up.railway.app"),
   PORT: z.coerce.number().default(8080),
 });
 

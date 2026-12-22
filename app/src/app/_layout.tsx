@@ -181,6 +181,7 @@ function App() {
         <Stack.Screen name="spend/[id]" />
         <Stack.Screen name="spend-email/[id]" />
         <Stack.Screen name="letter" />
+        <Stack.Screen name="sort" />
         <Stack.Screen name="admin" />
         <Stack.Screen name="profile" />
         <Stack.Screen name="auth" options={{ animation: "none" }} />

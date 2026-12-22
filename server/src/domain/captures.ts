@@ -212,22 +212,32 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     }
   }
 
-  const mode = await activeMode(db, today);
-  // Match before make: only the open items closest to these words, not every open item.
-  const openItems = await closestOpen(db, words, today, deps.timeZone);
-  const seeds = await db.query<{ title: string }>(
-    `select title from items where list = 'poetry' and parent_id is null and deleted_at is null order by updated_at desc limit 40`,
-  );
-
+  // Everything Magnus reads before answering, fetched together: these reads are independent, and on
+  // the server they share the request's connection and are pipelined, so they cost about one round
+  // trip to the database instead of one each.
   // A shared link: read what it is (title, caption) so Magnus files the thing, not the URL.
-  const preview = input.sharedUrl && deps.preview ? await deps.preview(input.sharedUrl).catch(() => null) : null;
-  const chosen = input.listSlug ? await findList(db, input.listSlug) : null;
-  const organizeWords = [words, preview?.title, preview?.caption].filter(Boolean).join("\n") || null;
-  const organize = deps.organize ? await organizeContext(db, organizeWords, { canCreateLists: true }) : null;
-  // Ask: a question gets everything else that matches too (people, journal, money, earlier chat).
-  const recall = looksLikeQuestion(words)
-    ? describeRecall(await askEverything(db, words!, { limit: 6 }).catch(() => null) ?? EMPTY_ASK, { includeItems: !organize })
-    : null;
+  const previewAndOrganize = (async () => {
+    const preview = input.sharedUrl && deps.preview ? await deps.preview(input.sharedUrl).catch(() => null) : null;
+    const organizeWords = [words, preview?.title, preview?.caption].filter(Boolean).join("\n") || null;
+    const organize = deps.organize ? await organizeContext(db, organizeWords, { canCreateLists: true }) : null;
+    return { preview, organize };
+  })();
+  const [mode, openItems, seeds, chosen, { preview, organize }, recallRows, mood, context, money] = await Promise.all([
+    activeMode(db, today),
+    // Match before make: only the open items closest to these words, not every open item.
+    closestOpen(db, words, today, deps.timeZone),
+    db.query<{ title: string }>(
+      `select title from items where list = 'poetry' and parent_id is null and deleted_at is null order by updated_at desc limit 40`,
+    ),
+    input.listSlug ? findList(db, input.listSlug) : Promise.resolve(null),
+    previewAndOrganize,
+    // Ask: a question gets everything else that matches too (people, journal, money, earlier chat).
+    looksLikeQuestion(words) ? askEverything(db, words!, { limit: 6 }).catch(() => null) : Promise.resolve(undefined),
+    todayMood(db, today),
+    chatContext(db, { today, timeZone: deps.timeZone, excludeCaptureId: capture.id }),
+    moneyContext(db, today, deps.timeZone).catch(() => null),
+  ]);
+  const recall = recallRows === undefined ? null : describeRecall(recallRows ?? EMPTY_ASK, { includeItems: !organize });
 
   // Coaching a task dump: the dump itself asks everything first; the next messages finish the plan.
   // 4+ things (or "talk me through my day") start a coaching; 2-3 things get a quick version that saves at once.
@@ -258,10 +268,10 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       activeMode: mode ? `${MODE_RULES[mode.kind].label} until ${mode.ends_on}` : null,
       openItems,
       poemSeeds: seeds.map((s) => s.title),
-      mood: await todayMood(db, today),
+      mood,
       via: input.kind,
-      context: await chatContext(db, { today, timeZone: deps.timeZone, excludeCaptureId: capture.id }),
-      money: await moneyContext(db, today, deps.timeZone).catch(() => null),
+      context,
+      money,
       organize,
       recall,
       stream: stream ?? null,

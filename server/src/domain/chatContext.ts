@@ -2,6 +2,7 @@ import type { Db } from "../db/db.js";
 import { latestReview } from "./goalReview.js";
 import { openBringUps } from "./comebacks.js";
 import { describeProfile, listProfile, type ProfileNote } from "./profile.js";
+import { describeHealth, readHealthSummary } from "./health.js";
 import { addDays, localDate } from "./time.js";
 
 /**
@@ -34,19 +35,53 @@ export interface ChatContext {
   name?: string | null;
   /** "Next time I see X" things still open, so Magnus can mention them when X comes up. */
   bringUps?: { person: string; title: string }[];
+  /** Their Magnus Health app's last 7 days as a few lines (health.ts), when the link is set up. */
+  health?: string | null;
 }
 
 const TURN_HOURS = 24;
 const MAX_TURNS = 8;
 
 export async function chatContext(db: Db, opts: { today: string; timeZone: string; excludeCaptureId?: string }): Promise<ChatContext> {
-  const caps = await db.query<{ text: string | null; transcript: string | null; shared_url: string | null; reply: string | null; cards: { kind: string; item?: { type: string; title: string }; spend?: { amount: number; merchant: string | null }; outcome?: string }[] | null }>(
+  // Every read here is independent, so they go out together: on the server they share one
+  // connection and are pipelined, which costs one round trip to the database instead of a dozen.
+  const [caps, journal, threads, rows, goalRows, last, seasons, mes, bringUpRows, profile] = await Promise.all([
+  db.query<{ text: string | null; transcript: string | null; shared_url: string | null; reply: string | null; cards: { kind: string; item?: { type: string; title: string }; spend?: { amount: number; merchant: string | null }; outcome?: string }[] | null }>(
     `select text, transcript, shared_url, reply, result -> 'cards' as cards from captures
      where status = 'processed' and undone_at is null and captured_at > now() - ($1 || ' hours')::interval
        and ($2::uuid is null or id <> $2::uuid)
      order by captured_at desc limit $3`,
     [String(TURN_HOURS), opts.excludeCaptureId ?? null, MAX_TURNS],
-  );
+  ),
+  db.query<{ day: string; summary: string; mood: number | null }>(
+    `select entry_date::text as day, coalesce(summary, left(coalesce(original_text, transcript), 240)) as summary, mood
+     from journal_entries where entry_date >= $1::date and kind <> 'mood'
+       and coalesce(summary, original_text, transcript) is not null
+     order by captured_at desc limit 6`,
+    [addDays(opts.today, -7)],
+  ),
+  db.query<{ title: string; kind: string; status: string; days: number }>(
+    `select title, kind, status, ($1::date - first_seen)::int as days from journal_threads
+     where merged_into is null and status <> 'solved' order by last_seen desc limit 6`,
+    [opts.today],
+  ),
+  db.query<{ at: string | null; due_date: string | null; type: string; title: string }>(
+    `select coalesce(event_start, remind_at) as at, due_date, type, title
+     from items where deleted_at is null and status in ('active','doing')
+       and (coalesce(event_start, remind_at) between $1::date - interval '1 day' and $2::date + interval '1 day'
+            or due_date between $1::date and $2::date)
+     order by coalesce(event_start, remind_at, due_date::timestamptz) limit 20`,
+    [opts.today, addDays(opts.today, 7)],
+  ),
+  db.query<{ id: string; pillar: string; title: string; status: string; why: string | null; measure: string | null }>(
+    `select id, pillar, title, status, why, measure from goals where status in ('focus','waiting') order by (status = 'focus') desc, updated_at desc limit 8`,
+  ),
+  latestReview(db),
+  db.query<{ north_star: string | null }>(`select north_star from seasons order by created_at desc limit 1`),
+  db.query<{ name: string | null }>(`select name from users where id = lifeos_uid()`),
+  openBringUps(db),
+  listProfile(db),
+  ]);
   const turns = caps.reverse().map((c) => {
     const said = [c.text, c.transcript, c.shared_url].filter(Boolean).join("\n") || "(a photo)";
     const filed = (c.cards ?? []).map((k) =>
@@ -56,37 +91,12 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
     return { said: said.slice(0, 1500), answered: answered.slice(0, 1500) };
   });
 
-  const journal = await db.query<{ day: string; summary: string; mood: number | null }>(
-    `select entry_date::text as day, coalesce(summary, left(coalesce(original_text, transcript), 240)) as summary, mood
-     from journal_entries where entry_date >= $1::date and kind <> 'mood'
-       and coalesce(summary, original_text, transcript) is not null
-     order by captured_at desc limit 6`,
-    [addDays(opts.today, -7)],
-  );
-
-  const threads = await db.query<{ title: string; kind: string; status: string; days: number }>(
-    `select title, kind, status, ($1::date - first_seen)::int as days from journal_threads
-     where merged_into is null and status <> 'solved' order by last_seen desc limit 6`,
-    [opts.today],
-  );
-
-  const rows = await db.query<{ at: string | null; due_date: string | null; type: string; title: string }>(
-    `select coalesce(event_start, remind_at) as at, due_date, type, title
-     from items where deleted_at is null and status in ('active','doing')
-       and (coalesce(event_start, remind_at) between $1::date - interval '1 day' and $2::date + interval '1 day'
-            or due_date between $1::date and $2::date)
-     order by coalesce(event_start, remind_at, due_date::timestamptz) limit 20`,
-    [opts.today, addDays(opts.today, 7)],
-  );
   const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: opts.timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
   const upcoming = rows
     .filter((r) => !r.at || (localDate(new Date(r.at), opts.timeZone) >= opts.today && localDate(new Date(r.at), opts.timeZone) <= addDays(opts.today, 7)))
     .slice(0, 15)
     .map((r) => ({ when: r.at ? fmt.format(new Date(r.at)) : `${r.due_date} (due)`, type: r.type, title: r.title }));
 
-  const goalRows = await db.query<{ id: string; pillar: string; title: string; status: string; why: string | null; measure: string | null }>(
-    `select id, pillar, title, status, why, measure from goals where status in ('focus','waiting') order by (status = 'focus') desc, updated_at desc limit 8`,
-  );
   const stepRows = goalRows.length
     ? await db.query<{ goal_id: string; title: string; due_date: string | null }>(
         `select goal_id, title, due_date::text from items where deleted_at is null and status in ('active','doing')
@@ -98,13 +108,14 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
     ...g,
     steps: stepRows.filter((s) => s.goal_id === g.id).slice(0, 4).map((s) => `${s.title}${s.due_date ? ` (due ${s.due_date})` : ""}`),
   }));
-  const last = await latestReview(db);
   const review = last && last.run_on >= addDays(opts.today, -4) ? { run_on: last.run_on, text: last.text.slice(0, 2000) } : null;
-  const [season] = await db.query<{ north_star: string | null }>(`select north_star from seasons order by created_at desc limit 1`);
-
-  const [me] = await db.query<{ name: string | null }>(`select name from users where id = lifeos_uid()`);
-  const bringUps = (await openBringUps(db)).map((b) => ({ person: b.person, title: b.title }));
-  return { name: me?.name ?? null, bringUps, turns, journal, threads, upcoming, goals, review, northStar: season?.north_star ?? null, profile: await listProfile(db) };
+  const [season] = seasons;
+  const [me] = mes;
+  const bringUps = bringUpRows.map((b) => ({ person: b.person, title: b.title }));
+  // health_link.sql not run yet, or no copy: just no health lines.
+  const h = await readHealthSummary(db).catch(() => null);
+  const health = h ? describeHealth(h.summary, h.fetchedAt) : null;
+  return { name: me?.name ?? null, bringUps, health, turns, journal, threads, upcoming, goals, review, northStar: season?.north_star ?? null, profile };
 }
 
 /** The context as plain lines for the system prompt. Empty sections are left out. */
@@ -125,6 +136,7 @@ export function describeContext(c: ChatContext): string {
     out.push("To bring up next time they see or talk to someone (if they mention that person, remind them in a line):",
       ...c.bringUps.slice(0, 12).map((b) => `- ${b.person}: ${b.title}`));
   }
+  if (c.health) out.push(c.health);
   if (c.upcoming.length) out.push("Coming up (next 7 days):", ...c.upcoming.map((u) => `- ${u.when} · ${u.type} · ${u.title}`));
   if (c.threads.length) {
     out.push("On their mind (from the journal):", ...c.threads.map((t) => `- ${t.title} (${t.kind}, ${t.status}, ${t.days} days)`));

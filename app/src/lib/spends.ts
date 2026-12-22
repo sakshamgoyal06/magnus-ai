@@ -43,6 +43,22 @@ export interface SpendDetail { spend: Spend; evidence: Evidence[]; duplicateOf: 
 export interface SpendMonth {
   month: string; spent: number; received: number; byCategory: { category: SpendCategory; amount: number }[];
   spends: Spend[]; trend: { month: string; spent: number }[]; lastSync: string | null;
+  gmail?: GmailState; insights?: MonthInsights;
+}
+export interface UnknownGroup {
+  key: string | null; merchant: string | null; count: number; amount: number; spends: Spend[];
+  suggestion: { category: SpendCategory; kind: string; reason: string } | null;
+}
+export interface UnknownList { groups: UnknownGroup[]; unread: number; total: number }
+/** Is Gmail feeding Money: "reconnect" when Google ended the sign-in. */
+export interface GmailState { state: "ok" | "reconnect" | "off"; readAt: string | null }
+export interface MonthInsights {
+  usual: number | null; categoryUsual: Record<string, number>;
+  top: { id: string; merchant: string | null; amount: number; category: SpendCategory; spent_at: string }[];
+  payees: { merchant: string; count: number; amount: number; category: SpendCategory }[];
+  /** Spend id → why it stands out ("big", "8× your usual eating out"). */
+  flags: Record<string, string>;
+  unknown: { count: number; amount: number }; unread: number; possibleDuplicates: number; moved: number;
 }
 export type GmailMode = "auto" | "tap";
 export interface MoneySummary {
@@ -99,6 +115,11 @@ export const spendsApi = {
     amount: number; merchant?: string | null; reason?: string | null; notes?: string | null; category?: SpendCategory | null;
     spentOn?: string | null; paidVia?: PaidVia | null; myShare?: number | null; splitWith?: string | null; essential?: boolean | null;
   }) => changed(request<LogResult>("/v1/spends", { method: "POST", json: b })),
+  unknown: () => request<UnknownList>("/v1/spends/unknown"),
+  sort: (b: { ids: string[]; category?: SpendCategory; notSpending?: true; remove?: true; essential?: boolean | null; reason?: string | null; always?: boolean }) =>
+    changed(request<{ sorted: number; before: { id: string; category: SpendCategory; deleted: boolean }[]; ruleUndo?: RuleUndo }>("/v1/spends/sort", { method: "POST", json: b })),
+  claudeSort: () => changed(request<{ read: number; added: number; filed: number; suggested: number; removed: number; failed: number }>(
+    "/v1/spends/claude-sort", { method: "POST", json: {}, timeoutMs: 180_000 })),
   edit: (id: string, b: SpendPatch) => changed(request<{ spend: Spend; alsoMoved: number; ruleUndo?: RuleUndo }>(`/v1/spends/${id}`, { method: "PATCH", json: b })),
   remove: (id: string) => changed(request<Spend>(`/v1/spends/${id}`, { method: "DELETE" })),
   restore: (id: string) => changed(request<Spend>(`/v1/spends/${id}/restore`, { method: "POST", json: {} })),

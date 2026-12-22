@@ -61,7 +61,7 @@ const app = createApp({
   reviewEveryDays: env.LIFEOS_REVIEW_EVERY_DAYS,
   db,
   brain: new RoutedBrain({
-    fast: new ClaudeBrain({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: env.LIFEOS_CAPTURE_EFFORT }),
+    fast: new ClaudeBrain({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: env.LIFEOS_CAPTURE_EFFORT, thinking: env.LIFEOS_FAST_THINKING }),
     smart: new ClaudeBrain({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_SMART, effort: env.LIFEOS_CAPTURE_EFFORT }),
   }),
   journaler,
@@ -76,8 +76,10 @@ const app = createApp({
   timeZone: env.LIFEOS_TZ,
 });
 
-// Per-user jobs (resume triggers, Sunday journal note, goal check, hourly Gmail spends), checked every 10 minutes.
-const tick = () => runAllJobs(db, { journaler, google, mail, reviewer, reviewEveryDays: env.LIFEOS_REVIEW_EVERY_DAYS, whatNow }).catch((e) => console.error("jobs failed", e));
+// Per-user jobs (resume triggers, Sunday journal note, goal check, hourly Gmail spends, the health app
+// summary every 30 minutes), checked every 10 minutes.
+const health = env.HEALTH_APP_TOKEN ? { cfg: { url: env.HEALTH_APP_URL, token: env.HEALTH_APP_TOKEN } } : null;
+const tick = () => runAllJobs(db, { journaler, google, mail, reviewer, reviewEveryDays: env.LIFEOS_REVIEW_EVERY_DAYS, whatNow, health }).catch((e) => console.error("jobs failed", e));
 setInterval(tick, 10 * 60_000);
 void tick();
 

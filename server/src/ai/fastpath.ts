@@ -29,6 +29,9 @@ const BUY = /^(?:buy|get|shopping\s*[:\-–])\s+(.{1,200})$/i;
 // Words that mean the capture carries more than a plain add: leave it to the model.
 const RISKY = /\b(every|daily|weekly|roz|rozana|har|next\s+time|agli\s+baar|remind|reminder|tomorrow|today|tonight|kal|aaj|parso|baje|at\s+\d|\d\s*(am|pm)|on\s+(mon|tue|wed|thu|fri|sat|sun)|next\s+week|by\s+\w+day|with\s+|ke\s+saath|for\s+\w+|done|finished|started|paused|page|chapter|episode|sick|away|crunch|mood|call|meet)\b/i;
 
+// Two things in one add ("add X and Y to watch", "X, Y to songs"): the model splits them; code would keep one title.
+const JOINED = /,|&|\s(and|aur|plus)\s/i;
+
 const clean = (s: string) => s.trim().replace(/^["“'‘]|["”'’]$/g, "").replace(/[.!]+$/, "").trim();
 
 function listItem(title: string, list: ListName, words: string): SaveItem {
@@ -74,7 +77,7 @@ export function fastPath(input: Pick<BrainInput, "text" | "images" | "sharedUrl"
       slug = c ? customList(c[1]!, own) : null;
       title = c && slug ? clean(c[2]!) : null;
     }
-    if (slug && title && !RISKY.test(title)) {
+    if (slug && title && !RISKY.test(title) && !JOINED.test(title)) {
       return { actions: [{ tool: "save_item", input: { ...listItem(title, slug, words), type: "list_item", pillar: null } }], reply: null, invalid: 0, model: "code" };
     }
   }
@@ -83,14 +86,14 @@ export function fastPath(input: Pick<BrainInput, "text" | "images" | "sharedUrl"
   if (m) {
     const title = clean(m[1]!);
     const list = LIST_WORDS[m[2]!.toLowerCase().replace(/\s+/g, " ")];
-    if (!list || !title || RISKY.test(title)) return null;
+    if (!list || !title || RISKY.test(title) || JOINED.test(title)) return null;
     return { actions: [{ tool: "save_item", input: listItem(title, list, words) }], reply: null, invalid: 0, model: "code" };
   }
   m = words.match(PREFIX);
   if (m) {
     const list = LIST_WORDS[m[1]!.toLowerCase().replace(/\s+/g, " ")];
     const title = clean(m[2]!);
-    if (!list || !title || RISKY.test(title)) return null;
+    if (!list || !title || RISKY.test(title) || JOINED.test(title)) return null;
     return { actions: [{ tool: "save_item", input: listItem(title, list, words) }], reply: null, invalid: 0, model: "code" };
   }
   m = words.match(BUY);

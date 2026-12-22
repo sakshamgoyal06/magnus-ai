@@ -3,7 +3,7 @@ import type { ScopedDb } from "../db/db.js";
 import { createTestDb } from "../db/testDb.js";
 import { runUserJobs } from "../jobs.js";
 import { chatContext, describeContext } from "./chatContext.js";
-import { describeHealth, fetchHealthSummary, healthDue, readHealthSummary, syncHealth, type FetchFn, type HealthSummary } from "./health.js";
+import { describeHealth, fetchHealthSummary, healthDue, healthToken, readHealthSummary, syncHealth, type FetchFn, type HealthSummary } from "./health.js";
 
 const TODAY = "2026-12-21";
 const cfg = { url: "https://health.example/", token: "mgt_test" };
@@ -115,15 +115,27 @@ describe("health app link", () => {
     expect(describeContext(c)).toContain("From their Magnus Health app");
   });
 
-  it("syncs for the owner from the jobs, and a health app outage doesn't stop them", async () => {
-    let calls = 0;
-    const fetchFn: FetchFn = async () => { calls++; return { ok: false, status: 503, json: async () => ({}) }; };
-    const u = { id: db.userId, time_zone: "Asia/Kolkata", is_owner: true };
-    const deps = { journaler: null as never, google: null, mail: null, health: { cfg, fetchFn } };
+  it("syncs with each person's own token, the owner's env token as fallback, and skips people without one", async () => {
+    const seen: string[] = [];
+    const fetchFn: FetchFn = async (_url, init) => { seen.push(init?.headers?.authorization ?? ""); return { ok: false, status: 503, json: async () => ({}) }; };
+    const u = { id: db.userId, time_zone: "Asia/Kolkata", is_owner: false };
+    const deps = { journaler: null as never, google: null, mail: null, health: { url: cfg.url, ownerToken: "mgt_owner", fetchFn } };
+    // No token, not the owner: nothing.
     await runUserJobs(db.root, u, deps, new Date("2026-12-21T06:00:00Z"));
-    expect(calls).toBe(1);
-    // Not the owner: no call.
-    await runUserJobs(db.root, { ...u, is_owner: false }, deps, new Date("2026-12-21T07:00:00Z"));
-    expect(calls).toBe(1);
+    expect(seen).toEqual([]);
+    // The owner without their own token: the env token.
+    await runUserJobs(db.root, { ...u, is_owner: true }, deps, new Date("2026-12-21T06:00:00Z"));
+    expect(seen).toEqual(["Bearer mgt_owner"]);
+    // Their own token wins, after the 30-minute wait (a failed try waits too).
+    await db.query(`update health_summaries set token = 'mgt_mine'`);
+    await runUserJobs(db.root, u, deps, new Date("2026-12-21T06:10:00Z"));
+    expect(seen).toHaveLength(1);
+    await runUserJobs(db.root, u, deps, new Date(Date.now() + 31 * 60_000));
+    expect(seen).toEqual(["Bearer mgt_owner", "Bearer mgt_mine"]);
+    expect(await healthToken(db)).toBe("mgt_mine");
+  });
+
+  it("only takes a health app token", async () => {
+    await expect(db.query(`insert into health_summaries (token) values ('not-a-token')`)).rejects.toThrow();
   });
 });

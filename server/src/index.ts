@@ -78,7 +78,8 @@ const app = createApp({
 
 // Per-user jobs (resume triggers, Sunday journal note, goal check, hourly Gmail spends, the health app
 // summary every 30 minutes), checked every 10 minutes.
-const health = env.HEALTH_APP_TOKEN ? { cfg: { url: env.HEALTH_APP_URL, token: env.HEALTH_APP_TOKEN } } : null;
+// Each person's token is on their health_summaries row; HEALTH_APP_TOKEN is the owner's fallback.
+const health = { url: env.HEALTH_APP_URL, ownerToken: env.HEALTH_APP_TOKEN ?? null };
 const tick = () => runAllJobs(db, { journaler, google, mail, reviewer, reviewEveryDays: env.LIFEOS_REVIEW_EVERY_DAYS, whatNow, health }).catch((e) => console.error("jobs failed", e));
 setInterval(tick, 10 * 60_000);
 void tick();

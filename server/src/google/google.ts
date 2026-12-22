@@ -33,6 +33,8 @@ export interface GoogleConfig {
 
 type Fetch = typeof fetch;
 
+const RECONNECT = "Google sign-in has expired or was removed. Reconnect Google in Settings.";
+
 export class GoogleError extends Error {
   constructor(message: string, public status = 409) { super(message); }
 }
@@ -60,13 +62,18 @@ export class Google {
   get redirectUri() { return `${this.cfg.publicUrl.replace(/\/$/, "")}/google/callback`; }
 
   async status() {
-    const [a] = await this.db.query<{ email: string | null; scopes: string[]; connected_at: string }>(
-      `select email, scopes, connected_at from google_account where user_id = lifeos_uid()`,
+    const [a] = await this.db.query<{ email: string | null; scopes: string[]; connected_at: string; needs_reconnect_at: string | null; gmail_read_at: string | null }>(
+      `select email, scopes, connected_at, needs_reconnect_at, gmail_read_at from google_account where user_id = lifeos_uid()`,
     );
-    const has = (f: Feature) => !!a && FEATURE_SCOPES[f].every((s) => a.scopes.includes(s));
+    // A sign-in Google turned down still shows (and keeps its settings) but no feature works until reconnected.
+    const live = !!a && !a.needs_reconnect_at;
+    const has = (f: Feature) => live && FEATURE_SCOPES[f].every((s) => a!.scopes.includes(s));
     return {
       configured: true,
-      connected: !!a,
+      connected: live,
+      needsReconnect: !!a?.needs_reconnect_at,
+      needsReconnectSince: a?.needs_reconnect_at ?? null,
+      gmailReadAt: a?.gmail_read_at ?? null,
       email: a?.email ?? null,
       connectedAt: a?.connected_at ?? null,
       features: Object.fromEntries(FEATURES.map((f) => [f, has(f)])) as Record<Feature, boolean>,
@@ -139,7 +146,7 @@ export class Google {
        values ($1, $2, $3, $4, now() + make_interval(secs => $5))
        on conflict (user_id) do update set email = coalesce(excluded.email, google_account.email), scopes = excluded.scopes,
          refresh_token_enc = excluded.refresh_token_enc, access_token_enc = excluded.access_token_enc,
-         access_expires_at = excluded.access_expires_at, updated_at = now()`,
+         access_expires_at = excluded.access_expires_at, needs_reconnect_at = null, updated_at = now()`,
       [email, all, refresh, seal(this.key, tok.access_token), Math.max(0, (tok.expires_in ?? 3600) - 60)],
     );
   }
@@ -166,13 +173,19 @@ export class Google {
     await this.db.query(`delete from google_resources where user_id = lifeos_uid()`);
   }
 
+  /** Gmail was just read for spends (for "last read 14 min ago" and the quiet-inbox check). */
+  async markGmailRead() {
+    await this.db.query(`update google_account set gmail_read_at = now() where user_id = lifeos_uid()`);
+  }
+
   /** A fresh access token, refreshed when it's about to expire. */
   async accessToken(need: Feature): Promise<string> {
-    const [a] = await this.db.query<{ scopes: string[]; refresh_token_enc: string; access_token_enc: string | null; fresh: boolean }>(
-      `select scopes, refresh_token_enc, access_token_enc, coalesce(access_expires_at > now(), false) as fresh
+    const [a] = await this.db.query<{ scopes: string[]; refresh_token_enc: string; access_token_enc: string | null; fresh: boolean; needs_reconnect_at: string | null }>(
+      `select scopes, refresh_token_enc, access_token_enc, coalesce(access_expires_at > now(), false) as fresh, needs_reconnect_at
        from google_account where user_id = lifeos_uid()`,
     );
     if (!a) throw new GoogleError("Google isn't connected. Connect it in Settings.");
+    if (a.needs_reconnect_at) throw new GoogleError(RECONNECT);
     if (!FEATURE_SCOPES[need].every((s) => a.scopes.includes(s))) {
       throw new GoogleError(`Allow ${need} for Google in Settings first.`);
     }
@@ -196,9 +209,11 @@ export class Google {
       access_token?: string; refresh_token?: string; expires_in?: number; scope?: string; id_token?: string; error?: string;
     };
     if (!res.ok || !body.access_token) {
-      if (body.error === "invalid_grant") {
-        await this.db.query(`delete from google_account where user_id = lifeos_uid()`);
-        throw new GoogleError("Google sign-in has expired or was removed. Connect Google again in Settings.");
+      if (body.error === "invalid_grant" && params.grant_type === "refresh_token") {
+        // Keep the connection and its settings; mark it so the app asks for a reconnect (one tap) instead
+        // of Gmail quietly stopping. Reconnecting clears the mark.
+        await this.db.query(`update google_account set needs_reconnect_at = coalesce(needs_reconnect_at, now()) where user_id = lifeos_uid()`);
+        throw new GoogleError(RECONNECT);
       }
       throw new GoogleError(`Google sign-in failed (${body.error ?? res.status})`, 502);
     }

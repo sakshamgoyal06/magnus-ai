@@ -41,6 +41,69 @@ export interface ParsedSpend {
   account: string | null;
   /** The words around the amount: what kind of payment it was is read from these, not from the whole email. */
   context?: string;
+  /** When the email says the payment happened: a local date, and the clock time when it gives one. */
+  stated?: StatedTime | null;
+}
+
+export interface StatedTime { day: string; time: string | null }
+
+const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const MON = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*";
+/** Dates as banks write them: 03-12-26, 03/12/2026, 03-Dec-26, 3 Dec 2026, Dec 03, 2026, 2026-12-03. */
+const DATE_FORMS: { re: RegExp; ymd: (m: RegExpMatchArray) => [number, number, number] }[] = [
+  { re: /\b(\d{4})-(\d{2})-(\d{2})\b/, ymd: (m) => [+m[1], +m[2], +m[3]] },
+  { re: new RegExp(`\\b(\\d{1,2})[-/ ]${MON}[-/ ,]+(\\d{2,4})\\b`, "i"), ymd: (m) => [+m[3], MONTHS[m[2].toLowerCase()], +m[1]] },
+  { re: new RegExp(`\\b${MON}\\s+(\\d{1,2}),?\\s+(\\d{4})\\b`, "i"), ymd: (m) => [+m[3], MONTHS[m[1].toLowerCase()], +m[2]] },
+  { re: /\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b/, ymd: (m) => [+m[3], +m[2], +m[1]] },
+];
+const CLOCK = /^[^\d]{0,12}?(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?\b/i;
+
+/**
+ * The date (and time) a bank email says the payment happened, read near the amount. Banks write
+ * day-first dates; a two-digit year is 20xx. Null when it gives none, or only something that isn't a date.
+ */
+export function statedTime(text: string): StatedTime | null {
+  let best: { at: number; day: string; time: string | null } | null = null;
+  for (const f of DATE_FORMS) {
+    const m = text.match(f.re);
+    if (!m || m.index == null) continue;
+    let [y, mo, d] = f.ymd(m);
+    if (y < 100) y += 2000;
+    if (!(y >= 2020 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) continue;
+    if (best && best.at <= m.index) continue;
+    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 30).replace(/^\s*(?:at|,)?/i, " ");
+    const c = after.match(CLOCK);
+    let time: string | null = null;
+    if (c) {
+      let h = +c[1];
+      const ap = c[4]?.toLowerCase();
+      if (ap === "pm" && h < 12) h += 12;
+      if (ap === "am" && h === 12) h = 0;
+      if (h < 24 && +c[2] < 60) time = `${String(h).padStart(2, "0")}:${c[2]}:${c[3] ?? "00"}`;
+    }
+    best = { at: m.index, day: `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`, time };
+  }
+  return best ? { day: best.day, time: best.time } : null;
+}
+
+/**
+ * When to file a bank email's payment: the time the email states when it gives one, the stated day
+ * (with no clock time) when it gives only a date that isn't the day the email came, else when the email
+ * came. A stated time more than 3 days off the email is a misread and ignored.
+ */
+export function whenPaid(stated: StatedTime | null | undefined, mailAt: string, timeZone: string): { at: string; precision: "exact" | "day" } {
+  const got = { at: mailAt, precision: "exact" as const };
+  if (!stated) return got;
+  const mail = new Date(mailAt).getTime();
+  const near = (iso: string) => { const t = new Date(iso).getTime(); return t <= mail + 10 * 60_000 && mail - t <= 3 * 24 * HOUR; };
+  if (stated.time) {
+    const at = zonedTime(stated.day, stated.time, timeZone);
+    return near(at) ? { at, precision: "exact" } : got;
+  }
+  const mailDay = new Date(mailAt).toLocaleDateString("en-CA", { timeZone });
+  if (stated.day === mailDay) return got;
+  const at = zonedTime(stated.day, "12:00:00", timeZone);
+  return near(at) ? { at, precision: "day" } : got;
 }
 
 const AMOUNT = /(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)/i;
@@ -88,6 +151,8 @@ const MERCHANT: RegExp[] = [
   new RegExp(`\\b(?:at|towards|to)\\s+(${NAME}{2,40}?)(?=\\s+(?:on|via|ref|upi|for|from|using|dated|avl|at\\s+\\d)\\b|[,;(]|\\.\\s|\\.$|$)`, "i"),
   new RegExp(`\\binfo[:\\s]+(${NAME}{2,40}?)(?=[,;]|\\.\\s|$)`, "i"),
 ];
+/** slice credits: "Sender Name ACME PVT LTD NEFT Ref No." */
+const SENDER_NAME = new RegExp(`\\bSender Name\\s+(${NAME}{2,40}?)(?=\\s+(?:NEFT|IMPS|RTGS|UPI|Ref|RRN|UTR)\\b|[,;]|\\.\\s|$)`, "i");
 /** Credits: "by NEFT from ACME PVT LTD", "from rahul@okaxis". */
 const PAYER = new RegExp(`\\bfrom\\s+(?:VPA\\s+)?(${NAME.replace("[", "[@")}{2,40}?)(?=\\s+(?:on|ref|via|rrn|utr)\\b|[,;]|\\.\\s|\\.$|$)`, "i");
 const NOT_A_MERCHANT = /^(your|you|a\/?c|ac|acct|account|the|card|bank|rs|inr|₹|\d|x+\d|beneficiary|merchant|upi|vpa|support|us|help|customer care)\b|^(?:help|support|care|noreply|no-reply|alerts?)@/i;
@@ -118,12 +183,13 @@ export function parseAlert(subject: string, text: string): ParsedSpend | null {
   if (!Number.isFinite(amount) || amount <= 0) return null;
   const rest = body.slice(amt.index);
   let merchant: string | null = null;
-  for (const re of isCredit ? [PAYER, ...MERCHANT] : MERCHANT) {
+  for (const re of isCredit ? [SENDER_NAME, PAYER, ...MERCHANT] : MERCHANT) {
     merchant = cleanMerchant((rest.match(re) ?? body.match(re))?.[1]);
     if (merchant) break;
   }
   const acc = body.match(ACCOUNT);
   return {
+    stated: statedTime(body.slice(Math.max(0, amt.index - 200), amt.index + 400)),
     context: body.slice(Math.max(0, amt.index - 200), amt.index + 220),
     amount,
     currency: "INR",
@@ -281,6 +347,8 @@ export interface Evidence {
   excerpt?: string | null;
   parsedBy?: string | null;
   captureId?: string | null;
+  /** When the bank email arrived (kept on the evidence; `at` is when the payment happened). */
+  mailAt?: string | null;
 }
 
 interface Candidate {
@@ -378,7 +446,7 @@ async function addEvidence(db: Db, spendId: string, ev: Evidence, match: string)
   await db.query(
     `insert into spend_evidence (spend_id, source, gmail_id, sender, at, amount, direction, ref_hash, account, merchant_raw, excerpt, parsed_by, match, capture_id)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-    [spendId, ev.source, ev.gmailId ?? null, ev.sender ?? null, ev.at, ev.amount, ev.direction, ev.refHash ?? null,
+    [spendId, ev.source, ev.gmailId ?? null, ev.sender ?? null, ev.mailAt ?? ev.at, ev.amount, ev.direction, ev.refHash ?? null,
      ev.account ?? null, ev.merchant ?? null, ev.excerpt ?? null, ev.parsedBy ?? null, match, ev.captureId ?? null],
   );
 }
@@ -398,6 +466,10 @@ async function applyBankFacts(db: Db, spendId: string, ev: Evidence, bank: strin
 
 export interface SyncResult {
   checked: number; added: number; byAi: number; skipped: number; duplicates: number; merged: number; refunds: number;
+  /** Emails that look like a payment but the code couldn't read: kept for "Let Claude read these". */
+  unread?: number;
+  /** Spends this run added (for big-spend alerts). */
+  newIds?: string[];
   /** When the reader was improved, spends already filed were read again first. */
   reread?: RereadResult;
 }
@@ -453,8 +525,10 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
   const refKey = opts.refKey ?? process.env.LIFEOS_TOKEN_KEY ?? "lifeos-spend-refs";
   const res: SyncResult = { checked: 0, added: 0, byAi: 0, skipped: 0, duplicates: 0, merged: 0, refunds: 0, ...(reread ? { reread } : {}) };
   const rules = await spendRules(db);
-  const [me] = await db.query<{ name: string | null }>(`select name from users where id = lifeos_uid()`).catch(() => []);
+  const [me] = await db.query<{ name: string | null; time_zone: string | null }>(`select name, time_zone from users where id = lifeos_uid()`).catch(() => []);
   const ownName = me?.name ?? null;
+  const tz = me?.time_zone || "Asia/Kolkata";
+  res.newIds = [];
   const fresh = ids.filter((id) => !known.has(id));
   res.checked = fresh.length;
   let read = 0;
@@ -470,7 +544,18 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
     const text = mail.text.slice(0, 1500);
     return { mail, text, alert: parseAlert(mail.subject, text) as ParsedSpend | null, by: "code" };
   });
-  const forAi = parsed.filter((p) => !p.alert && reader && LOOKS_LIKE_TXN.test(`${p.mail.subject} ${p.text}`)).slice(0, Math.max(0, aiLeft));
+  const unreadable = parsed.filter((p) => !p.alert && LOOKS_LIKE_TXN.test(`${p.mail.subject} ${p.text}`));
+  // No reader (the hourly job, and Check Gmail): nothing goes to Claude. Keep them for the button instead.
+  if (!reader) {
+    for (const p of unreadable) {
+      await db.query(
+        `insert into spend_unread (gmail_id, subject, sender, at) values ($1, $2, $3, $4) on conflict do nothing`,
+        [p.mail.id, p.mail.subject.slice(0, 300), bankFrom(p.mail.from), p.mail.at],
+      ).catch(() => {});
+    }
+    res.unread = unreadable.length;
+  }
+  const forAi = unreadable.filter(() => !!reader).slice(0, Math.max(0, aiLeft));
   aiLeft -= forAi.length;
   await pool(forAi, 4, async (p) => {
     p.alert = await reader!.read({ subject: p.mail.subject, text: p.text }).catch(() => null);
@@ -486,15 +571,19 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
     const whole = cleanText(`${mail.subject} ${mail.text}`);
     const cut = whole.search(FOOTER);
     const ref = upiRef(whole) ?? textRef(cut > 40 ? whole.slice(0, cut) : whole);
+    const when = whenPaid(alert.stated, mail.at, tz);
     const ev: Evidence = {
-      source: "gmail", amount: alert.amount, direction: alert.direction, at: mail.at, precision: "exact",
+      source: "gmail", amount: alert.amount, direction: alert.direction, at: when.at, precision: when.precision,
       refHash: ref ? refHash(ref, userId, refKey) : null, account: alert.account, merchant: alert.merchant,
-      sender: bank, gmailId: mail.id, excerpt: excerpt(mail.subject, text), parsedBy: by,
+      sender: bank, gmailId: mail.id, excerpt: excerpt(mail.subject, text), parsedBy: by, mailAt: mail.at,
     };
-    let outcome: Awaited<ReturnType<typeof fileEmail>> | null;
+    let outcome: Awaited<ReturnType<typeof fileEmail>>["outcome"] | null;
     // One bad email (or the hourly run filing the same one a moment earlier) doesn't stop the rest.
-    try { outcome = await db.transaction(async (tx) => fileEmail(tx, ev, context, bank, rules, ownName)); }
-    catch { outcome = null; res.skipped++; }
+    try {
+      const r = await db.transaction(async (tx) => fileEmail(tx, ev, context, bank, rules, ownName));
+      outcome = r.outcome;
+      if (r.outcome === "added" && r.id) res.newIds.push(r.id);
+    } catch { outcome = null; res.skipped++; }
     if (outcome === "added") { res.added++; if (by === "ai") res.byAi++; }
     else if (outcome === "duplicate") res.duplicates++;
     else if (outcome === "merged") res.merged++;
@@ -502,6 +591,7 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
   }
   progress({ phase: "filing", total: parsed.length, done: parsed.length });
   await google.setResource("gmail.spends.after", String(startedAt));
+  await google.markGmailRead?.().catch(() => {});
   return res;
 }
 
@@ -511,7 +601,8 @@ export async function syncGmailSpends(db: Db, google: Google, reader: SpendReade
  */
 export function textRef(words: string): string | null {
   const t = cleanText(words).toLowerCase().trim();
-  if (!/\b\d{1,2}:\d{2}:\d{2}\b|\b[a-z]{0,4}\d{8,}\b/i.test(t)) return null;
+  // A time to the second, or a long reference (UPI RRN, or a NEFT UTR like "SBINN52026112712345").
+  if (!/\b\d{1,2}:\d{2}:\d{2}\b|\b[a-z0-9]*\d{8,}[a-z0-9]*\b/i.test(t)) return null;
   return `txt:${createHmac("sha256", "lifeos-text").update(t).digest("hex").slice(0, 24)}`;
 }
 
@@ -526,13 +617,13 @@ export function isOwnName(merchant: string | null, ownName: string | null): bool
 
 async function fileEmail(
   db: Db, ev: Evidence, text: string, bank: string | null, rules: Map<string, SpendRule>, ownName: string | null = null,
-): Promise<"added" | "duplicate" | "merged" | "refund"> {
+): Promise<{ outcome: "added" | "duplicate" | "merged" | "refund"; id: string }> {
   const match = await findMatch(db, ev);
   if (match.kind === "exact_ref" || match.kind === "scored") {
     const [s] = await db.query<{ source: string }>(`select source from spends where id = $1`, [match.spendId]);
     await addEvidence(db, match.spendId, ev, match.kind);
-    if (s && s.source !== "gmail") { await applyBankFacts(db, match.spendId, ev, bank); return "merged"; }
-    return "duplicate";
+    if (s && s.source !== "gmail") { await applyBankFacts(db, match.spendId, ev, bank); return { outcome: "merged", id: match.spendId }; }
+    return { outcome: "duplicate", id: match.spendId };
   }
   const key = merchantKey(ev.merchant ?? null);
   const rule = key ? rules.get(key) : undefined;
@@ -562,21 +653,22 @@ async function fileEmail(
   } else if (category === "transfers") {
     kind = "transfer";
   }
+  if (ev.direction === "credit" && kind === "purchase") kind = "income";
   const [row] = await db.query<{ id: string }>(
     `insert into spends (gmail_id, source, direction, amount, currency, merchant, merchant_raw, merchant_key, category, account, bank,
-       spent_at, original_text, parsed_by, kind, refund_of, status, duplicate_of, essential, reason, reason_by)
-     values ($1, 'gmail', $2, $3, 'INR', $4, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+       spent_at, original_text, parsed_by, kind, refund_of, status, duplicate_of, essential, reason, reason_by, time_precision)
+     values ($1, 'gmail', $2, $3, 'INR', $4, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
      returning id`,
     [ev.gmailId, ev.direction, ev.amount, ev.merchant ?? null, key, category, ev.account ?? null, bank, ev.at, ev.excerpt ?? null,
      ev.parsedBy ?? "code", kind, refundOf, status, match.kind === "ambiguous" ? match.spendId : null, rule?.essential ?? null,
-     rule?.reason ?? null, rule?.reason ? "magnus" : null],
+     rule?.reason ?? null, rule?.reason ? "magnus" : null, ev.precision],
   );
   await addEvidence(db, row.id, ev, "new");
-  return kind === "refund" || kind === "reversal" ? "refund" : "added";
+  return { outcome: kind === "refund" || kind === "reversal" ? "refund" : "added", id: row.id };
 }
 
 /** Bump when the email reader changes in a way that should re-read spends already filed from Gmail. */
-export const READER_VERSION = "2026-12-06b";
+export const READER_VERSION = "2026-12-20";
 
 export interface RereadResult { checked: number; fixed: number; removed: number; duplicates: number; unchanged: number; asked?: number }
 
@@ -593,8 +685,9 @@ export async function rereadGmailSpends(db: Db, google: Google, opts: { userId?:
   const rules = await spendRules(db);
   const [me] = await db.query<{ name: string | null }>(`select name from users where id = lifeos_uid()`).catch(() => []);
   const ownName = me?.name ?? null;
-  const rows = await db.query<{ id: string; evidence_id: string; gmail_id: string; edited_at: string | null; kind: string; category: SpendCategory; amount: number; merchant: string | null }>(
-    `select s.id, e.id as evidence_id, e.gmail_id, s.edited_at, s.kind, s.category, s.amount::float8 as amount, s.merchant
+  const tz = (await db.query<{ time_zone: string | null }>(`select time_zone from users where id = lifeos_uid()`).catch(() => []))[0]?.time_zone || "Asia/Kolkata";
+  const rows = await db.query<{ id: string; evidence_id: string; gmail_id: string; edited_at: string | null; kind: string; category: SpendCategory; amount: number; merchant: string | null; spent_at: string; time_precision: string }>(
+    `select s.id, e.id as evidence_id, e.gmail_id, s.edited_at, s.kind, s.category, s.amount::float8 as amount, s.merchant, s.spent_at, s.time_precision
      from spends s join spend_evidence e on e.spend_id = s.id and e.source = 'gmail' and e.gmail_id is not null
      where s.deleted_at is null and s.source = 'gmail' order by s.spent_at, e.gmail_id`,
   );
@@ -642,11 +735,18 @@ export async function rereadGmailSpends(db: Db, google: Google, opts: { userId?:
       if (alert.direction === "debit" && CASH_OUT.test(context)) { kind = "cash_withdrawal"; category = "cash"; }
       else if (alert.direction === "debit" && WALLET_LOAD.test(context)) { kind = "wallet_load"; category = "transfers"; }
       else if (category === "transfers") kind = "transfer";
+      if (alert.direction === "credit" && kind === "purchase") kind = "income";
     } else category = r.category;
+    // When it happened, as the email says (only for spends you haven't re-dated yourself).
+    const when = whenPaid(alert.stated, mail.at, tz);
+    const moved = new Date(when.at).getTime() !== new Date(r.spent_at).getTime() || when.precision !== r.time_precision;
+    if (moved && !r.edited_at) {
+      await db.query(`update spends set spent_at = $2, time_precision = $3 where id = $1`, [r.id, when.at, when.precision]);
+    }
     await db.query(`update spend_evidence set ref_hash = coalesce($2, ref_hash), merchant_raw = $3, amount = $4, direction = $5, excerpt = $6 where id = $1`,
       [r.evidence_id, hash, alert.merchant, alert.amount, alert.direction, excerpt(mail.subject, cleanText(mail.text))]);
     const changed = r.amount !== alert.amount || r.merchant !== alert.merchant || r.category !== category || r.kind !== kind;
-    if (!changed || r.edited_at) { res.unchanged++; continue; }
+    if (!changed || r.edited_at) { if (moved && !r.edited_at) res.fixed++; else res.unchanged++; continue; }
     await db.query(
       `update spends set amount = $2, direction = $3, merchant = $4, merchant_raw = $4, merchant_key = $5, category = $6, kind = $7,
          my_share = case when my_share is not null and my_share > $2 then $2 else my_share end
@@ -791,7 +891,12 @@ export async function logSpend(db: Db, input: LogSpendInput, ctx: { today: strin
 
 /** Noon on a local date, as an instant: a spend said for "yesterday" has no clock time. */
 export function zonedNoon(day: string, timeZone: string): string {
-  const guess = new Date(`${day}T12:00:00Z`);
+  return zonedTime(day, "12:00:00", timeZone);
+}
+
+/** A local date and clock time ("HH:MM:SS") in a time zone, as an instant. */
+export function zonedTime(day: string, time: string, timeZone: string): string {
+  const guess = new Date(`${day}T${time}Z`);
   const local = new Date(guess.toLocaleString("en-US", { timeZone }));
   const utc = new Date(guess.toLocaleString("en-US", { timeZone: "UTC" }));
   return new Date(guess.getTime() - (local.getTime() - utc.getTime())).toISOString();
@@ -841,7 +946,9 @@ export async function monthSpends(db: Db, month: string, timeZone: string) {
   return {
     month,
     spent: round(cats.reduce((a, c) => a + c.amount, 0)),
-    received: round(spends.filter((s) => s.direction === "credit" && s.status !== "void" && !["refund", "reversal"].includes(s.kind)).reduce((a, s) => a + s.amount, 0)),
+    // Money in, not counting refunds or your own money moving between accounts.
+    received: round(spends.filter((s) => s.direction === "credit" && s.status !== "void" && !["refund", "reversal", "transfer"].includes(s.kind)
+      && s.category !== "transfers").reduce((a, s) => a + s.amount, 0)),
     byCategory: cats.sort((a, b) => b.amount - a.amount),
     spends,
   };

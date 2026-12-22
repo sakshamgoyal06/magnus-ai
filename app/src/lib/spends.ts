@@ -113,6 +113,16 @@ export function counted(s: Spend): number {
   return s.my_share ?? s.amount;
 }
 
+/** "2:32 PM", for spends whose bank email gave the time. */
+export function clock(iso: string) {
+  return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+/** "Sat 6 Dec, 2:32 PM" when the time is known, else "Sat 6 Dec". */
+export function whenLabel(s: { spent_at: string; time_precision?: string | null }) {
+  return s.time_precision === "exact" ? `${shortDate(s.spent_at)}, ${clock(s.spent_at)}` : shortDate(s.spent_at);
+}
+
 export function shortDate(iso: string) {
   const d = new Date(iso);
   const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

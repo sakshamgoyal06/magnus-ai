@@ -67,6 +67,27 @@ describe("google", () => {
     expect((await g().status()).connected).toBe(false);
   });
 
+  it("keeps the connection when Google ends the sign-in, asks for a reconnect, and a reconnect clears it", async () => {
+    const connect = async () => {
+      const state = new URL(await g().authUrl(["gmail"])).searchParams.get("state")!;
+      replies["oauth2.googleapis.com/token"] = {
+        access_token: "at-1", refresh_token: "rt-1", expires_in: 0, id_token: idToken("me@example.com"),
+        scope: "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose",
+      };
+      await g().callback("code", state);
+    };
+    await connect();
+    await db.query(`update google_account set access_expires_at = now() - interval '1 minute'`);
+    replies["oauth2.googleapis.com/token"] = { error: "invalid_grant", _status: 400 };
+    await expect(g().accessToken("gmail")).rejects.toThrow(/Reconnect Google/);
+    const st = await g().status();
+    expect(st).toMatchObject({ connected: false, needsReconnect: true, email: "me@example.com", features: { gmail: false } });
+    expect(await db.query(`select 1 from google_account`)).toHaveLength(1);
+    await expect(g().accessToken("gmail")).rejects.toThrow(/Reconnect Google/);
+    await connect();
+    expect(await g().status()).toMatchObject({ connected: true, needsReconnect: false, features: { gmail: true } });
+  });
+
   it("reads the email from the id token", () => {
     expect(emailFromIdToken(idToken("a@b.c"))).toBe("a@b.c");
     expect(emailFromIdToken("garbage")).toBeNull();

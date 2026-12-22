@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../db/db.js";
 import { createTestDb } from "../db/testDb.js";
 import type { Google, MailMessage } from "../google/google.js";
-import { bankFrom, editSpend, excerpt, guessCategory, isOwnName, merchantKey, monthSpends, monthTotals, parseAlert, READER_VERSION, rereadGmailSpends, setSpendDeleted, syncGmailSpends, textRef } from "./spends.js";
+import { bankFrom, editSpend, excerpt, guessCategory, isOwnName, merchantKey, monthSpends, monthTotals, parseAlert, READER_VERSION, rereadGmailSpends, setSpendDeleted, statedTime, syncGmailSpends, textRef, whenPaid } from "./spends.js";
 
 // Made-up alerts in the usual formats (no real account data).
 const ALERTS = {
@@ -256,5 +256,67 @@ describe("re-reading spends filed by the old reader", () => {
       { gmail_id: "s1", amount: 180, merchant: "S S Fruits", category: "groceries", kind: "purchase" },
     ]);
     expect(res["gmail.spends.reader"]).toBe(READER_VERSION);
+  });
+});
+
+// Made-up names, amounts and numbers, in the shapes real alerts use.
+describe("when it happened, and money coming in", () => {
+  it("reads the payment's date and time from the email", () => {
+    expect(statedTime("transaction of INR 53.00 on Dec 06, 2026 at 08:55:17. Info: Blinkit.")).toEqual({ day: "2026-12-06", time: "08:55:17" });
+    expect(statedTime("Rs.60.00 has been debited from account **1234 to VPA chai.point@ybl CHAI POINT on 20-11-26.")).toEqual({ day: "2026-11-20", time: null });
+    expect(statedTime("You have received ₹54 in your a/c. Transaction Date 03-Nov-26 Sender Name ACME")).toEqual({ day: "2026-11-03", time: null });
+    expect(statedTime("Rs 500 spent on card XX12 at SHOP on 01/12/2026 14:32")).toEqual({ day: "2026-12-01", time: "14:32:00" });
+    expect(statedTime("Rs 500 spent at SHOP")).toBeNull();
+  });
+
+  it("files at the stated time, the stated day, or when the email came", () => {
+    const mail = "2026-12-06T04:00:00Z"; // 9:30 in India
+    expect(whenPaid({ day: "2026-12-06", time: "08:55:17" }, mail, "Asia/Kolkata")).toEqual({ at: "2026-12-06T03:25:17.000Z", precision: "exact" });
+    // Same day, no time: the email's own time is more exact.
+    expect(whenPaid({ day: "2026-12-06", time: null }, mail, "Asia/Kolkata")).toEqual({ at: mail, precision: "exact" });
+    // Yesterday's payment mailed this morning: that day, no clock time.
+    expect(whenPaid({ day: "2026-12-05", time: null }, mail, "Asia/Kolkata")).toEqual({ at: "2026-12-05T06:30:00.000Z", precision: "day" });
+    // A date far from the email is a misread (a due date, an old reference).
+    expect(whenPaid({ day: "2026-10-01", time: null }, mail, "Asia/Kolkata")).toEqual({ at: mail, precision: "exact" });
+    expect(whenPaid(null, mail, "Asia/Kolkata")).toEqual({ at: mail, precision: "exact" });
+  });
+
+  it("names who sent money in, and treats the same NEFT mailed twice as one", () => {
+    const text = "Hi Asha, You have received ₹1,00,000 via NEFT in your slice bank a/c xx1111! Transaction Date 27-Nov-26 Sender Name ACME TRADERS NEFT Ref No. SBINN52026112712345 Reach out to us";
+    expect(parseAlert("Received ₹1,00,000 via NEFT", text)).toMatchObject({ direction: "credit", amount: 100000, merchant: "ACME TRADERS" });
+    expect(textRef(text)).not.toBeNull();
+    expect(textRef(text)).toBe(textRef(text));
+  });
+
+  it("files money in as income, not as an unknown purchase", async () => {
+    const db = await createTestDb();
+    try {
+      const mails: Record<string, { id: string; at: string; from: string; subject: string; text: string }> = {
+        a: { id: "a", at: "2026-11-27T08:02:47Z", from: "noreply@slicepay.in", subject: "Received ₹1,00,000 via NEFT", text: "You have received ₹1,00,000 via NEFT in your slice bank a/c xx1111! Transaction Date 27-Nov-26 Sender Name ACME TRADERS NEFT Ref No. SBINN52026112712345 Reach out to us" },
+        b: { id: "b", at: "2026-11-27T08:02:48Z", from: "noreply@slicepay.in", subject: "Received ₹1,00,000 via NEFT", text: "You have received ₹1,00,000 via NEFT in your slice bank a/c xx1111! Transaction Date 27-Nov-26 Sender Name ACME TRADERS NEFT Ref No. SBINN52026112712345 Reach out to us" },
+      };
+      const res: Record<string, string> = {};
+      const fake = {
+        searchMail: async () => Object.keys(mails), readMail: async (id: string) => mails[id],
+        resource: async (k: string) => res[k] ?? (k === "gmail.spends.reader" ? READER_VERSION : null), setResource: async (k: string, v: string) => { res[k] = v; },
+      } as unknown as Google;
+      const r = await syncGmailSpends(db, fake, null);
+      expect(r).toMatchObject({ added: 1, duplicates: 1 });
+      const [s] = await db.query<{ kind: string; merchant: string; time_precision: string }>(`select kind, merchant, time_precision from spends where deleted_at is null`);
+      expect(s).toMatchObject({ kind: "income", merchant: "ACME TRADERS", time_precision: "exact" });
+    } finally { await db.close(); }
+  });
+
+  it("keeps emails the code can't read for later instead of sending them to Claude", async () => {
+    const db = await createTestDb();
+    try {
+      const mails = { a: { id: "a", at: "2026-12-01T08:00:00Z", from: "alerts@hdfcbank.net", subject: "Account update", text: "Your a/c has an update of Rs. 999 please see the app" } };
+      const fake = {
+        searchMail: async () => ["a"], readMail: async () => mails.a,
+        resource: async (k: string) => (k === "gmail.spends.reader" ? READER_VERSION : null), setResource: async () => {},
+      } as unknown as Google;
+      expect(await syncGmailSpends(db, fake, null)).toMatchObject({ added: 0, unread: 1 });
+      expect(await db.query(`select gmail_id from spend_unread`)).toEqual([{ gmail_id: "a" }]);
+    } finally { await db.close(); }
   });
 });

@@ -89,7 +89,12 @@ async function main() {
   const only = flags.includes("--only") ? new Set(flags[flags.indexOf("--only") + 1]!.split(",")) : null;
   const smartModel = process.env.LIFEOS_MODEL_SMART ?? "claude-sonnet-5-5";
   const fastModel = process.env.LIFEOS_MODEL_FAST ?? "claude-haiku-5-5";
-  const make = (m: string) => new ClaudeBrain({ apiKey: process.env.ANTHROPIC_API_KEY, model: m, effort: "low" });
+  // Same settings as the server: the everyday (Haiku) tier answers without thinking unless LIFEOS_FAST_THINKING=adaptive.
+  const fastThinking = process.env.LIFEOS_FAST_THINKING === "adaptive" ? "adaptive" : "off";
+  const make = (m: string) => new ClaudeBrain({
+    apiKey: process.env.ANTHROPIC_API_KEY, model: m, effort: (process.env.LIFEOS_CAPTURE_EFFORT as "low" | "medium" | "high" | undefined) ?? "low",
+    ...(m === fastModel ? { thinking: fastThinking } : {}),
+  });
   const model = flags.includes("--smart") ? smartModel : flags.includes("--fast") ? fastModel : "router";
   const brain: Brain = model === "router" ? new RoutedBrain({ fast: make(fastModel), smart: make(smartModel) }) : make(model);
   const cases = readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as Case)

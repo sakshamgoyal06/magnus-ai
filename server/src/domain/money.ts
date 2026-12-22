@@ -136,8 +136,30 @@ export interface MoneySummary {
 /** Everything the Money screen and the Today line need, in one call. */
 export async function moneySummary(db: Db, today: string, timeZone: string): Promise<MoneySummary> {
   const month = today.slice(0, 7);
-  const now = await monthStat(db, month, timeZone);
-  const base = await baseline(db, month, timeZone);
+  // Independent reads, sent together (pipelined on one connection).
+  const [now, base, [{ n: needsLook }], recur, [leak], [still]] = await Promise.all([
+    monthStat(db, month, timeZone),
+    baseline(db, month, timeZone),
+    db.query<{ n: number }>(
+      `select count(*)::int as n from spends where ${NEEDS_LOOK} and spent_at > now() - interval '45 days'`,
+    ),
+    recurring(db, today, timeZone),
+    // Many small spends at one place.
+    db.query<{ merchant: string; n: number; total: number }>(
+      `select coalesce(max(merchant), merchant_key) as merchant, count(*)::int as n, sum(coalesce(my_share, amount))::float8 as total from spends
+       where deleted_at is null and status <> 'void' and direction = 'debit' and merchant_key is not null and kind = 'purchase'
+         and to_char(spent_at at time zone $2, 'YYYY-MM') = $1 and amount < 1000
+       group by merchant_key having count(*) >= 6 order by count(*) desc limit 1`,
+      [month, timeZone],
+    ),
+    // A subscription they chose to cancel that charged again after they decided.
+    db.query<{ merchant: string; amount: number }>(
+      `select coalesce(s.merchant, s.merchant_key) as merchant, s.amount::float8 as amount from spends s
+       join spend_rules r on r.merchant_key = s.merchant_key and r.subscription = 'cancel'
+       where s.deleted_at is null and s.status <> 'void' and s.direction = 'debit' and s.spent_at > r.updated_at + interval '1 day'
+       order by s.spent_at desc limit 1`,
+    ),
+  ]);
   const day = Number(today.slice(8, 10));
   const days = daysIn(month);
   const usual = base.usual;
@@ -152,10 +174,6 @@ export async function moneySummary(db: Db, today: string, timeZone: string): Pro
     const weekLeft = Math.min(daysLeft, dow === 0 ? 1 : 8 - dow);
     safeThisWeek = round((left / daysLeft) * weekLeft);
   }
-  const [{ n: needsLook }] = await db.query<{ n: number }>(
-    `select count(*)::int as n from spends where ${NEEDS_LOOK} and spent_at > now() - interval '45 days'`,
-  );
-  const recur = await recurring(db, today, timeZone);
   const week = addDaysIso(today, 7);
   const upcoming = recur.filter((r) => r.next >= today && r.next <= week && r.decision !== "cancel").map((r) => ({ merchant: r.merchant, amount: r.amount, on: r.next }));
 
@@ -172,26 +190,11 @@ export async function moneySummary(db: Db, today: string, timeZone: string): Pro
       ? `${label} is ₹${fmt(a.amt)} already, more than your usual ₹${fmt(a.usual)} for a whole month.`
       : `${label} is ₹${fmt(a.amt)} on day ${day}, ahead of your usual ₹${fmt(a.usual)} a month.`);
   }
-  // Many small spends at one place.
-  const [leak] = await db.query<{ merchant: string; n: number; total: number }>(
-    `select coalesce(max(merchant), merchant_key) as merchant, count(*)::int as n, sum(coalesce(my_share, amount))::float8 as total from spends
-     where deleted_at is null and status <> 'void' and direction = 'debit' and merchant_key is not null and kind = 'purchase'
-       and to_char(spent_at at time zone $2, 'YYYY-MM') = $1 and amount < 1000
-     group by merchant_key having count(*) >= 6 order by count(*) desc limit 1`,
-    [month, timeZone],
-  );
   if (leak) notes.push(`${leak.n} payments at ${leak.merchant} this month, ₹${fmt(leak.total)} in all.`);
   if (upcoming.length) {
     const total = upcoming.reduce((a, u) => a + u.amount, 0);
     notes.push(`${upcoming.length === 1 ? "1 bill" : `${upcoming.length} bills`} due this week: ${upcoming.map((u) => u.merchant).slice(0, 3).join(", ")} · ₹${fmt(total)}`);
   }
-  // A subscription they chose to cancel that charged again after they decided.
-  const [still] = await db.query<{ merchant: string; amount: number }>(
-    `select coalesce(s.merchant, s.merchant_key) as merchant, s.amount::float8 as amount from spends s
-     join spend_rules r on r.merchant_key = s.merchant_key and r.subscription = 'cancel'
-     where s.deleted_at is null and s.status <> 'void' and s.direction = 'debit' and s.spent_at > r.updated_at + interval '1 day'
-     order by s.spent_at desc limit 1`,
-  );
   if (still) notes.unshift(`${still.merchant} charged ₹${fmt(still.amount)} again after you chose to cancel it. Worth checking it's really stopped.`);
   const rise = recur.find((r) => r.previous && r.amount > r.previous * 1.05);
   if (rise && notes.length < 3) notes.push(`${rise.merchant} went up from ₹${fmt(rise.previous!)} to ₹${fmt(rise.amount)}.`);
@@ -331,11 +334,13 @@ export async function decideSubscription(db: Db, key: string, decision: "keep" |
 export async function moneyContext(db: Db, today: string, timeZone: string): Promise<string | null> {
   const [{ n }] = await db.query<{ n: number }>(`select count(*)::int as n from spends where deleted_at is null`);
   if (!n) return null;
-  const s = await moneySummary(db, today, timeZone);
-  const recent = await db.query<Spend>(
-    `select ${SPEND_COLS} from spends where deleted_at is null and status <> 'void' and spent_at > now() - interval '3 days'
-     order by spent_at desc limit 10`,
-  );
+  const [s, recent] = await Promise.all([
+    moneySummary(db, today, timeZone),
+    db.query<Spend>(
+      `select ${SPEND_COLS} from spends where deleted_at is null and status <> 'void' and spent_at > now() - interval '3 days'
+       order by spent_at desc limit 10`,
+    ),
+  ]);
   const lines = [
     `Money this month (${s.month}, day ${s.day} of ${s.days}): spent ₹${fmt(s.spent)}` +
       (s.usual ? `; usual month ₹${fmt(s.usual)}; floor (essentials) ₹${fmt(s.floor ?? 0)}${s.months < 3 ? " (rough, little history)" : ""}; pace ${s.pace}; safe to spend this week ₹${fmt(s.safeThisWeek ?? 0)}` : "; not enough history for a usual month yet") + ".",

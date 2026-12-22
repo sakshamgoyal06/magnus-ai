@@ -1,10 +1,11 @@
 import { recordUsage } from "./usage.js";
 import { bringUpWith, describeRepeat, setRepeat } from "./comebacks.js";
-import type { Brain, BrainAction, BrainStream, SaveItem } from "../ai/brain.js";
+import type { Brain, BrainAction, BrainInput, BrainStream, SaveItem } from "../ai/brain.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import { shouldTidy, type VoiceTidier } from "../ai/tidy.js";
 import type { Db } from "../db/db.js";
-import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete } from "./items.js";
+import { countAsks, isTaskDump, wantsCoaching } from "../ai/router.js";
+import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete, updateItem } from "./items.js";
 import { activeMode, endMode, MODE_RULES, startMode } from "./modes.js";
 import { resumeForPerson } from "./resume.js";
 import { createEntry, todayMood } from "./journal.js";
@@ -32,6 +33,8 @@ export interface CaptureInput {
   /** Share sheet: the list they tapped. The shared thing is filed there whatever Magnus guessed. */
   listSlug?: string | null;
   capturedAt?: string | null;
+  /** Today's events from the phone's calendar, sent by the chat so a task-dump plan can fit around them. */
+  calendar?: { title: string; start: string; end?: string | null; allDay?: boolean | null }[] | null;
 }
 
 /** A person linked or unlinked by a capture, as the card shows it. */
@@ -188,22 +191,43 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     }
   }
 
-  const mode = await activeMode(db, today);
-  // Match before make: only the open items closest to these words, not every open item.
-  const openItems = await closestOpen(db, words, today, deps.timeZone);
-  const seeds = await db.query<{ title: string }>(
-    `select title from items where list = 'poetry' and parent_id is null and deleted_at is null order by updated_at desc limit 40`,
-  );
-
+  // Everything Magnus reads before answering, fetched together: these reads are independent, and on
+  // the server they share the request's connection and are pipelined, so they cost about one round
+  // trip to the database instead of one each.
   // A shared link: read what it is (title, caption) so Magnus files the thing, not the URL.
-  const preview = input.sharedUrl && deps.preview ? await deps.preview(input.sharedUrl).catch(() => null) : null;
-  const chosen = input.listSlug ? await findList(db, input.listSlug) : null;
-  const organizeWords = [words, preview?.title, preview?.caption].filter(Boolean).join("\n") || null;
-  const organize = deps.organize ? await organizeContext(db, organizeWords, { canCreateLists: true }) : null;
-  // Ask: a question gets everything else that matches too (people, journal, money, earlier chat).
-  const recall = looksLikeQuestion(words)
-    ? describeRecall(await askEverything(db, words!, { limit: 6 }).catch(() => null) ?? EMPTY_ASK, { includeItems: !organize })
-    : null;
+  const previewAndOrganize = (async () => {
+    const preview = input.sharedUrl && deps.preview ? await deps.preview(input.sharedUrl).catch(() => null) : null;
+    const organizeWords = [words, preview?.title, preview?.caption].filter(Boolean).join("\n") || null;
+    const organize = deps.organize ? await organizeContext(db, organizeWords, { canCreateLists: true }) : null;
+    return { preview, organize };
+  })();
+  const [mode, openItems, seeds, chosen, { preview, organize }, recallRows, mood, context, money] = await Promise.all([
+    activeMode(db, today),
+    // Match before make: only the open items closest to these words, not every open item.
+    closestOpen(db, words, today, deps.timeZone),
+    db.query<{ title: string }>(
+      `select title from items where list = 'poetry' and parent_id is null and deleted_at is null order by updated_at desc limit 40`,
+    ),
+    input.listSlug ? findList(db, input.listSlug) : Promise.resolve(null),
+    previewAndOrganize,
+    // Ask: a question gets everything else that matches too (people, journal, money, earlier chat).
+    looksLikeQuestion(words) ? askEverything(db, words!, { limit: 6 }).catch(() => null) : Promise.resolve(undefined),
+    todayMood(db, today),
+    chatContext(db, { today, timeZone: deps.timeZone, excludeCaptureId: capture.id }),
+    moneyContext(db, today, deps.timeZone).catch(() => null),
+  ]);
+  const recall = recallRows === undefined ? null : describeRecall(recallRows ?? EMPTY_ASK, { includeItems: !organize });
+
+  // Coaching a task dump: the dump itself asks everything first; the next messages finish the plan.
+  // 4+ things (or "talk me through my day") start a coaching; 2-3 things get a quick version that saves at once.
+  const asks = input.sharedUrl ? 0 : countAsks(words ?? "");
+  // An open coaching comes first: answers often hold several things too and must not restart it.
+  const coach = await coachOpen(db, capture.id) ? "continue" as const
+    : isTaskDump({ text: words, sharedUrl: input.sharedUrl ?? null }) || wantsCoaching(words) ? "start" as const
+    : asks >= 2 ? "quick" as const : null;
+  // "Take a breath" for their first couple of dumps, or a really long one; after that, straight in.
+  const calm = coach === "start" ? asks >= CALM_ASKS || (await coachStarts(db)) < CALM_FIRST : null;
+  const load = await openLoad(db, today, deps.timeZone, coach === "quick" || coach === null);
 
   let actions: BrainAction[] = [];
   let reply: string | null = null;
@@ -222,15 +246,20 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       activeMode: mode ? `${MODE_RULES[mode.kind].label} until ${mode.ends_on}` : null,
       openItems,
       poemSeeds: seeds.map((s) => s.title),
-      mood: await todayMood(db, today),
+      mood,
       via: input.kind,
-      context: await chatContext(db, { today, timeZone: deps.timeZone, excludeCaptureId: capture.id }),
-      money: await moneyContext(db, today, deps.timeZone).catch(() => null),
+      context,
+      money,
       organize,
       recall,
       stream: stream ?? null,
+      coach,
+      calm,
+      load,
+      plate: coach === "start" || coach === "continue" ? await onThePlate(db, today, deps.timeZone, input.calendar ?? null) : null,
     });
-    actions = out.actions;
+    // The dump turn only asks: the plan is saved once it's talked through.
+    actions = coach === "start" ? out.actions.filter((a) => !COACH_HOLD.has(a.tool)) : out.actions;
     reply = out.reply;
     modelInfo = { model: out.model ?? null, usage: out.usage ?? null };
     await recordUsage(db, "capture", out.model, out.usage, today);
@@ -357,6 +386,14 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
             });
           } else if (a.action === "done") {
             after = await changeStatus(tx, before.id, { action: "done", rating: a.rating ?? undefined, note: a.note ?? undefined });
+          } else if (a.action === "reschedule") {
+            if (!a.due_on && !a.remind_at) continue;
+            const moved = await updateItem(tx, before.id, {
+              ...(a.due_on ? { dueDate: a.due_on } : {}),
+              ...(a.remind_at ? { remindAt: new Date(a.remind_at).toISOString() } : {}),
+            });
+            if (!moved) continue;
+            after = moved;
           } else {
             after = await changeStatus(tx, before.id, { action: a.action, note: a.note ?? undefined } as never);
           }
@@ -464,7 +501,14 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     await tx.query(
       `update captures set status = 'processed', reply = $2, result = $3::jsonb, error = null,
          journal_candidates = $4::jsonb where id = $1`,
-      [capture.id, reply, JSON.stringify({ cards, undo, ...modelInfo, ...(preview ? { preview } : {}), ...(heard ? { heard } : {}) }), journalCandidates.length ? JSON.stringify(journalCandidates) : null],
+      [capture.id, reply, JSON.stringify({
+        cards, undo, ...modelInfo, ...(preview ? { preview } : {}), ...(heard ? { heard } : {}),
+        // "asking" keeps the coaching open for the next message; saving the plan closes it.
+        ...(coach === "start" || coach === "continue" ? { coach: cards.some((c) => c.kind !== "spend") ? "done" : "asking" } : {}),
+        ...(coach === "start" ? { coachStart: true } : {}),
+        // Pointed out the open load: once a day is enough.
+        ...(load?.nudge && cards.some((c) => c.kind !== "spend") ? { loadNudge: today } : {}),
+      }), journalCandidates.length ? JSON.stringify(journalCandidates) : null],
     );
   });
 
@@ -623,6 +667,12 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
            s.pause_reason ?? null, s.pause_note ?? null, s.resume_trigger == null ? null : JSON.stringify(s.resume_trigger),
            s.paused_at ?? null, s.completed_at ?? null],
         );
+        // A reschedule moved the day: put it back (older undo states may not carry it).
+        if ("due_date" in s) {
+          await tx.query(`update items set due_date = $2::date, moved_count = coalesce($3, moved_count) where id = $1`,
+            [step.id, s.due_date ?? null, s.moved_count ?? null]);
+        }
+        if ("remind_at" in s) await tx.query(`update items set remind_at = $2 where id = $1`, [step.id, s.remind_at ?? null]);
       }
     }
     await tx.query(`update captures set undone_at = now() where id = $1`, [captureId]);
@@ -689,4 +739,89 @@ async function voiceTerms(db: Db): Promise<string[]> {
      union (select place from items where place is not null and deleted_at is null and updated_at > now() - interval '90 days')`,
   );
   return rows.map((r) => r.t).filter(Boolean);
+}
+
+/** Tools held back on the dump turn, so nothing is saved before the plan is talked through. */
+const COACH_HOLD = new Set<BrainAction["tool"]>(["save_item", "update_item", "move_item", "tag_people"]);
+
+/** How long a coaching conversation stays open after Magnus's last question. */
+export const COACH_OPEN_HOURS = 12;
+
+/** Is a task-dump coaching still waiting on answers? True when the latest message before this one left it asking. */
+export async function coachOpen(db: Db, excludeCaptureId: string): Promise<boolean> {
+  const [last] = await db.query<{ coach: string | null }>(
+    `select result ->> 'coach' as coach from captures
+     where status = 'processed' and undone_at is null and id <> $1
+       and captured_at > now() - ($2 || ' hours')::interval
+     order by captured_at desc limit 1`,
+    [excludeCaptureId, String(COACH_OPEN_HOURS)],
+  );
+  return last?.coach === "asking";
+}
+
+/**
+ * What's already on their plate today, for a task-dump plan: open things due today or slipped,
+ * things in progress, today's events (LifeOS and the phone's calendar). One line each, with ids so
+ * the plan can move them instead of saving them again.
+ */
+export async function onThePlate(
+  db: Db, today: string, timeZone: string,
+  calendar: CaptureInput["calendar"],
+): Promise<string[]> {
+  const rows = await db.query<{ id: string; type: string; title: string; status: string; due_date: string | null; at: string | null }>(
+    `select id, type, title, status, due_date::text, coalesce(event_start, remind_at) as at from items
+     where deleted_at is null and status in ('active','doing') and not someday
+       and (status = 'doing'
+            or (type <> 'event' and coalesce(due_date, (remind_at at time zone $2)::date) <= $1::date)
+            or (type = 'event' and (event_start at time zone $2)::date = $1::date))
+     order by coalesce(event_start, remind_at, due_date::timestamptz) nulls last limit 30`,
+    [today, timeZone],
+  );
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hour12: false });
+  const lines = rows.map((r) => {
+    const when = r.at ? time.format(new Date(r.at))
+      : r.due_date && r.due_date < today ? `slipped, was due ${r.due_date}` : r.due_date ? "due today" : r.status;
+    return `${r.id} | ${r.type} | ${when} | ${r.title}`;
+  });
+  for (const e of (calendar ?? []).slice(0, 30)) {
+    const start = new Date(e.start);
+    if (Number.isNaN(start.getTime())) continue;
+    const end = e.end ? new Date(e.end) : null;
+    const when = e.allDay ? "all day" : `${time.format(start)}${end && !Number.isNaN(end.getTime()) ? `-${time.format(end)}` : ""}`;
+    lines.push(`calendar | event | ${when} | ${e.title.slice(0, 120)}`);
+  }
+  return lines;
+}
+
+/** A dump this long always gets the calming opener. */
+export const CALM_ASKS = 8;
+/** Their first this-many dumps get it too. */
+export const CALM_FIRST = 2;
+/** Past this many things for today (due plus slipped), or this many open in all, Magnus points it out once a day. */
+export const HEAVY_TODAY = 8;
+export const HEAVY_OPEN = 25;
+
+async function coachStarts(db: Db): Promise<number> {
+  const [r] = await db.query<{ n: number }>(`select count(*)::int as n from captures where (result ->> 'coachStart') = 'true' and undone_at is null`);
+  return r?.n ?? 0;
+}
+
+/** Open to-dos in all, for today, and slipped; nudge when it's too much and they haven't been told today. */
+export async function openLoad(db: Db, today: string, timeZone: string, mayNudge: boolean): Promise<NonNullable<BrainInput["load"]>> {
+  const [r] = await db.query<{ open: number; today: number; slipped: number }>(
+    `select count(*)::int as open,
+       count(*) filter (where coalesce(due_date, (remind_at at time zone $2)::date) = $1::date)::int as today,
+       count(*) filter (where coalesce(due_date, (remind_at at time zone $2)::date) < $1::date)::int as slipped
+     from items where deleted_at is null and status in ('active','doing') and not someday
+       and type in ('todo','follow_up','reminder','waiting_on')`,
+    [today, timeZone],
+  );
+  const load = { open: r?.open ?? 0, today: r?.today ?? 0, slipped: r?.slipped ?? 0 };
+  const heavy = load.today + load.slipped >= HEAVY_TODAY || load.open >= HEAVY_OPEN;
+  let nudge = false;
+  if (heavy && mayNudge) {
+    const [told] = await db.query(`select 1 from captures where (result ->> 'loadNudge') = $1 and undone_at is null limit 1`, [today]);
+    nudge = !told;
+  }
+  return { ...load, nudge };
 }

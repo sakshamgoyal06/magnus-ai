@@ -9,7 +9,7 @@ import type { VoiceTidier } from "./ai/tidy.js";
 import { asUser, scopedDb, type Db } from "./db/db.js";
 import { SyncJobs } from "./domain/spendSync.js";
 import {
-  AuthError, deleteAccount, exchangeCode, newAuthCode, newInvite, safeAppRedirect, signOut, signOutAll, userForGoogle,
+  AuthError, deleteAccount, exchangeCode, hash, newAuthCode, newInvite, safeAppRedirect, signOut, signOutAll, userForGoogle,
   userFromBearer, type AuthUser, type SignupMode,
 } from "./auth/auth.js";
 import { checkLimit, globalSpend, LIMITS, LimitError, recordUsage, usageToday, type LimitKind } from "./domain/usage.js";
@@ -94,6 +94,8 @@ export interface AppDeps {
 }
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024, files: 5 } });
+/** How long a checked sign-in is trusted before the session is looked up again. */
+const SIGNED_IN_MS = 30_000;
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 const ItemBody = z.object({
@@ -226,10 +228,23 @@ export function createApp(deps: AppDeps) {
 
   // Every /v1 call needs a session (or, during the switch, the old owner token).
   const apiLimiter = rateLimit(600, 60_000, (req) => req.get("authorization") ?? req.ip ?? "");
+  // Who is calling, kept for a short while: the database is a long way from the server (each trip
+  // is about 0.1 s), and looking the session up again on every tap was one of those trips.
+  // Anything that changes a user or ends a session forgets them at once.
+  const signedIn = new Map<string, { user: AuthUser; until: number }>();
+  const forgetUser = (id: string) => { for (const [k, v] of signedIn) if (v.user.id === id) signedIn.delete(k); };
   app.use("/v1", apiLimiter, (req, res, next) => {
-    userFromBearer(root, req.get("authorization"), deps.ownerToken ?? null)
+    const header = req.get("authorization");
+    const key = header ? hash(header) : "";
+    const known = key ? signedIn.get(key) : undefined;
+    if (known && known.until > Date.now()) { res.locals.user = known.user; next(); return; }
+    userFromBearer(root, header, deps.ownerToken ?? null)
       .then((user) => {
-        if (!user) { res.status(401).json({ error: "Not signed in" }); return; }
+        if (!user) { signedIn.delete(key); res.status(401).json({ error: "Not signed in" }); return; }
+        if (key) {
+          if (signedIn.size > 500) signedIn.clear();
+          signedIn.set(key, { user, until: Date.now() + SIGNED_IN_MS });
+        }
         res.locals.user = user;
         next();
       })
@@ -319,6 +334,9 @@ export function createApp(deps: AppDeps) {
       kind: z.enum(["text", "voice"]),
       text: z.string().min(1).max(20_000),
       capturedAt: z.string().optional(),
+      calendar: z.array(z.object({
+        title: z.string().max(300), start: z.string().max(40), end: z.string().max(40).nullish(), allDay: z.boolean().nullish(),
+      })).max(60).nullish(),
     }).parse(req.body);
     const user = res.locals.user as AuthUser;
     const key = `${user.id}:${body.clientId}`;
@@ -1118,10 +1136,11 @@ export function createApp(deps: AppDeps) {
       `update users set name = coalesce($1, name), time_zone = coalesce($2, time_zone), onboarded = coalesce($3, onboarded) where id = lifeos_uid()`,
       [b.name ?? null, b.timeZone ?? null, b.onboarded ?? null],
     );
+    forgetUser(me().id);
     res.json({ user: await meJson() });
   }));
-  r.post("/auth/signout", h(async (req, res) => { await sys((d) => signOut(d, req.get("authorization"))); res.json({ ok: true }); }));
-  r.post("/auth/signout-all", h(async (_req, res) => { await sys((d) => signOutAll(d, me().id)); res.json({ ok: true }); }));
+  r.post("/auth/signout", h(async (req, res) => { forgetUser(me().id); await sys((d) => signOut(d, req.get("authorization"))); res.json({ ok: true }); }));
+  r.post("/auth/signout-all", h(async (_req, res) => { forgetUser(me().id); await sys((d) => signOutAll(d, me().id)); res.json({ ok: true }); }));
   r.get("/me/export", h(async (_req, res) => {
     const tables = [
       "captures", "items", "goals", "seasons", "modes", "day_log", "focus_sessions", "interests",
@@ -1139,6 +1158,7 @@ export function createApp(deps: AppDeps) {
     if (u.isOwner) throw new AuthError("disabled", "The owner account can't be deleted from the app.", 409);
     await googleFor(db)?.disconnect().catch(() => {});
     await removeAllPictures(db, deps.photos ?? null).catch((e) => console.error("board pictures not removed", e));
+    forgetUser(u.id);
     await sys((d) => deleteAccount(d, u.id));
     res.json({ ok: true });
   }));
@@ -1166,6 +1186,7 @@ export function createApp(deps: AppDeps) {
       const id = z.string().uuid().parse(req.params.id);
       if (id === me().id) throw new AuthError("disabled", "You can't turn off your own account.", 409);
       await sys(async (d) => {
+        forgetUser(id);
         await d.query(`update users set status = $2 where id = $1`, [id, status]);
         if (status === "disabled") await signOutAll(d, id);
       });

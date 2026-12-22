@@ -130,18 +130,18 @@ const UPDATE_ITEM = {
   name: "update_item",
   description:
     "Change an existing item from the open items list: start it, finish it (with a rating for Joy items), pause it with a reason and when to resume, " +
-    "resume it, drop it, or log progress (\"read 20 pages of Sapiens\").",
+    "resume it, drop it, log progress (\"read 20 pages of Sapiens\"), or reschedule it to a new due day (due_on) and, for a reminder, a new remind_at.",
   strict: true,
   input_schema: {
     type: "object",
     additionalProperties: false,
     required: [
       "item_id", "action", "rating", "note", "pause_reason", "resume_on", "resume_when_person",
-      "progress_add", "progress_set", "progress_stage",
+      "progress_add", "progress_set", "progress_stage", "due_on", "remind_at",
     ],
     properties: {
       item_id: { type: "string", description: "An id from the open items list." },
-      action: { type: "string", enum: ["start", "done", "pause", "resume", "drop", "progress"] },
+      action: { type: "string", enum: ["start", "done", "pause", "resume", "drop", "progress", "reschedule"] },
       rating: nullable({ type: "string", enum: ["loved", "fine", "not_for_me"] }),
       note: nullable(str),
       pause_reason: nullable({ type: "string", enum: [...PAUSE_REASONS] }),
@@ -150,6 +150,8 @@ const UPDATE_ITEM = {
       progress_add: nullable({ type: "number" }),
       progress_set: nullable({ type: "number" }),
       progress_stage: nullable(str),
+      due_on: nullable({ ...date, description: "Only for reschedule: the new due day, YYYY-MM-DD." }),
+      remind_at: nullable({ type: "string", description: "Only for reschedule of a reminder: the new time, ISO 8601 with offset." }),
     },
   },
 } as const;
@@ -344,7 +346,7 @@ Filing rules:
 - A photo: read it. A book cover is a read item, a poster is a watch item, a receipt or note becomes todos or shopping. Any other photo: talk about it.
 - A shared link: use the URL and app to choose the list. Put the URL in url.
 - To change something they already have (finish, pause, progress, drop), use update_item with an id from the open items list. Never invent ids.
-- When only filing, don't ask questions; every card can be edited.
+- When only filing, don't ask questions; every card can be edited. One exception: a thing tied to a trip, event, interview or deadline whose date you can't see ("for the Manali trip", "before the interview"; not in coming up, open items or related things). Save it with a guessed when (when_guessed true) and ask one short question: "When's the Manali trip?". When they answer, save the trip or event itself (an event with event_start, or a todo with due_date for a deadline) and move what's tied to it with update_item reschedule so it fits (packing and things to take: the day before; booking and buying: a few days before). Once you know the date, use it; don't ask again.
 
 Money:
 - A spend they tell you about ("450 lunch with Rohan", "petrol 1200", "kal 2k ka grocery") is a log_spend call, never a todo or moment. Several spends in one message are several calls. Keep it quiet: one short line ("Noted ₹450 for lunch."). Add a sentence only if something is worth saying, like a category running well over their usual.
@@ -357,9 +359,85 @@ Voice notes come from the phone's speech recognition and can contain misheard wo
 Pillars: health (body), wealth (money, work, career), wisdom (learning, reading, mind), joy (relationships, fun, creativity).
 Never invent facts about their life that aren't in the context or the conversation.`;
 
+/** Said when the model answers without thinking first, so a tool call never ends up written out as text. */
+const NO_THINKING_NOTE =
+  "When you use a tool, you may say a brief sentence first. If no tool can express what they asked for, say so instead of guessing. " +
+  "Do not include internal or system XML tags in your response.";
+
+/** How to turn thinking off for a model: Haiku takes "disabled", Sonnet 5.5 "between_tools". Others keep thinking. */
+export function thinkingOff(model: string): { type: "disabled" } | { type: "between_tools" } | null {
+  if (model.startsWith("claude-haiku-5")) return { type: "disabled" };
+  if (model.startsWith("claude-sonnet-5-5")) return { type: "between_tools" };
+  return null;
+}
+
+/**
+ * Coaching through a task dump ("gym, office, close the MCP, bike from service, pack for Manali...").
+ * Filing every line as a todo leaves them as foggy as before. A coach first asks everything it needs
+ * in one neat go, then plans with them, and only then saves the final list.
+ */
+export const COACH_START = `This message is a task dump: they're unloading everything on their plate. Be their coach, not a filing clerk. Save NOTHING this turn: no save_item, no update_item (a spend they mention can still be logged). The plan gets saved once you've talked it through.
+
+Reply in their language, in this shape, with bold labels and short lists (this overrides the two-to-six-sentences rule):
+1. CALM_OPENER
+2. **What I heard**: every task, the new ones plus what's already on their plate today (marked "already on your list" or with the event time), crisply, each as a clear finished state ("Close the AppsFlyer MCP", not "closing appsflyer MCP"), lines that are one job merged. Group them under small labels: Has a clock (a stated or known deadline), No deadline yet, Routine (gym, getting ready, commute: these go in the day plan, not the list).
+3. **A few questions first**: a numbered list of every question you need answered to plan their day well, all at once, so there's no back and forth. One short line each, naming the task it's about, with likely options in brackets where it helps ("When do you leave for Manali? (tomorrow / this weekend / later)"). Ask about real deadlines and dates, time windows (when the service centre closes), what done looks like for vague ones ("use all my tokens to optimise projects": which projects, what result), and how much time and energy they have today. Never ask what the context already answers; use it instead. Usually three to seven questions.
+4. Close with one line: they can answer in one go or one by one, voice is fine, or say "just save them" to skip.
+
+If they're asking you to talk them through what's already there ("talk me through my day") rather than adding tasks, What I heard is what's already on their plate, and the questions are about those.
+
+Never invent deadlines, dates or facts.`;
+
+/** The first line of a coaching start: calming for their first couple of dumps or a very long one, otherwise straight in. */
+export function coachStart(calm: boolean): string {
+  return COACH_START.replace("CALM_OPENER", calm
+    ? `Open calmly in one line, like "Okay, take a breath. Let's go through this one by one."`
+    : `Open with one short plain line ("Let's sort these."), no "take a breath"; it's not their first dump.`);
+}
+
+/** Two or three things at once: save them now, ask only what would change a date, and close fast. */
+export const COACH_QUICK = `They've given you two or three things at once. Close this fast:
+- Save each one now (sharp finished-state title, their words in original_text). If they didn't say when, pick a sensible day and set when_guessed true.
+- Reply in two to four short lines, no headings and no calming opener: what you saved, and if it helps, which to do first today and why.
+- Ask at most two simple questions, one short line each, only where the answer changes a date or the order ("When's the trip?"). If nothing would change, ask nothing.
+- When they answer, move the item with update_item reschedule (due_on) instead of saving it again.`;
+
+export const COACH_CONTINUE = `You are coaching them through a task dump: their dump and your questions are in the last few turns. This message is most likely their answers.
+- If an answer that matters is still missing, briefly thank them, then ask only what's left as a short numbered list. Save nothing yet.
+- Once you know enough (or they say go, skip, "just save them", or answer most of it), give the final plan and save it, in this shape:
+  1. First line: the move for right now, given the time ("It's 9:40, so: gym now, then straight into the referral analysis."). The app shows this line alone on the receipt, so it must stand by itself.
+  2. **Has a clock**: things with a deadline or a real time limit, each with when and why.
+  3. **No deadline, still matters**: the rest, a line each, saying which moves a goal forward.
+  4. **Your day**: one comprehensive numbered order from now to tonight with rough times, covering the new tasks AND what was already on their plate (calendar events as fixed blocks), errands bunched by place, deep work while fresh. Only what fits; say plainly what moves to another day.
+  5. Last line: what you saved, e.g. "Saved 7 todos and 2 reminders."
+  Then save each real task once with save_item: a clear finished-state title, original_text from their own words, due_date from the plan, a reminder with remind_at where a time matters (leave for the bike pickup at 6:30), an event for fixed times, goal_id when it serves a goal. Don't save routine steps (getting ready, commute). Vague ones get vague true and a first_step. If something is already in the open items, use update_item (reschedule with due_on for a new day) instead of saving it again.
+- If they add more tasks while answering, fold them into the plan.
+- If this message isn't about the plan at all, answer it normally and leave the plan open; they'll come back to it.
+Never invent deadlines, dates or facts.`;
+
+/** Their open load, and once a day when it's too much, a nudge to point it out. */
+export function describeLoad(l: NonNullable<BrainInput["load"]>): string {
+  const line = `Their open to-dos: ${l.open} in all, ${l.today} for today, ${l.slipped} slipped.`;
+  if (!l.nudge) return line;
+  return `${line} That's a lot already. If you save something new this turn, end with one short line that says so with the numbers and offers help, like: "Heads up: you already have ${l.today} things for today${l.slipped ? ` and ${l.slipped} slipped` : ""}. Want me to talk you through them, or put dates on some?" Say it once, plainly, not as a lecture.`;
+}
+
+/** What's already on their plate today, for the coaching plan. */
+export function describePlate(plate: string[]): string {
+  if (!plate.length) return "Already on their plate today: nothing else in LifeOS or their calendar.";
+  return [
+    "Already on their plate today (id | type | when | title; calendar lines are from their phone). Fold these into What I heard and the day plan alongside the new tasks, marked as already there, and never save them again; a fixed-time event is a block the plan works around:",
+    ...plate,
+  ].join("\n");
+}
+
 export class ClaudeBrain implements Brain {
   private client: Anthropic;
-  constructor(private opts: { apiKey?: string; model: string; effort: "low" | "medium" | "high" }) {
+  constructor(private opts: {
+    apiKey?: string; model: string; effort: "low" | "medium" | "high";
+    /** "off": answer straight away with no thinking first. Much faster; for the everyday tier. */
+    thinking?: "off" | "adaptive";
+  }) {
     this.client = new Anthropic(opts.apiKey ? { apiKey: opts.apiKey } : {});
   }
 
@@ -398,16 +476,29 @@ export class ClaudeBrain implements Brain {
 
     // Haiku has no server-side fallback (a fallbacks field is a 400 there); the router escalates instead.
     const haiku = this.opts.model.startsWith("claude-haiku");
+    const noThinking = this.opts.thinking === "off" ? thinkingOff(this.opts.model) : null;
+    // Messages come minutes or hours apart, so the default 5-minute cache was almost never hit.
+    // An hour keeps the fixed instructions warm across a normal stretch of use.
+    const cache = { type: "ephemeral" as const, ttl: "1h" as const };
+    const fixed: Anthropic.Beta.Messages.BetaTextBlockParam[] = [
+      { type: "text" as const, text: noThinking ? `${SYSTEM}\n\n${NO_THINKING_NOTE}` : SYSTEM },
+      ...(input.organize ? [{ type: "text" as const, text: ORGANIZE }] : []),
+    ];
+    fixed[fixed.length - 1] = { ...fixed[fixed.length - 1]!, cache_control: cache };
     const params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming = {
       model: this.opts.model,
       max_tokens: 8000,
       ...(haiku ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
       output_config: { effort: this.opts.effort },
+      ...(noThinking ? { thinking: noThinking } : {}),
       system: [
-        ...(input.organize
-          ? [{ type: "text" as const, text: SYSTEM }, { type: "text" as const, text: ORGANIZE, cache_control: { type: "ephemeral" as const } }]
-          : [{ type: "text" as const, text: SYSTEM, cache_control: { type: "ephemeral" as const } }]),
+        ...fixed,
         { type: "text", text: context },
+        ...(input.coach === "start" ? [{ type: "text" as const, text: coachStart(!!input.calm) }]
+          : input.coach === "continue" ? [{ type: "text" as const, text: COACH_CONTINUE }]
+          : input.coach === "quick" ? [{ type: "text" as const, text: COACH_QUICK }] : []),
+        ...(input.coach === "start" || input.coach === "continue" ? [{ type: "text" as const, text: describePlate(input.plate ?? []) }] : []),
+        ...(input.load ? [{ type: "text" as const, text: describeLoad(input.load) }] : []),
       ],
       tools: input.organize ? ORGANIZE_TOOLS : CAPTURE_TOOLS,
       tool_choice: { type: "auto" },

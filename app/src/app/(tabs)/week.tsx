@@ -1,8 +1,9 @@
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { RefreshControl, View } from "react-native";
+import { Icon } from "../../components/Icon";
 import { ItemRow } from "../../components/ItemRow";
-import { Body, Button, Card, H1, H2, Label, Mono, Muted, PillarDot, ProgressBar, Row, Screen } from "../../components/ui";
+import { Body, Button, Card, H1, H2, Label, Mono, Muted, PillarMark, ProgressBar, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { markDone } from "../../lib/actions";
 import { api } from "../../lib/api";
@@ -44,7 +45,7 @@ export default function Week() {
           <Label>This season's focus</Label>
           {focusGoals.map((g) => (
             <View key={g.id} style={{ gap: 4 }}>
-              <Row><PillarDot pillar={g.pillar} /><Body style={{ flex: 1 }}>{g.title}</Body>{g.target ? <Mono>{g.current ?? 0}/{g.target}{g.unit ? ` ${g.unit}` : ""}</Mono> : null}</Row>
+              <Row><PillarMark pillar={g.pillar} /><Body style={{ flex: 1 }}>{g.title}</Body>{g.target ? <Mono>{g.current ?? 0}/{g.target}{g.unit ? ` ${g.unit}` : ""}</Mono> : null}</Row>
               {g.target ? <ProgressBar value={(g.current ?? 0) / g.target} color={t.pillar[g.pillar]} /> : null}
             </View>
           ))}
@@ -64,7 +65,7 @@ export default function Week() {
               {evs.map((e) => (
                 <Row key={e.id} gap={12} style={{ paddingVertical: 2 }}>
                   <Mono style={{ width: 48 }}>{e.allDay ? "all day" : hhmm(e.start)}</Mono>
-                  <View style={{ width: 3, height: 18, borderRadius: 2, backgroundColor: e.color }} />
+                  <Icon name="calendar-dots" size={18} color={t.muted} />
                   <Body style={{ flex: 1 }} numberOfLines={1}>{e.title}</Body>
                 </Row>
               ))}
@@ -88,7 +89,7 @@ export default function Week() {
           <Body>{data?.done.length ?? 0} things done.</Body>
           {PILLARS.map((p) => (
             <View key={p} style={{ gap: 4 }}>
-              <Row><PillarDot pillar={p} /><Body style={{ flex: 1 }}>{PILLAR_LABEL[p]}</Body><Mono>{Math.round(minutes(p))} min focus</Mono></Row>
+              <Row><PillarMark pillar={p} /><Body style={{ flex: 1 }}>{PILLAR_LABEL[p]}</Body><Mono>{Math.round(minutes(p))} min focus</Mono></Row>
               <ProgressBar value={minutes(p) / maxMin} color={t.pillar[p]} />
             </View>
           ))}

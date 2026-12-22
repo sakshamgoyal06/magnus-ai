@@ -2,37 +2,61 @@ import { useColorScheme } from "react-native";
 
 export type Pillar = "health" | "wealth" | "wisdom" | "joy";
 
+/**
+ * The palette is block-printed cotton: an undyed ground, one dark ink, four dyes. See docs/design.md.
+ *
+ * One rule decides every colour: a colour names a pillar of life, or it warns you. Nothing else is
+ * coloured. Buttons, the mic and your own messages are ink on the ground, so yellow only ever means Wealth.
+ *
+ * - `dye` is a pillar as a flat field (tiles, the next-up card). The same four in light and dark; `onDye` is
+ *   the ink printed on it.
+ * - `pillar` is a pillar as text, an icon or a thin mark on the ground, dark enough or light enough to read.
+ */
+const dye: Record<Pillar, string> = { health: "#6FBF73", wealth: "#EDB72F", wisdom: "#8DA2F7", joy: "#F272B6" };
+
 const light = {
-  bg: "#F4F5F1", surface: "#FFFFFF", ink: "#161A17", muted: "#6B736C", line: "#E3E6E0",
-  action: "#161A17", actionInk: "#FFFFFF", critical: "#C8413B", sunk: "#ECEEE8",
-  pillar: { health: "#1F9D6B", wealth: "#C4880F", wisdom: "#4C5BD9", joy: "#E04F7A" } as Record<Pillar, string>,
+  bg: "#F6F5F2", surface: "#FFFFFF", raised: "#EAE8E3", ink: "#1F1A18", muted: "#6A6262", line: "#DFDBD5",
+  action: "#1F1A18", actionInk: "#FFFFFF", critical: "#C2331A", onCritical: "#FFFFFF", sunk: "#ECEAE5", scrim: "rgba(31,26,24,0.45)",
+  pillar: { health: "#28733A", wealth: "#875C00", wisdom: "#3F51C4", joy: "#B8286F" } as Record<Pillar, string>,
+  dye, onDye: "#1A1416",
 };
 const dark: typeof light = {
-  bg: "#0F1620", surface: "#18222E", ink: "#E8EDF3", muted: "#8D9AA8", line: "#253242",
-  action: "#F2B544", actionInk: "#0F1620", critical: "#F0716B", sunk: "#131C27",
-  pillar: { health: "#3FC48D", wealth: "#E0A83A", wisdom: "#7D8CF0", joy: "#F07A9B" },
+  bg: "#181416", surface: "#231D20", raised: "#352C30", ink: "#F3ECE6", muted: "#ADA1A4", line: "#3B3236",
+  action: "#F3ECE6", actionInk: "#181416", critical: "#FF6647", onCritical: "#1A1416", sunk: "#2C2529", scrim: "rgba(0,0,0,0.6)",
+  pillar: dye,
+  dye, onDye: "#1A1416",
 };
 
 export type Colors = typeof light;
+export type Theme = Colors & { dark: boolean };
 
-export function useTheme(): Colors & { dark: boolean } {
-  const scheme = useColorScheme();
-  return scheme === "dark" ? { ...dark, dark: true } : { ...light, dark: false };
+const themes = { light: { ...light, dark: false }, dark: { ...dark, dark: true } };
+
+export function useTheme(): Theme {
+  return useColorScheme() === "dark" ? themes.dark : themes.light;
 }
 
 export const palettes = { light, dark };
 
-// Fonts are embedded at build time by the expo-font plugin; on Android the family is the file name.
-export const font = {
-  heading: "BricolageGrotesque_600SemiBold",
-  headingBold: "BricolageGrotesque_700Bold",
-  body: "Figtree_400Regular",
-  bodyMedium: "Figtree_500Medium",
-  bodySemi: "Figtree_600SemiBold",
-  mono: "JetBrainsMono_500Medium",
-};
+/** A colour thinned over whatever is behind it, for soft tiles and tags. */
+export const tint = (hex: string, alpha = 0.16) => hex + Math.round(alpha * 255).toString(16).padStart(2, "0");
 
-export const radius = 16;
+/**
+ * One family, Anek Devanagari, so Hindi and English on the same line look like one voice. Five cuts, made by
+ * design/fonts.py. Embedded at build time by the expo-font plugin; on Android the family is the file name.
+ */
+export const font = {
+  heading: "LifeOS_Head",
+  headingBold: "LifeOS_Bold",
+  body: "LifeOS_Body",
+  bodyMedium: "LifeOS_Medium",
+  bodySemi: "LifeOS_Semi",
+  /** Times and money: the same family with `tabular`, so digits line up in columns. */
+  mono: "LifeOS_Medium",
+};
+export const tabular = { fontVariant: ["tabular-nums" as const] };
+
+export const radius = 20;
 export const space = (n: number) => n * 4;
 
 export const PILLAR_LABEL: Record<Pillar, string> = { health: "Health", wealth: "Wealth", wisdom: "Wisdom", joy: "Joy" };

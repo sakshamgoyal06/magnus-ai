@@ -1,7 +1,7 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Linking, Pressable, Text } from "react-native";
+import { Icon } from "../../components/Icon";
 import { Body, Button, Card, H2, Label, Muted, Pill, Row, Screen } from "../../components/ui";
 import { shortDate, spendsApi, type SpendEmail } from "../../lib/spends";
 import { font, useTheme } from "../../lib/theme";
@@ -21,7 +21,7 @@ export default function SpendEmailScreen() {
   return (
     <Screen header={
       <Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
-        <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
+        <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Icon name="arrow-left" size={24} color={t.ink} /></Pressable>
       </Row>
     }>
       {!mail ? <Muted>{error ?? "Fetching from Gmail…"}</Muted> : (

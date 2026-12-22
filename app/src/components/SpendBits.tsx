@@ -1,21 +1,16 @@
-import Feather from "@expo/vector-icons/Feather";
 import React, { useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
 import {
   CATEGORY_META, PAID_LABEL, PAID_VIA, SOURCE_LABEL, SPEND_CATEGORIES, counted, rupees, shortDate, spendsApi, whenLabel,
   type LogResult, type PaidVia, type Spend, type SpendCategory,
 } from "../lib/spends";
-import { font, useTheme } from "../lib/theme";
+import { Tile } from "./Icon";
+import { font, tabular, useTheme } from "../lib/theme";
 import { Body, Button, Chip, Field, Label, Muted, Row, Sheet } from "./ui";
 
-type FeatherName = React.ComponentProps<typeof Feather>["name"];
-
 export function CategoryIcon({ category, size = 18 }: { category: SpendCategory; size?: number }) {
-  const t = useTheme();
   return (
-    <View style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: t.sunk, alignItems: "center", justifyContent: "center" }}>
-      <Feather name={(CATEGORY_META[category]?.icon ?? "circle") as FeatherName} size={size} color={t.pillar.wealth} />
-    </View>
+    <Tile name={CATEGORY_META[category]?.icon ?? "circle"} pillar="wealth" size={size * 2} />
   );
 }
 
@@ -27,7 +22,7 @@ export function SpendRow({ s, sources, onPress, right }: { s: Spend; sources?: s
   const from = (sources ?? [s.source]).map((x) => SOURCE_LABEL[x] ?? x).filter((v, i, a) => a.indexOf(v) === i).join(" + ");
   return (
     <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => ({
-      flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: t.line, opacity: pressed ? 0.7 : 1,
+      flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, opacity: pressed ? 0.7 : 1,
     })}>
       <CategoryIcon category={s.category} />
       <View style={{ flex: 1, gap: 2 }}>
@@ -36,7 +31,7 @@ export function SpendRow({ s, sources, onPress, right }: { s: Spend; sources?: s
         <Muted numberOfLines={1}>{whenLabel(s)} · {meta.label} · {from}{s.my_share != null ? ` · your share ${rupees(s.my_share)}` : ""}</Muted>
         {right}
       </View>
-      <Text style={{ fontFamily: font.mono, fontSize: 15, color: s.direction === "credit" ? t.pillar.health : counts ? t.ink : t.muted }}>
+      <Text style={{ fontFamily: font.mono, ...tabular, fontSize: 16, color: counts || s.direction === "credit" ? t.ink : t.muted }}>
         {s.direction === "credit" ? "+" : ""}{rupees(s.amount)}
       </Text>
     </Pressable>
@@ -98,10 +93,10 @@ export function LogSpendSheet({ visible, onClose, onDone }: {
       </Row>
       <Label>Category (Magnus picks if you skip)</Label>
       <Row style={{ flexWrap: "wrap" }}>
-        {SPEND_CATEGORIES.map((c) => <Chip key={c} label={CATEGORY_META[c].label} selected={cat === c} onPress={() => setCat(cat === c ? null : c)} />)}
+        {SPEND_CATEGORIES.map((c) => <Chip key={c} icon={CATEGORY_META[c].icon} label={CATEGORY_META[c].label} selected={cat === c} onPress={() => setCat(cat === c ? null : c)} />)}
       </Row>
       <Row style={{ flexWrap: "wrap" }}>
-        <Chip label="Split with someone" selected={split} onPress={() => setSplit(!split)} />
+        <Chip icon="users" label="Split with someone" selected={split} onPress={() => setSplit(!split)} />
       </Row>
       {split ? (
         <>

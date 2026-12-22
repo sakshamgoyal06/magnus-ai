@@ -1,10 +1,10 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, View } from "react-native";
+import { Icon } from "../../components/Icon";
 import { JournalCandidates } from "../../components/JournalCandidates";
 import { EntryCard, JournalComposer, MoodStrip, type ComposerHandle } from "../../components/Journal";
-import { Body, Card, Empty, H1, H2, Muted, Row, Screen } from "../../components/ui";
+import { Body, Card, Empty, H1, H2, Muted, PillarMark, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { useTopic } from "../../lib/bus";
 import { api } from "../../lib/api";
@@ -44,7 +44,7 @@ export default function JournalTab() {
     <Screen inTabs refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void pull()} />}>
       <Row style={{ justifyContent: "space-between", paddingTop: 8 }}>
         <Row gap={12}>
-          <Pressable onPress={() => router.navigate("/lists")} hitSlop={12} accessibilityLabel="Back to Lists"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
+          <Pressable onPress={() => router.navigate("/lists")} hitSlop={12} accessibilityLabel="Back to Lists"><Icon name="arrow-left" size={24} color={t.ink} /></Pressable>
           <H1>Journal</H1>
         </Row>
         <ProfileButton />
@@ -67,7 +67,7 @@ export default function JournalTab() {
       {earlier.map((e) => <EntryCard key={e.clientId} e={e} />)}
 
       {!entries.length ? (
-        <Empty title="Nothing here yet, and that's fine" line="Say how today went in a few words. Magnus remembers what's weighing on you and what you got past." />
+        <Empty icon="notebook" title="Nothing here yet, and that's fine" line="Say how today went in a few words. Magnus remembers what's weighing on you and what you got past." />
       ) : null}
       {entries.length ? <View style={{ paddingVertical: 8 }}><Muted style={{ textAlign: "center" }}>The last 60 days are kept on this phone. Older entries stay on your server.</Muted></View> : null}
     </Screen>
@@ -82,10 +82,10 @@ function MomentsCard() {
   return (
     <Card onPress={() => router.push("/moments")}>
       <Row style={{ justifyContent: "space-between" }}>
-        <Row gap={6}><Feather name="star" size={16} color={t.ink} /><H2>Moments</H2></Row>
+        <Row gap={6}><Icon name="flower" size={16} color={t.ink} /><H2>Moments</H2></Row>
         <Muted>{moments.length ? `${moments.length} · See all` : "See all"}</Muted>
       </Row>
-      {moments.slice(0, 3).map((m) => <Body key={m.id} numberOfLines={1}>· {m.title}</Body>)}
+      {moments.slice(0, 3).map((m) => <Row key={m.id} gap={10} style={{ paddingVertical: 2 }}><PillarMark pillar={m.pillar} size={18} /><Body style={{ flex: 1 }} numberOfLines={1}>{m.title}</Body></Row>)}
       {!moments.length ? <Muted>Things you ask Magnus to note in Chat (“note this: …”) show up here.</Muted> : null}
     </Card>
   );

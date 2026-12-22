@@ -31,14 +31,14 @@ export function BoardTodayCard() {
   return (
     <Card style={{ padding: 0, overflow: "hidden", gap: 0 }}>
       <Pressable onPress={() => router.push({ pathname: "/board/[id]", params: { id: card.id } })} accessibilityRole="button" accessibilityLabel={`Open ${card.title} on your board`}>
-        <CardPicture card={card} rounded={0} style={{ height: 150 }} />
+        <CardPicture card={card} rounded={0} style={{ height: card.imageUrl || card.image_path ? 150 : 84 }} />
       </Pressable>
       <View style={{ padding: 16, gap: 8 }}>
         <Row style={{ justifyContent: "space-between" }}>
           <Label>From your board</Label>
           {g?.target ? <Mono>{g.current ?? 0} / {g.target}{g.unit ? ` ${g.unit}` : ""}</Mono> : null}
         </Row>
-        <Text style={{ fontFamily: font.heading, fontSize: 18, color: t.ink }}>{card.title}</Text>
+        <Text style={{ fontFamily: font.heading, fontSize: 19, lineHeight: 26, color: t.ink }}>{card.title}</Text>
         {line ? <Body>{line}</Body> : <Body style={{ color: t.muted }}>No plan yet. Open it to add one in two taps.</Body>}
         {stepOpen ? (
           <View style={{ gap: 8 }}>

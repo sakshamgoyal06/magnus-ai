@@ -1,4 +1,3 @@
-import Feather from "@expo/vector-icons/Feather";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
@@ -6,8 +5,9 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, BackHandler, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from "react-native";
 import Animated, { FadeIn, FadeInDown, FadeInUp, FadeOutUp, ZoomIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Icon, MagnusMark, Tile, type IconName } from "../components/Icon";
 import { pickPicture } from "../components/BoardBits";
-import { Confetti, CountUp, Glow, Pulse, Y, YBody, YButton, YCard, YChip, YField, YLabel, YTitle } from "../components/NewYearBits";
+import { Confetti, CountUp, Pulse, StampProgress, StampRow, Y, YBody, YButton, YCard, YChip, YField, YLabel, YTitle } from "../components/NewYearBits";
 import { boardApi, PillarFullError } from "../lib/board";
 import { getKv, setKv } from "../lib/db";
 import { ymd } from "../lib/logic";
@@ -21,9 +21,9 @@ import { font, PILLAR_LABEL, PILLARS } from "../lib/theme";
 
 const PILLAR_COLOR: Record<YPillar, string> = Y.pillar;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const CHOICES: { key: GoalChoice; label: string; icon: React.ComponentProps<typeof Feather>["name"]; line: string }[] = [
+const CHOICES: { key: GoalChoice; label: string; icon: IconName; line: string }[] = [
   { key: "keep", label: "Keep going", icon: "arrow-right", line: "Carries into next year" },
-  { key: "level_up", label: "Level up", icon: "trending-up", line: "A bigger version of it" },
+  { key: "level_up", label: "Level up", icon: "trend-up", line: "A bigger version of it" },
   { key: "done", label: "Done", icon: "check", line: "Close it as a win" },
   { key: "let_go", label: "Let go", icon: "wind", line: "A decision, not a failure" },
 ];
@@ -174,7 +174,6 @@ export default function NewYear() {
   if (error || (state && !state.year)) {
     return (
       <View style={{ flex: 1, paddingTop: insets.top + 24, padding: 24, gap: 16 }}>
-        <Glow />
         <YTitle>{error ? "Couldn't open the journey" : "Nothing to plan right now"}</YTitle>
         <YBody>{error ?? "The New Year journey opens in mid-December."}</YBody>
         <YButton title="Back" kind="secondary" onPress={() => router.back()} />
@@ -182,7 +181,7 @@ export default function NewYear() {
     );
   }
   if (!d || !state) {
-    return <View style={{ flex: 1 }}><Glow /><View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}><Pulse><YTitle size={64}>✦</YTitle></Pulse></View></View>;
+    return <View style={{ flex: 1, backgroundColor: Y.bg }}><View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}><Pulse><MagnusMark size={72} dyed /></Pulse></View></View>;
   }
 
   const year = d.year;
@@ -204,18 +203,12 @@ export default function NewYear() {
 
   return (
     <View style={{ flex: 1, backgroundColor: Y.bg }}>
-      <Glow tone={stepIndex} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, paddingTop: insets.top }}>
         {/* Top: progress and close. */}
         <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 10 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-            <Pressable onPress={leave} hitSlop={12} accessibilityLabel="Close"><Feather name="x" size={24} color={Y.ink} /></Pressable>
-            <View style={{ flex: 1, flexDirection: "row", gap: 3 }}>
-              {steps.map((s, i) => (
-                <View key={s} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= stepIndex ? Y.action : "rgba(232,237,243,0.14)" }} />
-              ))}
-            </View>
-            <Text style={{ fontFamily: font.mono, fontSize: 12, color: Y.muted }}>{closing}→{year}</Text>
+            <Pressable onPress={leave} hitSlop={12} accessibilityLabel="Close"><Icon name="x" size={24} color={Y.ink} /></Pressable>
+            <StampProgress count={steps.length} at={stepIndex} />
           </View>
         </View>
 
@@ -226,10 +219,10 @@ export default function NewYear() {
             {step === "numbers" ? <Numbers state={state} /> : null}
             {step === "wins" ? <Wins d={d} state={state} update={update} /> : null}
             {step === "lessons" ? (
-              <Pick3 title={`What did ${closing} teach you?`} line="Tap what's true or add your own. These come back when you need them." chips={LESSON_CHIPS} value={d.lessons} onChange={(lessons) => update({ lessons })} color={Y.glowC} placeholder="A lesson, in your words" />
+              <Pick3 title={`What did ${closing} teach you?`} line="Tap what's true or add your own. These come back when you need them." chips={LESSON_CHIPS} value={d.lessons} onChange={(lessons) => update({ lessons })} placeholder="A lesson, in your words" />
             ) : null}
             {step === "leave" ? (
-              <Pick3 title={`What stays in ${closing}?`} line="Habits, worries, ways of working. Name them and leave them here." chips={LEAVE_CHIPS} value={d.leave} onChange={(leave) => update({ leave })} color={Y.glowB} placeholder="Something to leave behind" />
+              <Pick3 title={`What stays in ${closing}?`} line="Habits, worries, ways of working. Name them and leave them here." chips={LEAVE_CHIPS} value={d.leave} onChange={(leave) => update({ leave })} placeholder="Something to leave behind" />
             ) : null}
             {step === "goals" ? <OpenGoals d={d} open={open} update={update} /> : null}
             {step === "word" ? <Word d={d} update={update} year={year} /> : null}
@@ -271,21 +264,20 @@ export default function NewYear() {
 function Intro({ closing, year, hasGoals }: { closing: number; year: number; hasGoals: boolean }) {
   return (
     <View style={{ gap: 18, paddingTop: 24 }}>
+      <StampRow size={44} />
       <Animated.View entering={FadeIn.delay(100).duration(600)}>
         <Text style={{ fontFamily: font.headingBold, fontSize: 40, color: Y.muted, textDecorationLine: "line-through" }}>{closing}</Text>
       </Animated.View>
       <Animated.View entering={ZoomIn.delay(450).springify()}>
-        <Pulse><Text style={{ fontFamily: font.headingBold, fontSize: 112, lineHeight: 116, color: Y.action, letterSpacing: -4 }}>{year}</Text></Pulse>
+        <Pulse><Text style={{ fontFamily: font.headingBold, fontSize: 112, lineHeight: 124, color: Y.action, letterSpacing: -4 }}>{year}</Text></Pulse>
       </Animated.View>
       <Animated.View entering={FadeInUp.delay(800).duration(500)} style={{ gap: 12 }}>
         <YTitle size={28}>Close this year properly. Make the next one count.</YTitle>
         <YBody>About 8 minutes. A look back, {hasGoals ? "a call on the goals you have, " : ""}then goals for {year} that hold up on bad days too.</YBody>
         <View style={{ gap: 8, marginTop: 4 }}>
-          {["Look back: your year in numbers, wins and lessons", `Choose up to ${MAX_GOALS} goals and a word for ${year}`, "Break each into a steady action and a bad-day minimum", "Add a picture, lock it in"].map((l, i) => (
-            <Animated.View key={l} entering={FadeInDown.delay(1000 + i * 120)} style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
-              <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: "rgba(242,181,68,0.18)", alignItems: "center", justifyContent: "center" }}>
-                <Text style={{ fontFamily: font.bodySemi, fontSize: 12, color: Y.action }}>{i + 1}</Text>
-              </View>
+          {([["arrow-counter-clockwise", "Look back: your year in numbers, wins and lessons"], ["target", `Choose up to ${MAX_GOALS} goals and a word for ${year}`], ["shield-check", "Break each into a steady action and a bad-day minimum"], ["lock", "Add a picture, lock it in"]] as [IconName, string][]).map(([icon, l], i) => (
+            <Animated.View key={l} entering={FadeInDown.delay(1000 + i * 120)} style={{ flexDirection: "row", gap: 14, alignItems: "center" }}>
+              <Icon name={icon} size={22} color={Y.ink2} />
               <YBody style={{ flex: 1 }}>{l}</YBody>
             </Animated.View>
           ))}
@@ -298,11 +290,11 @@ function Intro({ closing, year, hasGoals }: { closing: number; year: number; has
 function OldLetter({ letter }: { letter: NonNullable<JourneyState["letter"]> }) {
   return (
     <View style={{ gap: 16, paddingTop: 12 }}>
-      <YLabel color={Y.action}>A letter from you · {letter.written}</YLabel>
+      <YLabel>A letter from you · {letter.written}</YLabel>
       <YTitle>You wrote this a year ago.</YTitle>
       <Animated.View entering={ZoomIn.delay(200).springify()}>
-        <YCard style={{ backgroundColor: "#F6EBD2", borderColor: "#F6EBD2", padding: 22, transform: [{ rotate: "-1deg" }] }}>
-          <Text style={{ fontFamily: font.body, fontSize: 17, lineHeight: 26, color: "#2A2116" }}>{letter.text}</Text>
+        <YCard style={{ backgroundColor: Y.paper, padding: 22 }}>
+          <Text style={{ fontFamily: font.body, fontSize: 17, lineHeight: 26, color: Y.paperInk }}>{letter.text}</Text>
         </YCard>
       </Animated.View>
     </View>
@@ -311,31 +303,32 @@ function OldLetter({ letter }: { letter: NonNullable<JourneyState["letter"]> }) 
 
 function Numbers({ state }: { state: JourneyState }) {
   const s = state.stats;
-  const tiles: { n: number; label: string; color: string }[] = s ? [
-    { n: s.daysCaptured, label: "days you showed up", color: Y.action },
-    { n: s.itemsDone, label: "things done", color: Y.glowD },
-    { n: s.captures, label: "thoughts captured", color: Y.glowC },
-    { n: s.journal, label: "journal entries", color: Y.glowB },
-    { n: s.goalsDone, label: "goals done", color: Y.pillar.wealth },
-    { n: s.longestStreak, label: "day best streak", color: Y.pillar.health },
+  const tiles: { n: number; label: string; icon: IconName }[] = s ? [
+    { n: s.daysCaptured, label: "days you showed up", icon: "calendar-dots" },
+    { n: s.itemsDone, label: "things done", icon: "check-circle" },
+    { n: s.captures, label: "thoughts captured", icon: "microphone" },
+    { n: s.journal, label: "journal entries", icon: "notebook" },
+    { n: s.goalsDone, label: "goals done", icon: "target" },
+    { n: s.longestStreak, label: "day best streak", icon: "fire" },
   ] : [];
   return (
     <View style={{ gap: 16 }}>
-      <YLabel color={Y.action}>{state.closing} in numbers</YLabel>
+      <YLabel>{state.closing} in numbers</YLabel>
       <YTitle>{yearHeadline(s)}</YTitle>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
         {tiles.map((t, i) => (
           <Animated.View key={t.label} entering={ZoomIn.delay(120 + i * 110).springify()} style={{ width: "48%", flexGrow: 1 }}>
-            <YCard style={{ minHeight: 112, justifyContent: "flex-end", borderTopWidth: 3, borderTopColor: t.color }}>
-              <CountUp to={t.n} delay={200 + i * 110} style={{ color: t.color }} />
-              <Text style={{ fontFamily: font.bodyMedium, fontSize: 14, color: Y.ink2 }}>{t.label}</Text>
+            <YCard style={{ minHeight: 132, justifyContent: "space-between" }}>
+              <Icon name={t.icon} size={24} color={Y.muted} />
+              <CountUp to={t.n} delay={200 + i * 110} />
+              <Text style={{ fontFamily: font.bodyMedium, fontSize: 15, color: Y.ink2 }}>{t.label}</Text>
             </YCard>
           </Animated.View>
         ))}
       </View>
       {s?.bestMonth ? (
         <Animated.View entering={FadeInUp.delay(900)}>
-          <YCard edge={Y.action}><YBody>Your biggest month was <Text style={{ fontFamily: font.bodySemi, color: Y.ink }}>{MONTHS[s.bestMonth.month - 1]}</Text>, with {s.bestMonth.captures} captures.{s.cameTrue ? ` ${s.cameTrue} picture${s.cameTrue === 1 ? "" : "s"} on your Board came true.` : ""}</YBody></YCard>
+          <YCard><YBody>Your biggest month was <Text style={{ fontFamily: font.bodySemi, color: Y.ink }}>{MONTHS[s.bestMonth.month - 1]}</Text>, with {s.bestMonth.captures} captures.{s.cameTrue ? ` ${s.cameTrue} picture${s.cameTrue === 1 ? "" : "s"} on your Board came true.` : ""}</YBody></YCard>
         </Animated.View>
       ) : null}
     </View>
@@ -346,27 +339,27 @@ function Wins({ d, state, update }: { d: Draft; state: JourneyState; update: (p:
   const chips = [...new Set([...state.doneThisYear.map((g) => g.title), ...state.cameTrue.map((c) => c.title)])].slice(0, 8);
   return (
     <View style={{ gap: 16 }}>
-      <YLabel color={Y.action}>Look back</YLabel>
+      <YLabel>Look back</YLabel>
       <YTitle>How was {d.year - 1}, really?</YTitle>
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
         {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => {
           const on = d.rating != null && n <= d.rating;
           return (
             <Pressable key={n} onPress={() => { void Haptics.selectionAsync(); update({ rating: n }); }} hitSlop={4} accessibilityLabel={`${n} out of 10`}
-              style={{ width: 30, height: 44, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: on ? Y.action : "rgba(232,237,243,0.07)" }}>
+              style={{ width: 30, height: 44, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: on ? Y.action : Y.off }}>
               <Text style={{ fontFamily: font.bodySemi, fontSize: 14, color: on ? Y.actionInk : Y.ink2 }}>{n}</Text>
             </Pressable>
           );
         })}
       </View>
       {d.rating ? <Animated.View entering={FadeIn}><YBody color={Y.action}>{d.rating >= 8 ? "A great year. Let's keep that energy." : d.rating >= 5 ? "Solid. Some good, some to learn from." : "A hard one. You're still here, planning. That matters."}</YBody></Animated.View> : null}
-      <Pick3 title="What went right?" small line={chips.length ? "From your goals and Board. Tap the ones worth celebrating, add the rest." : "Big or small. Name up to six."} chips={chips} value={d.wins} onChange={(wins) => update({ wins })} color={Y.glowD} placeholder="A win from this year" />
+      <Pick3 title="What went right?" small line={chips.length ? "From your goals and Board. Tap the ones worth celebrating, add the rest." : "Big or small. Name up to six."} chips={chips} value={d.wins} onChange={(wins) => update({ wins })} placeholder="A win from this year" />
     </View>
   );
 }
 
-function Pick3({ title, line, chips, value, onChange, color, placeholder, small }: {
-  title: string; line: string; chips: string[]; value: string[]; onChange: (v: string[]) => void; color: string; placeholder: string; small?: boolean;
+function Pick3({ title, line, chips, value, onChange, placeholder, small }: {
+  title: string; line: string; chips: string[]; value: string[]; onChange: (v: string[]) => void; placeholder: string; small?: boolean;
 }) {
   const [text, setText] = useState("");
   const all = [...new Set([...chips, ...value])];
@@ -382,7 +375,7 @@ function Pick3({ title, line, chips, value, onChange, color, placeholder, small 
       <YBody>{line}</YBody>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {all.map((c) => (
-          <YChip key={c} label={c} color={color} selected={value.includes(c)}
+          <YChip key={c} label={c} selected={value.includes(c)}
             onPress={() => onChange(value.includes(c) ? value.filter((x) => x !== c) : value.length < 6 ? [...value, c] : value)} />
         ))}
       </View>
@@ -401,17 +394,17 @@ function OpenGoals({ d, open, update }: { d: Draft; open: JourneyState["goals"];
   };
   return (
     <View style={{ gap: 16 }}>
-      <YLabel color={Y.action}>Your goals right now</YLabel>
+      <YLabel>Your goals right now</YLabel>
       <YTitle>Carry on, level up, or close?</YTitle>
       <YBody>Every goal gets a clear call. Letting go is a decision, and it frees room for what matters next.</YBody>
       {open.map((g, i) => {
         const c = d.choices[g.id];
         return (
           <Animated.View key={g.id} entering={FadeInDown.delay(i * 90)}>
-            <YCard edge={PILLAR_COLOR[g.pillar]}>
+            <YCard>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <YLabel color={PILLAR_COLOR[g.pillar]}>{PILLAR_LABEL[g.pillar]}</YLabel>
-                {g.status === "focus" ? <YLabel>· focus</YLabel> : null}
+                <Icon name={g.pillar} size={18} color={PILLAR_COLOR[g.pillar]} />
+                <YLabel color={PILLAR_COLOR[g.pillar]}>{PILLAR_LABEL[g.pillar]}{g.status === "focus" ? ", in focus" : ""}</YLabel>
               </View>
               <Text style={{ fontFamily: font.heading, fontSize: 20, color: Y.ink }}>{g.title}</Text>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -421,10 +414,10 @@ function OpenGoals({ d, open, update }: { d: Draft; open: JourneyState["goals"];
                     <Pressable key={o.key} onPress={() => set(g.id, o.key)} accessibilityRole="button" accessibilityState={{ selected: on }}
                       style={{ width: "48%", flexGrow: 1, borderRadius: 14, padding: 10, gap: 2, borderWidth: 1, borderColor: on ? PILLAR_COLOR[g.pillar] : Y.cardLine, backgroundColor: on ? PILLAR_COLOR[g.pillar] + "2A" : "transparent" }}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        <Feather name={o.icon} size={15} color={on ? PILLAR_COLOR[g.pillar] : Y.ink2} />
+                        <Icon name={o.icon} size={15} color={on ? PILLAR_COLOR[g.pillar] : Y.ink2} />
                         <Text style={{ fontFamily: font.bodySemi, fontSize: 15, color: Y.ink }}>{o.label}</Text>
                       </View>
-                      <Text style={{ fontFamily: font.body, fontSize: 12, color: Y.muted }}>{o.line}</Text>
+                      <Text style={{ fontFamily: font.body, fontSize: 14, color: Y.muted }}>{o.line}</Text>
                     </Pressable>
                   );
                 })}
@@ -446,7 +439,7 @@ function Word({ d, update, year }: { d: Draft; update: (p: Partial<Draft>) => vo
   const [custom, setCustom] = useState(WORDS.includes(d.word) ? "" : d.word);
   return (
     <View style={{ gap: 16 }}>
-      <YLabel color={Y.action}>One word</YLabel>
+      <YLabel>One word</YLabel>
       <YTitle>If {year} had one word, what would it be?</YTitle>
       <YBody>It sits on top of Today all year and breaks ties when you're choosing what to do.</YBody>
       {d.word ? (
@@ -475,22 +468,24 @@ function PickGoals({ d, year, update, updateGoal }: {
   };
   return (
     <View style={{ gap: 16 }}>
-      <YLabel color={Y.action}>Your {year}</YLabel>
+      <YLabel>Your {year}</YLabel>
       <YTitle>Up to {MAX_GOALS} goals. Fewer is stronger.</YTitle>
       <YBody>One big thing per pillar is plenty. Name it so you'd know on 31 December whether it happened.</YBody>
       {d.goals.map((g, i) => (
         <Animated.View key={g.key} entering={FadeInDown.delay(i * 80)} exiting={FadeOutUp}>
-          <YCard edge={PILLAR_COLOR[g.pillar]}>
+          <YCard>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
               <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap", flex: 1 }}>
                 {PILLARS.map((p) => (
                   <Pressable key={p} onPress={() => updateGoal(g.key, { pillar: p, planned: false })} hitSlop={4}
-                    style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: g.pillar === p ? PILLAR_COLOR[p] : "transparent", borderWidth: 1, borderColor: g.pillar === p ? PILLAR_COLOR[p] : Y.cardLine }}>
-                    <Text style={{ fontFamily: font.bodySemi, fontSize: 12, color: g.pillar === p ? Y.actionInk : Y.ink2 }}>{PILLAR_LABEL[p]}</Text>
+                    style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, minHeight: 34, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: g.pillar === p ? Y.dye[p] : Y.off }}
+                    accessibilityRole="button" accessibilityState={{ selected: g.pillar === p }} accessibilityLabel={PILLAR_LABEL[p]}>
+                    <Icon name={p} size={16} color={g.pillar === p ? Y.onDye : PILLAR_COLOR[p]} />
+                    {g.pillar === p ? <Text style={{ fontFamily: font.bodySemi, fontSize: 14, color: Y.onDye }}>{PILLAR_LABEL[p]}</Text> : null}
                   </Pressable>
                 ))}
               </View>
-              <Pressable onPress={() => update({ goals: d.goals.filter((x) => x.key !== g.key) })} hitSlop={10} accessibilityLabel="Remove goal"><Feather name="trash-2" size={18} color={Y.muted} /></Pressable>
+              <Pressable onPress={() => update({ goals: d.goals.filter((x) => x.key !== g.key) })} hitSlop={10} accessibilityLabel="Remove goal"><Icon name="trash" size={18} color={Y.muted} /></Pressable>
             </View>
             {g.fromChoice ? <YLabel>{g.fromChoice === "keep" ? "Carried on" : "Levelled up"}</YLabel> : null}
             <YField value={g.title} autoFocus={!g.title} placeholder={placeholderFor(g.pillar)} onChangeText={(v) => updateGoal(g.key, { title: v, planned: false })} style={{ fontFamily: font.heading, fontSize: 19 }} />
@@ -500,8 +495,8 @@ function PickGoals({ d, year, update, updateGoal }: {
       ))}
       {d.goals.length < MAX_GOALS ? (
         adding === null ? (
-          <Pressable onPress={() => setAdding("health")} style={{ borderRadius: 20, borderWidth: 1.5, borderStyle: "dashed", borderColor: Y.action, padding: 18, alignItems: "center", gap: 4 }}>
-            <Feather name="plus" size={22} color={Y.action} />
+          <Pressable onPress={() => setAdding("health")} style={{ borderRadius: 20, backgroundColor: Y.off, padding: 18, alignItems: "center", gap: 4 }}>
+            <Icon name="plus" size={22} color={Y.action} />
             <Text style={{ fontFamily: font.bodySemi, fontSize: 16, color: Y.action }}>{d.goals.length ? "Add another goal" : "Add your first goal"}</Text>
           </Pressable>
         ) : (
@@ -509,7 +504,7 @@ function PickGoals({ d, year, update, updateGoal }: {
             <YCard>
               <YLabel>Which part of life?</YLabel>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {PILLARS.map((p) => <YChip key={p} big label={PILLAR_LABEL[p]} color={PILLAR_COLOR[p]} onPress={() => add(p)} />)}
+                {PILLARS.map((p) => <YChip key={p} big icon={p} label={PILLAR_LABEL[p]} color={PILLAR_COLOR[p]} onPress={() => add(p)} />)}
               </View>
             </YCard>
           </Animated.View>
@@ -531,18 +526,18 @@ function PlanStep({ g, sharpening, updateGoal, index, total }: {
   return (
     <View style={{ gap: 14 }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-        <YLabel color={c}>{PILLAR_LABEL[g.pillar]} · goal {index + 1} of {total}</YLabel>
-        {sharpening ? <Animated.View entering={FadeIn}><YLabel color={Y.action}>✦ Magnus is sharpening this…</YLabel></Animated.View> : null}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><Tile name={g.pillar} pillar={g.pillar} kind="solid" size={36} /><YLabel color={c}>{PILLAR_LABEL[g.pillar]}, goal {index + 1} of {total}</YLabel></View>
+        {sharpening ? <Animated.View entering={FadeIn}><YLabel>Magnus is sharpening this…</YLabel></Animated.View> : null}
       </View>
       <YTitle size={30}>{g.title}</YTitle>
 
       {/* Picture: the goal's card on the Board. */}
       <Pressable onPress={() => void pickPicture().then((uri) => uri && set({ picture: uri }))} accessibilityLabel="Add a picture"
-        style={{ height: g.picture ? 180 : 92, borderRadius: 20, overflow: "hidden", borderWidth: 1, borderColor: g.picture ? c : Y.cardLine, borderStyle: g.picture ? "solid" : "dashed", alignItems: "center", justifyContent: "center", backgroundColor: "rgba(232,237,243,0.04)" }}>
+        style={{ height: g.picture ? 180 : 92, borderRadius: 20, overflow: "hidden", borderWidth: 1, borderColor: g.picture ? c : Y.cardLine, borderStyle: g.picture ? "solid" : "dashed", alignItems: "center", justifyContent: "center", backgroundColor: Y.field }}>
         {g.picture ? <Image source={{ uri: g.picture }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
         {g.picture
-          ? <View style={{ position: "absolute", right: 10, bottom: 10, backgroundColor: "rgba(15,22,32,0.7)", borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 }}><Text style={{ fontFamily: font.bodySemi, color: Y.ink, fontSize: 12 }}>Change picture</Text></View>
-          : <><Feather name="image" size={22} color={c} /><Text style={{ fontFamily: font.bodySemi, color: Y.ink, marginTop: 4 }}>Add a picture of where this leads</Text><Text style={{ fontFamily: font.body, color: Y.muted, fontSize: 12 }}>It goes on your Board with the plan below</Text></>}
+          ? <View style={{ position: "absolute", right: 10, bottom: 10, backgroundColor: Y.bg, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 }}><Text style={{ fontFamily: font.bodySemi, color: Y.ink, fontSize: 14 }}>Change picture</Text></View>
+          : <><Icon name="images" size={22} color={c} /><Text style={{ fontFamily: font.bodySemi, color: Y.ink, marginTop: 4 }}>Add a picture of where this leads</Text><Text style={{ fontFamily: font.body, color: Y.muted, fontSize: 14 }}>It goes on your Board with the plan below</Text></>}
       </Pressable>
 
       <YCard>
@@ -555,7 +550,7 @@ function PlanStep({ g, sharpening, updateGoal, index, total }: {
         {[0, 1, 2, 3].map((i) => (
           <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
             <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c + (i === 0 ? "" : "33"), alignItems: "center", justifyContent: "center" }}>
-              <Text style={{ fontFamily: font.bodySemi, fontSize: 12, color: i === 0 ? Y.actionInk : Y.ink }}>Q{i + 1}</Text>
+              <Text style={{ fontFamily: font.bodySemi, fontSize: 14, color: i === 0 ? Y.actionInk : Y.ink }}>Q{i + 1}</Text>
             </View>
             <View style={{ flex: 1 }}>
               <YField value={g.milestones[i] ?? ""} placeholder={i === 3 ? "Done" : `By ${["March", "June", "September"][i]}`}
@@ -563,12 +558,12 @@ function PlanStep({ g, sharpening, updateGoal, index, total }: {
             </View>
           </View>
         ))}
-        <YBody color={Y.muted} style={{ fontSize: 13 }}>Q1 is your first check. LifeOS asks how it's going when the season ends in March.</YBody>
+        <YBody color={Y.muted} style={{ fontSize: 14 }}>Q1 is your first check. LifeOS asks how it's going when the season ends in March.</YBody>
       </YCard>
 
-      <YCard edge={c}>
+      <YCard>
         <YLabel color={c}>The steady action</YLabel>
-        <YBody color={Y.muted} style={{ fontSize: 13 }}>The one thing you do again and again. It goes on your days and reminds you.</YBody>
+        <YBody color={Y.muted} style={{ fontSize: 14 }}>The one thing you do again and again. It goes on your days and reminds you.</YBody>
         <YField value={g.habit.action} placeholder="e.g. Run 30 min" onChangeText={(v) => set({ habit: { ...g.habit, action: v } })} />
         <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
           {([["day", "Daily"], ["weekday", "Weekdays"], ["week", "Pick days"]] as const).map(([k, l]) => (
@@ -582,25 +577,25 @@ function PlanStep({ g, sharpening, updateGoal, index, total }: {
               const on = (g.habit.on ?? []).includes(day);
               return (
                 <Pressable key={day} onPress={() => set({ habit: { ...g.habit, on: toggleDay(g.habit.on, day) } })} accessibilityLabel={day}
-                  style={{ width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: on ? c : "rgba(232,237,243,0.07)" }}>
+                  style={{ width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: on ? c : Y.off }}>
                   <Text style={{ fontFamily: font.bodySemi, color: on ? Y.actionInk : Y.ink2 }}>{DAY_SHORT[day]}</Text>
                 </Pressable>
               );
             })}
           </View>
         ) : null}
-        <YBody color={c} style={{ fontSize: 13 }}>{habitWhen(g.habit)}</YBody>
+        <YBody color={c} style={{ fontSize: 14 }}>{habitWhen(g.habit)}</YBody>
       </YCard>
 
-      <YCard style={{ borderColor: Y.action + "66" }}>
-        <YLabel color={Y.action}>Fail-safe 1 · The bad-day minimum</YLabel>
-        <YBody color={Y.muted} style={{ fontSize: 13 }}>So tiny you'll do it even when everything goes wrong. It keeps the chain alive and shows on Minimum viable days.</YBody>
+      <YCard>
+        <YLabel>Fail-safe 1 · The bad-day minimum</YLabel>
+        <YBody color={Y.muted} style={{ fontSize: 14 }}>So tiny you'll do it even when everything goes wrong. It keeps the chain alive and shows on Minimum viable days.</YBody>
         <YField value={g.minimum} placeholder="e.g. Shoes on, move for 5 min" onChangeText={(v) => set({ minimum: v })} />
       </YCard>
 
-      <YCard style={{ borderColor: Y.action + "66" }}>
-        <YLabel color={Y.action}>Fail-safe 2 · If it slips</YLabel>
-        <YBody color={Y.muted} style={{ fontSize: 13 }}>Decide now what you'll do when it goes wrong. Never miss twice.</YBody>
+      <YCard>
+        <YLabel>Fail-safe 2 · If it slips</YLabel>
+        <YBody color={Y.muted} style={{ fontSize: 14 }}>Decide now what you'll do when it goes wrong. Never miss twice.</YBody>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={{ fontFamily: font.heading, fontSize: 18, color: Y.action, width: 34 }}>If</Text>
           <View style={{ flex: 1 }}><YField value={g.failSafe.if} placeholder="I miss two days in a row" onChangeText={(v) => set({ failSafe: { ...g.failSafe, if: v } })} /></View>
@@ -618,13 +613,13 @@ function PlanStep({ g, sharpening, updateGoal, index, total }: {
 function Letter({ d, update, year }: { d: Draft; update: (p: Partial<Draft>) => void; year: number }) {
   return (
     <View style={{ gap: 16 }}>
-      <YLabel color={Y.action}>A letter to December {year}</YLabel>
+      <YLabel>A letter to December {year}</YLabel>
       <YTitle>Write to yourself, one year from now.</YTitle>
       <YBody>What do you hope is true? What should future you remember? It stays sealed and opens in next year's journey.</YBody>
-      <YCard style={{ backgroundColor: "#F6EBD2", borderColor: "#F6EBD2", padding: 18, transform: [{ rotate: "-0.6deg" }] }}>
-        <Text style={{ fontFamily: font.bodySemi, color: "#7A5B22", fontSize: 13 }}>Dear me, December {year},</Text>
+      <YCard style={{ backgroundColor: Y.paper, padding: 18 }}>
+        <Text style={{ fontFamily: font.bodySemi, color: Y.paperMuted, fontSize: 14 }}>Dear me, December {year},</Text>
         <YField value={d.letter} onChangeText={(v) => update({ letter: v })} multiline placeholder="Write as much or as little as you like…"
-          style={{ minHeight: 180, textAlignVertical: "top", backgroundColor: "transparent", borderWidth: 0, color: "#2A2116", fontSize: 17, lineHeight: 25, paddingHorizontal: 0 }} />
+          style={{ minHeight: 180, textAlignVertical: "top", backgroundColor: "transparent", borderWidth: 0, color: Y.paperInk, fontSize: 17, lineHeight: 25, paddingHorizontal: 0 }} />
       </YCard>
     </View>
   );
@@ -635,20 +630,21 @@ function Finale({ d, year, saved }: { d: Draft; year: number; saved: { pictures:
   return (
     <View style={{ gap: 16 }}>
       <View style={{ alignItems: "center", gap: 4, paddingTop: 8 }}>
-        <YLabel color={Y.action}>{saved ? "Locked in" : "Your year, on one page"}</YLabel>
-        <Pulse><Text style={{ fontFamily: font.headingBold, fontSize: 84, lineHeight: 88, color: Y.action, letterSpacing: -3 }}>{year}</Text></Pulse>
+        <StampRow size={30} />
+        <YLabel>{saved ? "Locked in" : "Your year, on one page"}</YLabel>
+        <Pulse><Text style={{ fontFamily: font.headingBold, fontSize: 84, lineHeight: 96, color: Y.action, letterSpacing: -3 }}>{year}</Text></Pulse>
         {d.word ? <Text style={{ fontFamily: font.heading, fontSize: 30, color: Y.ink }}>{d.word}</Text> : null}
-        {d.northStar.trim() ? <YBody style={{ textAlign: "center", fontStyle: "italic" }}>“{d.northStar.trim()}”</YBody> : null}
+        {d.northStar.trim() ? <YBody style={{ textAlign: "center" }}>“{d.northStar.trim()}”</YBody> : null}
       </View>
       {goals.map((g, i) => (
         <Animated.View key={g.key} entering={FadeInDown.delay(150 + i * 120).springify()}>
-          <YCard edge={PILLAR_COLOR[g.pillar]} style={{ padding: 0, overflow: "hidden", gap: 0 }}>
+          <YCard style={{ padding: 0, overflow: "hidden", gap: 0 }}>
             {g.picture ? <Image source={{ uri: g.picture }} style={{ height: 120, width: "100%" }} contentFit="cover" /> : null}
             <View style={{ padding: 16, gap: 6 }}>
-              <YLabel color={PILLAR_COLOR[g.pillar]}>{PILLAR_LABEL[g.pillar]}</YLabel>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Icon name={g.pillar} size={18} color={PILLAR_COLOR[g.pillar]} /><YLabel color={PILLAR_COLOR[g.pillar]}>{PILLAR_LABEL[g.pillar]}</YLabel></View>
               <Text style={{ fontFamily: font.heading, fontSize: 21, color: Y.ink }}>{g.title}</Text>
-              {g.habit.action ? <YBody><Feather name="repeat" size={13} color={Y.ink2} />  {habitWhen(g.habit)}: {g.habit.action}</YBody> : null}
-              {g.minimum ? <YBody><Feather name="shield" size={13} color={Y.action} />  Bad day: {g.minimum}</YBody> : null}
+              {g.habit.action ? <YBody><Icon name="repeat" size={13} color={Y.ink2} />  {habitWhen(g.habit)}: {g.habit.action}</YBody> : null}
+              {g.minimum ? <YBody><Icon name="shield-check" size={13} color={Y.action} />  Bad day: {g.minimum}</YBody> : null}
               {g.milestones[0] ? <YBody color={Y.muted}>Q1: {g.milestones[0]}</YBody> : null}
             </View>
           </YCard>

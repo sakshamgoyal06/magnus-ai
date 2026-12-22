@@ -1,4 +1,3 @@
-import Feather from "@expo/vector-icons/Feather";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
@@ -8,11 +7,12 @@ import { ActivityIndicator, FlatList, Platform, Pressable, Share, Text, View, ty
 import { KeyboardGestureArea } from "react-native-keyboard-controller";
 import Animated, { FadeIn, FadeInDown, FadeOut, ZoomIn, ZoomOut } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Icon, MagnusMark, type IconName } from "../../components/Icon";
 import { ActionCard } from "../../components/ActionCard";
 import { FeedbackSheet, MessageMenu, PhotoViewer, SelectText, Thinking, Toast, type MenuAction } from "../../components/ChatParts";
 import { Markdown } from "../../components/Markdown";
 import { ProfileButton } from "../../components/ProfileButton";
-import { Body, Card, H1, H3, Muted, Row } from "../../components/ui";
+import { Card, H1, H2, Muted, NavRow, Row } from "../../components/ui";
 import { api, type HistoryRow } from "../../lib/api";
 import { useTopic } from "../../lib/bus";
 import { buildTurns, plainText, type ChatEntry } from "../../lib/chatLogic";
@@ -21,7 +21,7 @@ import { chatRows, enqueue, oldestChatAt, putChat, type ChatRow } from "../../li
 import { useLive } from "../../lib/live";
 import { hhmm } from "../../lib/logic";
 import { flush, rateReply, replaceTurn, resendable, sendQueuedNow, undoCapture } from "../../lib/sync";
-import { font, useTheme } from "../../lib/theme";
+import { font, useTheme, type Pillar } from "../../lib/theme";
 
 type Turn = Extract<ChatEntry<ChatRow>, { type: "turn" }>;
 type Menu = { preview: string; meta: string | null; actions: MenuAction[] } | null;
@@ -144,10 +144,10 @@ export default function Chat() {
     const canResend = !!resendable(me);
     const actions: MenuAction[] = [];
     if (words) actions.push({ icon: "copy", label: "Copy", run: () => copy(words) });
-    if (words) actions.push({ icon: "type", label: "Select text", run: () => setSelecting(words) });
-    if (canResend && me.kind !== "share") actions.push({ icon: "edit-2", label: "Edit", run: () => edit(turn) });
-    if (canResend) actions.push({ icon: "refresh-cw", label: "Send again", run: () => retry(turn) });
-    if (words) actions.push({ icon: "share-2", label: "Share", run: () => share(words) });
+    if (words) actions.push({ icon: "text-t", label: "Select text", run: () => setSelecting(words) });
+    if (canResend && me.kind !== "share") actions.push({ icon: "pencil-simple", label: "Edit", run: () => edit(turn) });
+    if (canResend) actions.push({ icon: "arrow-clockwise", label: "Send again", run: () => retry(turn) });
+    if (words) actions.push({ icon: "share-network", label: "Share", run: () => share(words) });
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setMenu({ preview: words || (me.imageUris.length ? "Photo" : ""), meta: when(me), actions });
   }
@@ -157,9 +157,9 @@ export default function Chat() {
     const text = reply.reply ? plainText(reply.reply) : "";
     const actions: MenuAction[] = [];
     if (text) actions.push({ icon: "copy", label: "Copy", run: () => copy(text) });
-    if (text) actions.push({ icon: "type", label: "Select text", run: () => setSelecting(text) });
-    if (turn.me && resendable(turn.me)) actions.push({ icon: "refresh-cw", label: "Retry", run: () => retry(turn) });
-    if (text) actions.push({ icon: "share-2", label: "Share", run: () => share(text) });
+    if (text) actions.push({ icon: "text-t", label: "Select text", run: () => setSelecting(text) });
+    if (turn.me && resendable(turn.me)) actions.push({ icon: "arrow-clockwise", label: "Retry", run: () => retry(turn) });
+    if (text) actions.push({ icon: "share-network", label: "Share", run: () => share(text) });
     if (reply.captureId) {
       actions.push({ icon: "thumbs-up", label: reply.feedback === "up" ? "Remove good response" : "Good response", run: () => rate(reply, "up") });
       actions.push({ icon: "thumbs-down", label: reply.feedback === "down" ? "Remove bad response" : "Bad response", run: () => rate(reply, "down") });
@@ -214,7 +214,7 @@ export default function Chat() {
           <Pressable onPress={() => toEnd()} accessibilityRole="button" accessibilityLabel="Go to the newest message" hitSlop={8}
             style={{ width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: t.surface,
               borderWidth: 1, borderColor: t.line, elevation: 3, shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } }}>
-            <Feather name="arrow-down" size={20} color={t.ink} />
+            <Icon name="arrow-down" size={20} color={t.ink} />
           </Pressable>
         </Animated.View>
       ) : null}
@@ -249,21 +249,28 @@ function DaySeparator({ label }: { label: string }) {
   const t = useTheme();
   return (
     <View style={{ alignItems: "center", paddingTop: 6 }} accessibilityRole="header">
-      <Text style={{ fontFamily: font.bodyMedium, fontSize: 12, color: t.muted, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10, backgroundColor: t.sunk }}>{label}</Text>
+      <Text style={{ fontFamily: font.bodyMedium, fontSize: 14, lineHeight: 19, color: t.muted }}>{label}</Text>
     </View>
   );
 }
 
-const SUGGESTIONS = ["Add Past Lives to watch, wife ke saath", "Remind me to pay rent on the 5th", "Kal subah 7 baje gym", "What should I focus on this week?", "Sick till Sunday"];
+/** One of each kind of thing Magnus does, in the words you'd use. */
+const SUGGESTIONS: [IconName, Pillar | null, string][] = [
+  ["film-slate", "joy", "Add Past Lives to watch, wife ke saath"], ["bell", "wealth", "Remind me to pay rent on the 5th"], ["barbell", "health", "Kal subah 7 baje gym"],
+  ["target", null, "What should I focus on this week?"], ["thermometer-hot", null, "Sick till Sunday"],
+];
 
 function Empty() {
   return (
-    <View style={{ gap: 10, paddingTop: 24 }}>
-      <H3>Tell Magnus anything</H3>
-      {SUGGESTIONS.map((s) => (
-        <Card key={s} onPress={() => fillComposer(s)}><Body>“{s}”</Body></Card>
-      ))}
-      <Muted>Tap a line to put it in the box. Tap the mic to talk, then ■: the words wait in the box until you press Send. Share links from YouTube, Spotify or Instagram straight to LifeOS.</Muted>
+    <View style={{ gap: 14, paddingTop: 28 }}>
+      <MagnusMark size={56} dyed />
+      <View style={{ gap: 4 }}>
+        <H2>Tell Magnus anything</H2>
+        <Muted>Tap a line to put it in the box, or tap the mic and talk. Links from YouTube, Spotify or Instagram can be shared straight to LifeOS.</Muted>
+      </View>
+      <Card style={{ paddingVertical: 8 }}>
+        {SUGGESTIONS.map(([icon, pillar, s]) => <NavRow key={s} icon={icon} pillar={pillar} label={s} onPress={() => fillComposer(s)} right={<View />} />)}
+      </Card>
     </View>
   );
 }
@@ -298,14 +305,14 @@ function Versions({ index, count, onPick }: { index: number; count: number; onPi
       <Pressable onPress={() => { if (ok) { void Haptics.selectionAsync(); onPick(next); } }} disabled={!ok} hitSlop={10}
         accessibilityRole="button" accessibilityLabel={dir < 0 ? "Earlier version" : "Later version"}
         style={{ width: 28, height: 28, alignItems: "center", justifyContent: "center", opacity: ok ? 1 : 0.3 }}>
-        <Feather name={dir < 0 ? "chevron-left" : "chevron-right"} size={18} color={t.muted} />
+        <Icon name={dir < 0 ? "caret-left" : "caret-right"} size={18} color={t.muted} />
       </Pressable>
     );
   };
   return (
     <View style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-end", marginTop: -6 }}>
       {arrow(-1)}
-      <Text style={{ fontFamily: font.mono, fontSize: 12, color: t.muted }}>{index + 1} / {count}</Text>
+      <Text style={{ fontFamily: font.mono, fontSize: 14, color: t.muted }}>{index + 1} / {count}</Text>
       {arrow(1)}
     </View>
   );
@@ -330,19 +337,19 @@ function Mine({ row, onLongPress, onEdit, onPhoto }: { row: ChatRow; onLongPress
       ) : null}
       {row.text || row.transcript || row.kind === "voice" ? (
         <Pressable onLongPress={onLongPress} delayLongPress={350} accessibilityHint="Long-press for copy, edit and more"
-          style={({ pressed }) => ({ maxWidth: "85%", backgroundColor: t.action, borderRadius: 20, borderBottomRightRadius: 6,
+          style={({ pressed }) => ({ maxWidth: "85%", backgroundColor: t.raised, borderRadius: 20, borderBottomRightRadius: 6,
             paddingHorizontal: 14, paddingVertical: 10, gap: 4, opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
           {row.kind === "voice" && row.audioUri ? (
-            <Row gap={6}><Feather name="mic" size={14} color={t.actionInk} /><Text style={{ color: t.actionInk, fontFamily: font.bodyMedium, fontSize: 13 }}>Voice note</Text></Row>
+            <Row gap={6}><Icon name="microphone" size={16} color={t.ink} /><Text style={{ color: t.ink, fontFamily: font.bodyMedium, fontSize: 14 }}>Voice note</Text></Row>
           ) : null}
-          {row.text ? <Text style={{ color: t.actionInk, fontFamily: font.body, fontSize: 16, lineHeight: 22 }}>{row.text}</Text> : null}
-          {row.transcript ? <Text style={{ color: t.actionInk, fontFamily: font.body, fontSize: 15, lineHeight: 21, opacity: 0.9 }}>{row.transcript}</Text> : null}
+          {row.text ? <Text style={{ color: t.ink, fontFamily: font.body, fontSize: 17, lineHeight: 24 }}>{row.text}</Text> : null}
+          {row.transcript ? <Text style={{ color: t.ink, fontFamily: font.body, fontSize: 16, lineHeight: 23 }}>{row.transcript}</Text> : null}
         </Pressable>
       ) : null}
       {status || row.edited ? (
         <Row gap={8}>
-          {row.edited ? <Muted style={{ fontSize: 12 }}>Edited</Muted> : null}
-          {status ? <Muted style={{ fontSize: 12 }}>{status}</Muted> : null}
+          {row.edited ? <Muted style={{ fontSize: 13 }}>Edited</Muted> : null}
+          {status ? <Muted style={{ fontSize: 13 }}>{status}</Muted> : null}
           {row.state === "failed" ? (
             <Pressable onPress={() => resend(row)} hitSlop={8} accessibilityRole="button"><Text style={{ fontFamily: font.bodySemi, fontSize: 13, color: t.ink }}>Retry</Text></Pressable>
           ) : null}
@@ -354,7 +361,7 @@ function Mine({ row, onLongPress, onEdit, onPhoto }: { row: ChatRow; onLongPress
           ) : null}
         </Row>
       ) : null}
-      {(row.state === "queued" || row.state === "failed") && row.reply ? <Muted style={{ fontSize: 12 }}>{row.reply}</Muted> : null}
+      {(row.state === "queued" || row.state === "failed") && row.reply ? <Muted style={{ fontSize: 13 }}>{row.reply}</Muted> : null}
     </View>
   );
 }
@@ -421,19 +428,19 @@ function Magnus({ row, canRetry, last, onLongPress, onCopy, onRate, onRetry }: {
               <IconButton icon="thumbs-down" label="Bad response" active={row.feedback === "down"} onPress={() => onRate(row, "down")} />
             </>
           ) : null}
-          {canRetry ? <IconButton icon="refresh-cw" label="Retry" onPress={onRetry} /> : null}
+          {canRetry ? <IconButton icon="arrow-clockwise" label="Retry" onPress={onRetry} /> : null}
         </Animated.View>
       )}
     </View>
   );
 }
 
-function IconButton({ icon, label, onPress, active }: { icon: React.ComponentProps<typeof Feather>["name"]; label: string; onPress: () => void; active?: boolean }) {
+function IconButton({ icon, label, onPress, active }: { icon: IconName; label: string; onPress: () => void; active?: boolean }) {
   const t = useTheme();
   return (
     <Pressable onPress={onPress} hitSlop={4} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: !!active }}
       style={({ pressed }) => ({ width: 36, height: 32, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? t.sunk : "transparent" })}>
-      <Feather name={icon} size={15} color={active ? t.ink : t.muted} />
+      <Icon name={icon} size={18} color={active ? t.ink : t.muted} />
     </Pressable>
   );
 }

@@ -1,13 +1,13 @@
-import Feather from "@expo/vector-icons/Feather";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import React, { forwardRef, useImperativeHandle, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, Text, TextInput, View } from "react-native";
+import { Icon } from "./Icon";
 import { emit } from "../lib/bus";
 import { useDictation } from "../lib/dictation";
 import { useNow } from "../lib/hooks";
 import {
-  journal, journalApi, moodColor, moodLabel, undoJournal, type LocalEntry, type Patterns, type Reflection,
+  journal, journalApi, moodIcon, moodLabel, undoJournal, type LocalEntry, type Patterns, type Reflection,
 } from "../lib/journal";
 import { mmss } from "../lib/logic";
 import { font, useTheme } from "../lib/theme";
@@ -66,7 +66,7 @@ export const JournalComposer = forwardRef<ComposerHandle, { onSent?: () => void 
         {dict.live ? <Body style={{ textAlign: "center" }}>{dict.live}</Body> : <Muted>Take your time. Pauses are fine.</Muted>}
         <Pressable onPress={() => void stop(true)} accessibilityLabel="Stop and save"
           style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: t.critical, alignItems: "center", justifyContent: "center" }}>
-          <Feather name="square" size={28} color="#FFFFFF" />
+          <Icon name="stop" size={32} color={t.onCritical} />
         </Pressable>
         <Pressable onPress={() => void stop(false)} hitSlop={10}><Muted style={{ textDecorationLine: "underline" }}>Discard</Muted></Pressable>
       </Card>
@@ -78,7 +78,7 @@ export const JournalComposer = forwardRef<ComposerHandle, { onSent?: () => void 
       <Row gap={12}>
         <Pressable onPress={() => void start()} accessibilityLabel="Record a journal voice note"
           style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: t.action, alignItems: "center", justifyContent: "center" }}>
-          <Feather name="mic" size={26} color={t.actionInk} />
+          <Icon name="microphone" size={30} color={t.actionInk} />
         </Pressable>
         <View style={{ flex: 1, gap: 2 }}>
           <H3>How's it going?</H3>
@@ -95,22 +95,24 @@ export const JournalComposer = forwardRef<ComposerHandle, { onSent?: () => void 
         {text.trim() ? (
           <Pressable onPress={() => void sendText()} accessibilityLabel="Save entry"
             style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: t.action }}>
-            <Feather name="arrow-up" size={20} color={t.actionInk} />
+            <Icon name="arrow-up" size={20} color={t.actionInk} />
           </Pressable>
         ) : null}
       </Row>
-      <Row gap={6} style={{ flexWrap: "wrap" }}>
-        <Muted>Just a mood:</Muted>
+      <Row gap={6}>
         {[-2, -1, 0, 1, 2].map((m) => (
-          <Pressable key={m} onPress={() => void mood(m)} accessibilityLabel={`Mood ${moodLabel(m)}`} hitSlop={6}
-            style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: moodColor(m, t.line) }} />
+          <Pressable key={m} onPress={() => void mood(m)} accessibilityRole="button" accessibilityLabel={`Mood ${moodLabel(m)}`}
+            style={({ pressed }) => ({ flex: 1, alignItems: "center", gap: 4, paddingVertical: 10, borderRadius: 14, backgroundColor: pressed ? t.raised : t.sunk })}>
+            <Icon name={moodIcon(m)} size={26} />
+            <Text style={{ fontFamily: font.bodyMedium, fontSize: 13, color: t.muted }}>{moodLabel(m)}</Text>
+          </Pressable>
         ))}
       </Row>
     </Card>
   );
 });
 
-/** The last 14 days, one dot per day, coloured by mood. Empty days are just outlines: no guilt. */
+/** The last 14 days as weather, one per day. Empty days are just a small dot: no guilt. */
 export function MoodStrip({ days }: { days: Patterns["days"] }) {
   const t = useTheme();
   const byDay = new Map(days.map((d) => [d.day, d]));
@@ -121,14 +123,13 @@ export function MoodStrip({ days }: { days: Patterns["days"] }) {
   });
   return (
     <View style={{ gap: 6 }}>
-      <Row style={{ justifyContent: "space-between" }}>
+      <Row gap={0}>
         {cells.map((c) => (
-          <View key={c.key} style={{ alignItems: "center", gap: 4 }}>
-            <View style={{
-              width: 16, height: 16, borderRadius: 8, borderWidth: 1, borderColor: c.row?.mood != null ? "transparent" : t.line,
-              backgroundColor: c.row?.mood != null ? moodColor(c.row.mood, t.line) : "transparent",
-            }} />
-            <Text style={{ fontFamily: font.body, fontSize: 10, color: t.muted }}>{"SMTWTFS"[c.day.getDay()]}</Text>
+          <View key={c.key} style={{ flex: 1, alignItems: "center", gap: 4 }}>
+            <View style={{ width: 18, height: 20, alignItems: "center", justifyContent: "center" }}>
+              {c.row?.mood != null ? <Icon name={moodIcon(c.row.mood)} size={18} /> : <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: t.line }} />}
+            </View>
+            <Text style={{ fontFamily: font.bodyMedium, fontSize: 12, color: t.muted }}>{"SMTWTFS"[c.day.getDay()]}</Text>
           </View>
         ))}
       </Row>
@@ -163,13 +164,13 @@ export function EntryCard({ e, full }: { e: LocalEntry; full?: boolean }) {
   }
 
   return (
-    <Card edge={moodColor(mood, t.line)} onPress={entry ? () => router.push(`/entry/${entry.id}`) : undefined}>
+    <Card onPress={entry ? () => router.push(`/entry/${entry.id}`) : undefined}>
       <Row style={{ justifyContent: "space-between" }}>
         <Muted>{time}</Muted>
         {e.state === "sending" ? <ActivityIndicator size="small" color={t.muted} />
           : e.state === "queued" ? <Pill text="Waiting to send" />
           : e.state === "failed" ? <Pill text="Not sent" color={t.critical} />
-          : <Pill text={moodLabel(mood)} color={moodColor(mood, t.line)} />}
+          : <Pill icon={mood == null ? undefined : moodIcon(mood)} text={moodLabel(mood)} />}
       </Row>
       {e.kind === "mood" ? <Body>Logged a mood: {moodLabel(mood)}</Body> : null}
       {entry?.summary ? <H3>{entry.summary}</H3> : null}
@@ -180,8 +181,8 @@ export function EntryCard({ e, full }: { e: LocalEntry; full?: boolean }) {
 
       {entry && (entry.wins.length || entry.struggles.length) ? (
         <View style={{ gap: 4 }}>
-          {entry.wins.map((w, i) => <Body key={`w${i}`}>＋ {w}</Body>)}
-          {entry.struggles.map((s, i) => <Body key={`s${i}`} color={t.muted}>– {s}</Body>)}
+          {entry.wins.map((w, i) => <Row key={`w${i}`} gap={8} style={{ alignItems: "flex-start" }}><Icon name="check" size={16} style={{ marginTop: 4 }} /><Body style={{ flex: 1 }}>{w}</Body></Row>)}
+          {entry.struggles.map((s, i) => <Row key={`s${i}`} gap={8} style={{ alignItems: "flex-start" }}><Icon name="wind" size={16} color={t.muted} style={{ marginTop: 4 }} /><Body color={t.muted} style={{ flex: 1 }}>{s}</Body></Row>)}
         </View>
       ) : null}
       {entry?.themes.length ? <Row gap={6} style={{ flexWrap: "wrap" }}>{entry.themes.map((th) => <Pill key={th} text={th} />)}</Row> : null}
@@ -189,7 +190,7 @@ export function EntryCard({ e, full }: { e: LocalEntry; full?: boolean }) {
       {v?.threads.length ? (
         <Row gap={6} style={{ flexWrap: "wrap" }}>
           {v.threads.map((th) => (
-            <Chip key={th.id} label={`${th.isNew ? "New: " : ""}${th.title}${th.status === "solved" ? " ✓" : ""}`} onPress={() => router.push(`/thread/${th.id}`)} />
+            <Chip key={th.id} label={`${th.isNew ? "New: " : ""}${th.title}`} icon={th.status === "solved" ? "check-circle" : "path"} onPress={() => router.push(`/thread/${th.id}`)} />
           ))}
         </Row>
       ) : null}
@@ -226,8 +227,8 @@ export function ReflectionCard({ r, onDone }: { r: Reflection; onDone: () => voi
   const label = r.kind === "solved_win" ? "A win" : r.kind === "weekly" ? "Your week" : r.kind === "goal_check" ? "Goal check" : "From your journal";
   const react = (x: "helpful" | "not_helpful" | null) => { onDone(); void journalApi.react(r.id, x).catch(() => {}); };
   return (
-    <Card edge={t.pillar.joy}>
-      <Label>{label}</Label>
+    <Card>
+      <Row gap={10}><Icon name={r.kind === "solved_win" ? "confetti" : r.kind === "goal_check" ? "target" : "notebook"} size={20} /><Label color={t.ink}>{label}</Label></Row>
       <Body>{r.text}</Body>
       <Row gap={8} style={{ flexWrap: "wrap" }}>
         <Button small kind="secondary" title="Helpful" onPress={() => react("helpful")} />

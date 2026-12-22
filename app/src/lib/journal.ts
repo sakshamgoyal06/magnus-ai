@@ -1,3 +1,4 @@
+import type { IconName } from "./icons/glyphs";
 import { Directory, File, Paths } from "expo-file-system";
 import { readFile, request, upload } from "./api";
 import type { MultipartPart } from "./logic";
@@ -83,14 +84,14 @@ export const ENERGY_LABELS = ["Drained", "Low", "Steady", "High", "Buzzing"] as 
 export const moodLabel = (m: number | null) => (m == null ? "—" : MOOD_LABELS[m + 2]);
 export const energyLabel = (m: number | null) => (m == null ? "—" : ENERGY_LABELS[m + 2]);
 
-/** Mood colours: warm for good days, cool and quiet for low ones. */
-export function moodColor(m: number | null, line: string) {
-  if (m == null) return line;
-  if (m <= -1.5) return "#5B6CC9";
-  if (m <= -0.5) return "#8A9BD6";
-  if (m < 0.5) return "#B9B7A7";
-  if (m < 1.5) return "#E0A83A";
-  return "#E0734F";
+/** A mood as weather: it passes, and nobody is to blame for it. Never a colour, since colours mean pillars. */
+export function moodIcon(m: number | null): IconName {
+  if (m == null) return "circle";
+  if (m <= -1.5) return "cloud-lightning";
+  if (m <= -0.5) return "cloud-rain";
+  if (m < 0.5) return "cloud";
+  if (m < 1.5) return "cloud-sun";
+  return "sun";
 }
 
 // ---------- server calls ----------

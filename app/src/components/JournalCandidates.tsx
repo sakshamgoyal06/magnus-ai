@@ -29,7 +29,7 @@ export function JournalCandidates({ evening = false }: { evening?: boolean }) {
         <View key={`${c.captureId}.${c.index}`} style={{ gap: 6, paddingTop: 8 }}>
           <Muted style={{ fontStyle: "italic" }}>“{c.text}”</Muted>
           <Row gap={8}>
-            <Button small title="Keep" onPress={() => void decide(c, true)} />
+            <Button small icon="notebook" title="Keep" onPress={() => void decide(c, true)} />
             <Button small kind="ghost" title="Skip" onPress={() => void decide(c, false)} />
           </Row>
         </View>

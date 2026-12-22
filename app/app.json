@@ -11,7 +11,7 @@
       "package": "app.lifeos.magnus",
       "versionCode": 3,
       "adaptiveIcon": {
-        "backgroundColor": "#F4F5F1",
+        "backgroundColor": "#181416",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -47,23 +47,22 @@
         "expo-font",
         {
           "fonts": [
-            "./node_modules/@expo-google-fonts/bricolage-grotesque/600SemiBold/BricolageGrotesque_600SemiBold.ttf",
-            "./node_modules/@expo-google-fonts/bricolage-grotesque/700Bold/BricolageGrotesque_700Bold.ttf",
-            "./node_modules/@expo-google-fonts/figtree/400Regular/Figtree_400Regular.ttf",
-            "./node_modules/@expo-google-fonts/figtree/500Medium/Figtree_500Medium.ttf",
-            "./node_modules/@expo-google-fonts/figtree/600SemiBold/Figtree_600SemiBold.ttf",
-            "./node_modules/@expo-google-fonts/jetbrains-mono/500Medium/JetBrainsMono_500Medium.ttf"
+            "./assets/fonts/LifeOS_Body.ttf",
+            "./assets/fonts/LifeOS_Medium.ttf",
+            "./assets/fonts/LifeOS_Semi.ttf",
+            "./assets/fonts/LifeOS_Head.ttf",
+            "./assets/fonts/LifeOS_Bold.ttf"
           ]
         }
       ],
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#F4F5F1",
+          "backgroundColor": "#F6F5F2",
           "image": "./assets/splash-icon.png",
           "imageWidth": 160,
           "dark": {
-            "backgroundColor": "#0F1620"
+            "backgroundColor": "#181416"
           }
         }
       ],
@@ -71,7 +70,8 @@
       [
         "expo-notifications",
         {
-          "color": "#1F9D6B"
+          "color": "#F3ECE6",
+          "icon": "./assets/notification-icon.png"
         }
       ],
       [
@@ -109,7 +109,7 @@
         "react-native-android-widget",
         {
           "fonts": [
-            "./node_modules/@expo-google-fonts/figtree/500Medium/Figtree_500Medium.ttf"
+            "./assets/fonts/LifeOS_Medium.ttf"
           ],
           "widgets": [
             {
@@ -121,7 +121,7 @@
               "targetCellWidth": 4,
               "targetCellHeight": 1,
               "resizeMode": "horizontal",
-              "previewImage": "./assets/widget-preview.png",
+              "previewImage": "./assets/widget-capture.png",
               "updatePeriodMillis": 0
             },
             {
@@ -133,7 +133,7 @@
               "targetCellWidth": 4,
               "targetCellHeight": 2,
               "resizeMode": "horizontal|vertical",
-              "previewImage": "./assets/widget-preview.png",
+              "previewImage": "./assets/widget-today.png",
               "updatePeriodMillis": 1800000
             },
             {
@@ -145,7 +145,7 @@
               "targetCellWidth": 2,
               "targetCellHeight": 1,
               "resizeMode": "horizontal|vertical",
-              "previewImage": "./assets/widget-preview.png",
+              "previewImage": "./assets/widget-mic.png",
               "updatePeriodMillis": 0
             }
           ]

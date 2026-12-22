@@ -20,7 +20,7 @@ export async function setupNotifications() {
   });
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync(CH.reminders, {
-      name: "Reminders", importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 200, 120, 200], lightColor: "#1F9D6B",
+      name: "Reminders", importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 200, 120, 200], lightColor: "#F3ECE6",
     });
     await Notifications.setNotificationChannelAsync(CH.rhythm, { name: "Morning brief and Close the day", importance: Notifications.AndroidImportance.DEFAULT });
     await Notifications.setNotificationChannelAsync(CH.focus, { name: "Pomodoro", importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 400, 200, 400] });

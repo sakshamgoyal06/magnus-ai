@@ -1,3 +1,4 @@
+import type { IconName } from "./icons/glyphs";
 import { request } from "./api";
 import { emit } from "./bus";
 export { monthLabel, rupees, shiftMonth } from "./money";
@@ -9,14 +10,14 @@ export const SPEND_CATEGORIES = [
 ] as const;
 export type SpendCategory = (typeof SPEND_CATEGORIES)[number];
 
-export const CATEGORY_META: Record<SpendCategory, { label: string; icon: string }> = {
-  food: { label: "Eating out", icon: "coffee" }, groceries: { label: "Groceries", icon: "shopping-cart" },
-  shopping: { label: "Shopping", icon: "shopping-bag" }, travel: { label: "Travel", icon: "navigation" },
-  fuel: { label: "Fuel", icon: "droplet" }, bills: { label: "Bills", icon: "zap" }, rent: { label: "Rent", icon: "home" },
-  home: { label: "Home", icon: "tool" }, health: { label: "Health", icon: "heart" }, personal: { label: "Personal care", icon: "scissors" },
-  entertainment: { label: "Fun", icon: "film" }, education: { label: "Learning", icon: "book-open" }, gifts: { label: "Gifts", icon: "gift" },
-  people: { label: "People", icon: "users" }, investments: { label: "Investments", icon: "trending-up" },
-  transfers: { label: "Transfers", icon: "repeat" }, cash: { label: "Cash", icon: "dollar-sign" }, other: { label: "Other", icon: "circle" },
+export const CATEGORY_META: Record<SpendCategory, { label: string; icon: IconName }> = {
+  food: { label: "Eating out", icon: "pizza" }, groceries: { label: "Groceries", icon: "basket" },
+  shopping: { label: "Shopping", icon: "shopping-bag" }, travel: { label: "Travel", icon: "taxi" },
+  fuel: { label: "Fuel", icon: "gas-pump" }, bills: { label: "Bills", icon: "lightning" }, rent: { label: "Rent", icon: "key" },
+  home: { label: "Home", icon: "wrench" }, health: { label: "Health", icon: "first-aid" }, personal: { label: "Personal care", icon: "scissors" },
+  entertainment: { label: "Fun", icon: "popcorn" }, education: { label: "Learning", icon: "graduation-cap" }, gifts: { label: "Gifts", icon: "gift" },
+  people: { label: "People", icon: "users" }, investments: { label: "Investments", icon: "trend-up" },
+  transfers: { label: "Transfers", icon: "arrows-left-right" }, cash: { label: "Cash", icon: "money" }, other: { label: "Other", icon: "tag" },
 };
 /** Not counted as spending: moving money between your own accounts, paying the card bill, investing. */
 export const NOT_SPENDING: SpendCategory[] = ["transfers", "investments"];

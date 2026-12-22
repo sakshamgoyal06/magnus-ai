@@ -1,9 +1,9 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable } from "react-native";
+import { Tile } from "../components/Icon";
 import { AboutFields, draftsFrom, notesFrom, PillarFields, type NoteDraft } from "../components/ProfileFields";
-import { Body, Button, Card, H1, H3, Muted, PillarDot, Row, Screen } from "../components/ui";
+import { BackBar, Body, Button, Card, H1, H3, Muted, Row, Screen } from "../components/ui";
 import { api } from "../lib/api";
 import { getKv, setKv } from "../lib/db";
 import { PILLAR_LABEL, PILLARS, useTheme } from "../lib/theme";
@@ -36,15 +36,15 @@ export default function About() {
   }
 
   return (
-    <Screen header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}>
+    <Screen header={<BackBar />}>
       <H1>What Magnus knows</H1>
       <Muted>Magnus reads this before every reply, so it can talk things through with you instead of guessing. Change it whenever life changes.</Muted>
       <Card><AboutFields value={d.about} onChange={edit("about")} /></Card>
       {PILLARS.map((p) => {
         const goal = goals.find((g) => g.pillar === p && g.status === "focus");
         return (
-          <Card key={p} edge={t.pillar[p]}>
-            <Row><PillarDot pillar={p} /><H3>{PILLAR_LABEL[p]}</H3></Row>
+          <Card key={p}>
+            <Row gap={12}><Tile name={p} pillar={p} kind="solid" size={40} /><H3>{PILLAR_LABEL[p]}</H3></Row>
             <Pressable onPress={() => router.push("/goals")} accessibilityRole="button">
               <Muted>Goal</Muted>
               <Body>{goal ? goal.title : "No focus goal yet · set one"}</Body>

@@ -6,8 +6,9 @@ import { WHEN_LABEL, whenDay, type WhenChoice } from "../lib/close";
 import { pushToDay } from "../lib/logic";
 import { scheduleReminder } from "../lib/notify";
 import type { Item } from "../lib/types";
+import type { IconName } from "./Icon";
 import { ItemRow } from "./ItemRow";
-import { Body, Button, Card, Row } from "./ui";
+import { Body, Button, Card, Row, TapRow } from "./ui";
 
 /** One tap on something open: finish it, give it a day, park it, or let it go. */
 export type CloseChoice = "done" | "drop" | WhenChoice;
@@ -17,6 +18,10 @@ const SAID: Record<CloseChoice, string> = {
   tomorrow: "Back tomorrow", weekend: "Back at the weekend", next_week: "Back next week",
 };
 const BUTTON: Record<CloseChoice, string> = { done: "Done", drop: "Let go", ...WHEN_LABEL };
+
+const CHOICE_ICON: Record<CloseChoice, IconName> = {
+  done: "check", drop: "wind", tomorrow: "sun", weekend: "coffee", next_week: "calendar-dots", someday: "hourglass-medium",
+};
 
 /** The taps for slipped things, and for things with no way back. */
 export const SLIPPED: CloseChoice[] = ["done", "tomorrow", "next_week", "drop"];
@@ -65,7 +70,7 @@ export function UndoBar({ last, onUndo }: { last: { item: Item; choice: CloseCho
     <Card>
       <Row style={{ justifyContent: "space-between" }}>
         <Body style={{ flex: 1 }} numberOfLines={1}>{SAID[last.choice]}: {last.item.title}</Body>
-        <Button small kind="ghost" title="Undo" onPress={onUndo} />
+        <Button small kind="ghost" icon="arrow-counter-clockwise" title="Undo" onPress={onUndo} />
       </Row>
     </Card>
   );
@@ -76,11 +81,9 @@ export function CloseRow({ item, choices, onDecide, right }: { item: Item; choic
   return (
     <View style={{ gap: 4 }}>
       <ItemRow item={item} right={right} />
-      <Row gap={6} style={{ paddingBottom: 8, flexWrap: "wrap" }}>
-        {choices.map((c) => (
-          <Button key={c} small kind={c === "drop" ? "ghost" : "secondary"} title={BUTTON[c]} onPress={() => onDecide(item, c)} />
-        ))}
-      </Row>
+      <View style={{ paddingBottom: 10 }}>
+        <TapRow taps={choices.map((c) => ({ icon: CHOICE_ICON[c], label: BUTTON[c], a11y: `${BUTTON[c]}: ${item.title}`, onPress: () => onDecide(item, c) }))} />
+      </View>
     </View>
   );
 }

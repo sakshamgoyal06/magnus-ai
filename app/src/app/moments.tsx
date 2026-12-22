@@ -1,8 +1,7 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React from "react";
 import { Pressable, RefreshControl, View } from "react-native";
-import { Body, Card, Empty, H1, H2, Muted, PillarDot, Row, Screen } from "../components/ui";
+import { BackBar, Body, Card, Empty, H1, H2, Muted, PillarMark, Row, Screen } from "../components/ui";
 import { api } from "../lib/api";
 import { useCached } from "../lib/hooks";
 import { hhmm } from "../lib/logic";
@@ -18,7 +17,7 @@ export default function Moments() {
 
   return (
     <Screen
-      header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}
+      header={<BackBar />}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
       <H1>Moments</H1>
@@ -29,14 +28,14 @@ export default function Moments() {
           <Card>
             {items.map((m) => (
               <Pressable key={m.id} onPress={() => router.push(`/item/${m.id}`)} style={{ paddingVertical: 6, gap: 2 }} accessibilityRole="button">
-                <Row><PillarDot pillar={m.pillar} /><Body style={{ flex: 1 }}>{m.title}</Body><Muted>{hhmm(new Date(m.created_at))}</Muted></Row>
+                <Row><PillarMark pillar={m.pillar} /><Body style={{ flex: 1 }}>{m.title}</Body><Muted>{hhmm(new Date(m.created_at))}</Muted></Row>
                 {m.original_text && m.original_text !== m.title ? <Muted numberOfLines={3} style={{ fontStyle: "italic" }}>“{m.original_text}”</Muted> : null}
               </Pressable>
             ))}
           </Card>
         </View>
       ))}
-      {!moments.length ? <Empty title="No moments yet" line="Say “note this: …” or “yaad rakhna …” in Chat and Magnus keeps it here." /> : null}
+      {!moments.length ? <Empty icon="flower" title="No moments yet" line="Say “note this: …” or “yaad rakhna …” in Chat and Magnus keeps it here." /> : null}
     </Screen>
   );
 }

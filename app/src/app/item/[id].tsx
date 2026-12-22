@@ -1,13 +1,13 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
 import { Alert, Linking, Pressable, View } from "react-native";
+import { Icon, Tile } from "../../components/Icon";
 import { GmailDraftButton } from "../../components/GmailDraftButton";
 import { MoveSheet } from "../../components/MoveSheet";
 import { PeopleCard } from "../../components/PeopleCard";
 import { listMeta as metaFor } from "../../lib/lists";
-import { ItemRow } from "../../components/ItemRow";
-import { Body, Button, Card, Chip, Field, H1, Label, Muted, PillarDot, ProgressBar, Row, Screen, Sheet } from "../../components/ui";
+import { itemIcon, ItemRow } from "../../components/ItemRow";
+import { Body, Button, Card, Chip, Field, Label, Muted, ProgressBar, Row, Screen, Sheet, TapRow } from "../../components/ui";
 import { dropItem, editItem, logProgress, markDone, moveToSomeday, pauseItem, reopenItem, resumeItem, startItem } from "../../lib/actions";
 import { api } from "../../lib/api";
 import { emit, useTopic } from "../../lib/bus";
@@ -17,7 +17,7 @@ import { addDaysYmd, atTime, playUrl, snoozeTime, whenLabel, ymd } from "../../l
 import { cancelReminder, scheduleReminder } from "../../lib/notify";
 import { comebacksApi, type Repeat, type RepeatEvery } from "../../lib/comebacks";
 import { hhmm, pickDate, pickDateTime, pickTime } from "../../lib/pickTime";
-import { PILLAR_LABEL, PILLARS, useTheme } from "../../lib/theme";
+import { font, PILLAR_LABEL, PILLARS, useTheme, type Pillar } from "../../lib/theme";
 import { PAUSE_LABEL, TYPE_LABEL, type Item, type PauseReason, type Rating, type ResumeTrigger } from "../../lib/types";
 
 export default function ItemScreen() {
@@ -128,8 +128,8 @@ export default function ItemScreen() {
 
   return (
     <Screen header={<Header />}>
-      <Row><PillarDot pillar={item.pillar} size={10} /><Label onPress={() => setSheet("move")}>{[listMeta?.label ?? TYPE_LABEL[item.type] ?? item.type.replace("_", " "), item.pillar ? PILLAR_LABEL[item.pillar] : null, item.status !== "active" ? item.status : null].filter(Boolean).join(" · ")}</Label></Row>
-      <Field value={title} onChangeText={setTitle} onBlur={() => void saveText()} multiline style={{ fontSize: 22, fontFamily: "BricolageGrotesque_600SemiBold", borderWidth: 0, paddingHorizontal: 0, backgroundColor: "transparent" }} />
+      <Row gap={12}><Tile name={itemIcon(item)} pillar={item.pillar} kind="solid" size={44} /><Label onPress={() => setSheet("move")}>{[listMeta?.label ?? TYPE_LABEL[item.type] ?? item.type.replace("_", " "), item.pillar ? PILLAR_LABEL[item.pillar] : null, item.status !== "active" ? item.status : null].filter(Boolean).join(" · ")}</Label></Row>
+      <Field value={title} onChangeText={setTitle} onBlur={() => void saveText()} multiline style={{ fontSize: 24, lineHeight: 32, fontFamily: font.heading, borderWidth: 0, paddingHorizontal: 0, backgroundColor: "transparent" }} />
       {item.needs_sort || (item.confidence != null && item.confidence < 0.8 && item.routed_by !== "you") ? (
         <Card>
           <Muted>{item.needs_sort ? "Magnus wasn't sure where this goes." : `Magnus guessed ${listMeta?.label ?? TYPE_LABEL[item.type]}.`}</Muted>
@@ -144,7 +144,7 @@ export default function ItemScreen() {
       ) : null}
 
       {p && (p.total || p.stage || p.current != null) ? (
-        <Card edge={color}>
+        <Card>
           <Label>Progress</Label>
           {p.total ? <><Body>{p.current ?? 0} of {p.total}{p.unit ? ` ${p.unit}` : ""}</Body><ProgressBar value={(p.current ?? 0) / p.total} color={color} /></> : null}
           {p.stage ? <Body>{p.stage}</Body> : null}
@@ -170,7 +170,7 @@ export default function ItemScreen() {
         {item.status === "paused" ? <Muted>Paused: {item.pause_reason ? PAUSE_LABEL[item.pause_reason] : ""}{item.pause_note ? ` · ${item.pause_note}` : ""}{resumeText(item.resume_trigger)}</Muted> : null}
         {item.fit?.minutes || item.fit?.energy || item.fit?.with ? <Muted>{[item.fit.minutes ? `${item.fit.minutes} min` : null, item.fit.energy ? `${item.fit.energy} energy` : null, item.fit.with ? `with ${item.fit.with}` : null, item.fit.where].filter(Boolean).join(" · ")}</Muted> : null}
         {item.url ? (
-          <Pressable onPress={() => void Linking.openURL(item.url!)}><Row><Feather name="external-link" size={14} color={t.ink} /><Body numberOfLines={1} style={{ textDecorationLine: "underline", flex: 1 }}>{item.source_detail ?? item.url}</Body></Row></Pressable>
+          <Pressable onPress={() => void Linking.openURL(item.url!)}><Row><Icon name="arrow-square-out" size={18} color={t.ink} /><Body numberOfLines={1} style={{ textDecorationLine: "underline", flex: 1 }}>{item.source_detail ?? item.url}</Body></Row></Pressable>
         ) : null}
         {item.rating ? <Muted>Rated: {item.rating === "loved" ? "Loved it" : item.rating === "fine" ? "It was fine" : "Not for me"}</Muted> : null}
       </Card>
@@ -185,30 +185,28 @@ export default function ItemScreen() {
         {item.status === "active" ? (
           <Row gap={8}>
             <Button title={isList ? `Start ${listMeta?.verb.toLowerCase() ?? ""}` : "Start"} kind="secondary" style={{ flex: 1 }} onPress={() => void act(() => startItem(item.id))} />
-            <Button title="Done" style={{ flex: 1 }} onPress={() => (isList ? setSheet("done") : void act(() => markDone(item)))} />
+            <Button icon="check" title="Done" style={{ flex: 1 }} onPress={() => (isList ? setSheet("done") : void act(() => markDone(item)))} />
           </Row>
         ) : null}
         {item.status === "doing" ? (
           <Row gap={8}>
-            <Button title="Pause" kind="secondary" style={{ flex: 1 }} onPress={() => setSheet("pause")} />
-            <Button title="Done" style={{ flex: 1 }} onPress={() => (isList ? setSheet("done") : void act(() => markDone(item)))} />
+            <Button icon="pause" title="Pause" kind="secondary" style={{ flex: 1 }} onPress={() => setSheet("pause")} />
+            <Button icon="check" title="Done" style={{ flex: 1 }} onPress={() => (isList ? setSheet("done") : void act(() => markDone(item)))} />
           </Row>
         ) : null}
         {item.status === "paused" ? <Button title="Resume" onPress={() => void act(() => resumeItem(item.id))} /> : null}
         {item.status === "done" || item.status === "dropped" ? <Button title="Reopen" kind="secondary" onPress={() => void act(() => reopenItem(item.id))} /> : null}
-        {item.status === "active" || item.status === "doing" ? (
-          <Row gap={8}>
-            {item.status === "active" ? <Button small kind="ghost" title="Pause" onPress={() => setSheet("pause")} /> : null}
-            <Button small kind="ghost" title={item.someday ? "Back to active" : "Someday"} onPress={() => void act(() => moveToSomeday(item.id, !item.someday))} />
-            <Button small kind="ghost" title="Let go" onPress={() => void act(() => dropItem(item.id))} />
-            <Button small kind="ghost" title="Focus" onPress={() => router.push({ pathname: "/focus", params: { itemId: item.id } })} />
-          </Row>
-        ) : null}
+        <TapRow cols={3} taps={[
+          ...(item.status === "active" || item.status === "doing" ? [
+            { icon: "timer" as const, label: "Focus", onPress: () => router.push({ pathname: "/focus", params: { itemId: item.id } }) },
+            ...(item.status === "active" ? [{ icon: "pause" as const, label: "Pause", onPress: () => setSheet("pause") }] : []),
+            { icon: "hourglass-medium" as const, label: item.someday ? "Back to active" : "Someday", onPress: () => void act(() => moveToSomeday(item.id, !item.someday)) },
+            { icon: "wind" as const, label: "Let go", onPress: () => void act(() => dropItem(item.id)) },
+          ] : []),
+          { icon: "folder" as const, label: "Move", onPress: () => setSheet("move") },
+          { icon: "sliders-horizontal" as const, label: "Pillar, delete", onPress: () => setSheet("more") },
+        ]} />
         <GmailDraftButton item={item} onChange={setItem} />
-        <Row gap={8}>
-          <Button small kind="ghost" title="Move…" onPress={() => setSheet("move")} />
-          <Button small kind="ghost" title="Pillar / delete…" onPress={() => setSheet("more")} />
-        </Row>
       </View>
 
       {children.length ? (
@@ -254,7 +252,7 @@ export default function ItemScreen() {
       <Sheet visible={sheet === "more"} onClose={() => setSheet(null)} title="More">
         <Label>Pillar</Label>
         <Row style={{ flexWrap: "wrap" }}>
-          {PILLARS.map((pl) => <Chip key={pl} label={PILLAR_LABEL[pl]} selected={item.pillar === pl} color={t.pillar[pl]} onPress={() => void act(() => editItem(item.id, { pillar: pl }))} />)}
+          {PILLARS.map((pl) => <Chip key={pl} icon={pl} label={PILLAR_LABEL[pl]} selected={item.pillar === pl} pillar={pl} onPress={() => void act(() => editItem(item.id, { pillar: pl }))} />)}
         </Row>
         <Button kind="danger" title="Delete" onPress={() => void remove()} />
       </Sheet>
@@ -301,7 +299,7 @@ function Header() {
   const t = useTheme();
   return (
     <Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
-      <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
+      <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Icon name="arrow-left" size={24} color={t.ink} /></Pressable>
     </Row>
   );
 }

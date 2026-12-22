@@ -13,8 +13,8 @@ export function ProfileButton() {
   const initial = (u?.name || u?.email || "Me").trim().charAt(0).toUpperCase();
   return (
     <Pressable onPress={() => router.push("/profile")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Profile"
-      style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 19, backgroundColor: t.action, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.8 : 1 })}>
-      <Text style={{ fontFamily: font.bodySemi, fontSize: 16, color: t.actionInk }}>{initial}</Text>
+      style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: t.raised, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.8 : 1 })}>
+      <Text style={{ fontFamily: font.bodySemi, fontSize: 17, color: t.ink }}>{initial}</Text>
     </Pressable>
   );
 }

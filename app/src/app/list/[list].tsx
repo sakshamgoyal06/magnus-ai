@@ -1,18 +1,18 @@
-import Feather from "@expo/vector-icons/Feather";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
 import { FlatList, Linking, Pressable, RefreshControl, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Icon, Tile, type IconName } from "../../components/Icon";
 import { itemSubtitle } from "../../components/ItemRow";
-import { Body, Button, Card, Chip, Field, H1, H3, Muted, PillarDot, Row } from "../../components/ui";
+import { BackBar, Button, Card, Chip, Field, H1, H3, Muted, Row } from "../../components/ui";
 import { markDone, startItem } from "../../lib/actions";
 import { api, isOffline } from "../../lib/api";
 import { useTopic } from "../../lib/bus";
 import { cacheItems, cachedItems, getKv, setKv } from "../../lib/db";
 import { askGoogle, cachedGoogle } from "../../lib/google";
 import { call } from "../../lib/sync";
-import { font, useTheme } from "../../lib/theme";
+import { font, useTheme, type Pillar } from "../../lib/theme";
 import { listMeta } from "../../lib/lists";
 import type { Item, ItemPerson, JoyList, ListName, Person, YouTubeStatus } from "../../lib/types";
 
@@ -59,7 +59,6 @@ export default function ListScreen() {
   const all = cachedItems(list).filter((i) => !i.parent_id && !i.deleted_at);
   const shown = all.filter((i) => tab === "want" ? (i.status === "active" || i.status === "paused") : tab === "doing" ? i.status === "doing" : i.status === "done")
     .sort((a, b) => (b.completed_at ?? b.updated_at).localeCompare(a.completed_at ?? a.updated_at));
-  const color = t.pillar[meta.pillar];
   const data = view === "mine" ? shown : viewItems ?? [];
 
   async function add() {
@@ -83,19 +82,18 @@ export default function ListScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top }}>
+      <BackBar />
       <View style={{ paddingHorizontal: 16, gap: 10, paddingBottom: 8 }}>
-        <Row style={{ paddingVertical: 8 }}>
-          <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
+        <Row gap={12}>
+          <Tile name={meta.icon} pillar={meta.pillar} kind="solid" size={46} />
+          <H1 style={{ flex: 1 }}>{meta.label}</H1>
         </Row>
-        <Row style={{ justifyContent: "space-between" }}>
-          <Row><PillarDot pillar={meta.pillar} size={10} /><H1>{meta.label}</H1></Row>
-          <Row gap={8}>
-            {list === "watch" || list === "songs" ? <Button small kind="secondary" title="For the tank" onPress={() => router.push({ pathname: "/joy", params: { list } })} /> : null}
-            <Button small title="Surprise me" onPress={() => void surpriseMe()} />
-          </Row>
+        <Row gap={8}>
+          <Button small kind="secondary" icon="dice-five" title="Surprise me" onPress={() => void surpriseMe()} />
+          {list === "watch" || list === "songs" ? <Button small icon="play" kind="secondary" title="Play something" onPress={() => router.push({ pathname: "/joy", params: { list } })} /> : null}
         </Row>
         {surprise ? (
-          <Card edge={color} onPress={() => router.push(`/item/${surprise.id}`)}>
+          <Card onPress={() => router.push(`/item/${surprise.id}`)}>
             <Muted>How about</Muted>
             <H3>{surprise.title}</H3>
             <Row gap={8}>
@@ -107,7 +105,7 @@ export default function ListScreen() {
         {list === "watch" || list === "songs" ? <YouTubeBar list={list} onChanged={() => void load()} /> : null}
         <Row gap={8}>
           <View style={{ flex: 1 }}><Field value={adding} onChangeText={setAdding} placeholder={`Add to ${meta.label}`} onSubmitEditing={() => void add()} returnKeyType="done" /></View>
-          <Button title="Add" onPress={() => void add()} disabled={!adding.trim()} />
+          <Button title="Add" icon="plus" onPress={() => void add()} disabled={!adding.trim()} />
         </Row>
         {media && people.length ? (
           <View style={{ gap: 8 }}>
@@ -143,29 +141,30 @@ export default function ListScreen() {
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 + insets.bottom, gap: 10 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
         ListEmptyComponent={<Muted style={{ paddingVertical: 24 }}>{view !== "mine" ? (viewItems ? `Nothing fits yet. Tell Magnus who has seen what, like “${whoName} has seen it”.` : "Loading…") : tab === "want" ? `Nothing here yet. Share from any app or say “add … to ${meta.label.toLowerCase()}”.` : tab === "doing" ? "Nothing in progress." : "Nothing finished yet."}</Muted>}
-        renderItem={({ item }) => <Tile item={item} color={color} onDone={() => void markDone(item)} />}
+        renderItem={({ item }) => <Cover item={item} icon={meta.icon} pillar={meta.pillar} onDone={() => void markDone(item)} />}
       />
     </View>
   );
 }
 
-function Tile({ item, color, onDone }: { item: Item; color: string; onDone: () => void }) {
+/** One thing on the list: its picture when it has one, otherwise its name printed on the list's own icon. */
+function Cover({ item, icon, pillar, onDone }: { item: Item; icon: IconName; pillar: Pillar; onDone: () => void }) {
   const t = useTheme();
+  const sub = itemSubtitle(item, new Date()).split(" · ").filter((b) => b !== listMeta(item.list ?? "").label).join(" · ") || (item.fit?.with ? `with ${item.fit.with}` : item.source_detail ?? "");
+  const done = item.status === "done";
   return (
-    <Pressable onPress={() => router.push(`/item/${item.id}`)} style={({ pressed }) => ({ flex: 1, maxWidth: "50%", backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.line, overflow: "hidden", opacity: pressed ? 0.85 : 1 })}>
-      {item.cover_url ? (
-        <Image source={{ uri: item.cover_url }} style={{ width: "100%", aspectRatio: 1.5 }} contentFit="cover" />
-      ) : (
-        <View style={{ width: "100%", aspectRatio: 2.4, backgroundColor: color + "22", justifyContent: "flex-end", padding: 10 }}>
-          <Text numberOfLines={2} style={{ fontFamily: font.heading, fontSize: 16, color }}>{item.title}</Text>
+    <Pressable onPress={() => router.push(`/item/${item.id}`)} accessibilityRole="button"
+      style={({ pressed }) => ({ flex: 1, maxWidth: "50%", backgroundColor: t.surface, borderRadius: 18, borderWidth: t.dark ? 0 : 1, borderColor: t.line, overflow: "hidden", opacity: pressed ? 0.8 : 1 })}>
+      {item.cover_url ? <Image source={{ uri: item.cover_url }} style={{ width: "100%", aspectRatio: 1.5 }} contentFit="cover" />
+        : <View pointerEvents="none" style={{ position: "absolute", right: -14, bottom: -16, opacity: 0.16 }}><Icon name={icon} size={92} color={t.pillar[pillar]} /></View>}
+      <View style={{ padding: 14, gap: 4, minHeight: item.cover_url ? 0 : 116, justifyContent: "space-between" }}>
+        <Text numberOfLines={3} style={{ fontFamily: font.bodySemi, fontSize: 17, lineHeight: 22, color: done ? t.muted : t.ink }}>{item.title}</Text>
+        <View style={{ gap: 6 }}>
+          {sub ? <Muted numberOfLines={2}>{sub}</Muted> : null}
+          {item.status === "doing" ? (
+            <Pressable onPress={onDone} hitSlop={8} accessibilityRole="button"><Row gap={5}><Icon name="check" size={16} /><Text style={{ fontFamily: font.bodySemi, fontSize: 15, color: t.ink }}>Finished</Text></Row></Pressable>
+          ) : null}
         </View>
-      )}
-      <View style={{ padding: 10, gap: 4 }}>
-        {item.cover_url ? <Body numberOfLines={2} style={{ fontFamily: font.bodySemi }}>{item.title}</Body> : null}
-        <Muted numberOfLines={2}>{itemSubtitle(item) || (item.fit?.with ? `with ${item.fit.with}` : item.source_detail ?? " ")}</Muted>
-        {item.status === "doing" ? (
-          <Pressable onPress={onDone} hitSlop={6}><Text style={{ fontFamily: font.bodySemi, color: t.ink }}>Finished</Text></Pressable>
-        ) : null}
       </View>
     </Pressable>
   );

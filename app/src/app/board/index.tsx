@@ -1,9 +1,9 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useState } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
+import { Icon } from "../../components/Icon";
 import { CardPicture, Stamp } from "../../components/BoardBits";
-import { Body, Button, Card, Chip, H1, H3, Label, Muted, PillarDot, Row, Screen } from "../../components/ui";
+import { BackBar, Body, Button, Card, Chip, H1, H3, Label, Muted, Notice, PillarMark, Row, Screen } from "../../components/ui";
 import { api } from "../../lib/api";
 import { boardApi, type Board, type BoardCard } from "../../lib/board";
 import { useCached } from "../../lib/hooks";
@@ -18,12 +18,7 @@ export default function BoardScreen() {
   const goals = useCached<{ goals: Goal[]; season: Season | null }>("goals", () => api.goals());
   const [tab, setTab] = useState<"pillars" | "came_true">("pillars");
 
-  const header = (
-    <Row style={{ paddingHorizontal: 16, paddingVertical: 8, justifyContent: "space-between" }}>
-      <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
-      <Button small title="Add picture" icon="+" onPress={() => router.push("/board/add")} />
-    </Row>
-  );
+  const header = <BackBar right={<Button small title="Add picture" icon="plus" onPress={() => router.push("/board/add")} style={{ marginRight: 8 }} />} />;
 
   const cards = data?.cards ?? [];
   const per = data?.perPillar ?? 3;
@@ -39,17 +34,16 @@ export default function BoardScreen() {
       {data && !data.photosReady ? <Muted>Pictures aren't switched on for the server yet. Cards still work; pictures can be added once it is.</Muted> : null}
 
       <Row gap={8}>
-        <Chip label="Pillars" selected={tab === "pillars"} onPress={() => setTab("pillars")} />
-        <Chip label={`Came true · ${data?.cameTrue.length ?? 0}`} selected={tab === "came_true"} onPress={() => setTab("came_true")} />
+        <Chip icon="images" label="Pillars" selected={tab === "pillars"} onPress={() => setTab("pillars")} />
+        <Chip icon="confetti" label={`Came true · ${data?.cameTrue.length ?? 0}`} selected={tab === "came_true"} onPress={() => setTab("came_true")} />
       </Row>
 
       {tab === "pillars" ? (
         <>
           {asks.map((c) => (
-            <Card key={c.id} edge={t.pillar[c.pillar]} onPress={() => router.push({ pathname: "/board/[id]", params: { id: c.id, ask: c.goalDone ? "came_true" : "overdue" } })}>
-              <Body style={{ fontFamily: font.bodySemi }}>{c.goalDone ? `${c.title} is done.` : `${c.title}: the date passed.`}</Body>
-              <Muted>{c.goalDone ? "Move it to Came true?" : "Push the date, change the plan, or let it go. We ask once."}</Muted>
-            </Card>
+            <Notice key={c.id} icon={c.goalDone ? "confetti" : "calendar-dots"} pillar={c.pillar} onPress={() => router.push({ pathname: "/board/[id]", params: { id: c.id, ask: c.goalDone ? "came_true" : "overdue" } })}
+              title={c.goalDone ? `${c.title} is done.` : `${c.title}: the date passed.`}
+              line={c.goalDone ? "Move it to Came true?" : "Push the date, change the plan, or let it go. We ask once."} />
           ))}
 
           {data && !cards.length && !data.later.length ? (
@@ -80,7 +74,7 @@ export default function BoardScreen() {
           {data?.cameTrue.length ? data.cameTrue.map((c) => (
             <Pressable key={c.id} onPress={() => router.push({ pathname: "/board/[id]", params: { id: c.id } })} accessibilityRole="button" accessibilityLabel={c.title}>
               <CardPicture card={c} style={{ height: 160 }}><Stamp kind={c.came_true_kind} /></CardPicture>
-              <Row style={{ marginTop: 6 }}><PillarDot pillar={c.pillar} /><Body style={{ flex: 1 }}>{c.title}</Body><Muted>{monthYear(c.came_true_at)}</Muted></Row>
+              <Row style={{ marginTop: 6 }}><PillarMark pillar={c.pillar} /><Body style={{ flex: 1 }}>{c.title}</Body><Muted>{monthYear(c.came_true_at)}</Muted></Row>
             </Pressable>
           )) : <Muted>Nothing here yet. When a goal is done, its card moves here.</Muted>}
           {data?.letGo.length ? (
@@ -101,15 +95,15 @@ function PillarTile({ pillar, cards, per }: { pillar: Pillar; cards: BoardCard[]
   return (
     <View style={{ width: "47.5%", gap: 6 }}>
       <Row style={{ justifyContent: "space-between" }}>
-        <Row gap={6}><PillarDot pillar={pillar} /><Label>{PILLAR_LABEL[pillar]}</Label></Row>
-        <Text style={{ fontFamily: font.mono, fontSize: 12, color: t.muted }}>{cards.length}/{per}</Text>
+        <Row gap={6}><PillarMark pillar={pillar} size={20} /><Label color={t.ink}>{PILLAR_LABEL[pillar]}</Label></Row>
+        <Text style={{ fontFamily: font.mono, fontSize: 14, color: t.muted }}>{cards.length}/{per}</Text>
       </Row>
       {lead ? (
         <Pressable onPress={() => router.push({ pathname: "/board/[id]", params: { id: lead.id } })} accessibilityRole="button" accessibilityLabel={lead.title}>
           <CardPicture card={lead} style={{ aspectRatio: 3 / 4 }}>
-            <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: 8, backgroundColor: "rgba(0,0,0,0.45)" }}>
-              <Text numberOfLines={2} style={{ fontFamily: font.bodySemi, fontSize: 13, color: "#FFFFFF" }}>{lead.title}</Text>
-              {lead.needsPlan ? <Text style={{ fontFamily: font.body, fontSize: 11, color: "#FFFFFFCC" }}>No plan yet</Text> : null}
+            <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: 10, backgroundColor: "rgba(24,20,22,0.82)" }}>
+              <Text numberOfLines={2} style={{ fontFamily: font.bodySemi, fontSize: 15, lineHeight: 20, color: "#F3ECE6" }}>{lead.title}</Text>
+              {lead.needsPlan ? <Text style={{ fontFamily: font.body, fontSize: 13, color: "#F3ECE6" }}>No plan yet</Text> : null}
             </View>
           </CardPicture>
         </Pressable>
@@ -122,14 +116,14 @@ function PillarTile({ pillar, cards, per }: { pillar: Pillar; cards: BoardCard[]
         ))}
         {cards.length < per ? (
           <Pressable
-            style={{ flex: 1, aspectRatio: lead ? 1 : 3 / 4, borderRadius: 10, borderWidth: 1, borderStyle: "dashed", borderColor: t.line, alignItems: "center", justifyContent: "center", gap: 4 }}
+            style={{ flex: 1, aspectRatio: lead ? 1 : 3 / 4, borderRadius: lead ? 10 : 14, backgroundColor: t.sunk, alignItems: "center", justifyContent: "center", gap: 4 }}
             onPress={() => router.push({ pathname: "/board/add", params: { pillar } })} accessibilityRole="button" accessibilityLabel={`Add a picture to ${PILLAR_LABEL[pillar]}`}>
-            <Feather name="plus" size={18} color={t.muted} />
+            <Icon name={lead ? "plus" : "images"} size={lead ? 18 : 28} color={t.muted} />
             {!lead ? <Muted>Add picture</Muted> : null}
           </Pressable>
         ) : null}
         {/* keep thumbnails the same size when the row isn't full */}
-        {Array.from({ length: Math.max(0, per - 1 - rest.length - (cards.length < per ? 1 : 0)) }, (_, i) => <View key={i} style={{ flex: 1 }} />)}
+        {Array.from({ length: lead ? Math.max(0, per - 1 - rest.length - (cards.length < per ? 1 : 0)) : 0 }, (_, i) => <View key={i} style={{ flex: 1 }} />)}
       </Row>
     </View>
   );

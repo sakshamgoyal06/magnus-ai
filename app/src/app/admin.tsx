@@ -1,8 +1,7 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, Share, View } from "react-native";
-import { Body, Button, Card, Field, H1, H2, Label, Muted, Pill, Row, Screen } from "../components/ui";
+import { BackBar, Body, Button, Card, Field, H1, Label, Muted, Pill, Row, Screen, Section } from "../components/ui";
 import { admin, cachedUser, type AdminUser } from "../lib/auth";
 import { useTheme } from "../lib/theme";
 
@@ -53,13 +52,13 @@ export default function Admin() {
 
   return (
     <Screen
-      header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12}><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}
+      header={<BackBar />}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
     >
       <H1>Admin</H1>
       {me && me.role !== "admin" ? <Card><Body>This screen is for admins.</Body></Card> : null}
 
-      <H2>Invite someone</H2>
+      <Section icon="envelope-simple" title="Invite someone" />
       <Card>
         <Row gap={8}>
           <View style={{ width: 90 }}><Field label="Uses" value={uses} onChangeText={setUses} keyboardType="number-pad" maxLength={4} /></View>
@@ -74,7 +73,7 @@ export default function Admin() {
         ) : null}
       </Card>
 
-      <H2>Users{users ? ` · ${users.length}` : ""}</H2>
+      <Section icon="users" title={`Users${users ? ` · ${users.length}` : ""}`} />
       {err ? <Card><Body>{err}</Body></Card> : null}
       {users?.map((u) => (
         <Card key={u.id}>

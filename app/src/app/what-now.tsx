@@ -1,16 +1,20 @@
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, View } from "react-native";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { itemSubtitle } from "../components/ItemRow";
-import { Body, Button, Chip, H1, Label, Muted, PillarDot, Row } from "../components/ui";
+import { Icon, type IconName } from "../components/Icon";
+import { itemIcon, itemSubtitle } from "../components/ItemRow";
+import { Button, Chip, Empty, H2, Muted, Row } from "../components/ui";
 import { markDone, startItem } from "../lib/actions";
 import { api, isOffline } from "../lib/api";
 import { getKv } from "../lib/db";
 import { readSignals } from "../lib/situation";
-import { PILLAR_LABEL, useTheme } from "../lib/theme";
+import { font, PILLAR_LABEL, tabular, useTheme } from "../lib/theme";
 import type { WhatNowFact, WhatNowOverrides, WhatNowPick, WhatNowResult, WhatNowSignals } from "../lib/types";
 import { rememberPick, updateTodayWidget } from "../widgets/update";
+
+/** What each assumption is about, so the row reads at a glance. */
+const FACT_ICON: Partial<Record<WhatNowFact["key"], IconName>> = { free: "hourglass-medium", energy: "lightning", place: "map-pin", company: "users" };
 
 type Flip = { key: WhatNowFact["key"]; from: string | number | null; to: string | number | null };
 
@@ -67,7 +71,8 @@ export default function WhatNow() {
 
   const pick = res?.pick ?? null;
   const item = pick?.item;
-  const color = item?.pillar ? t.pillar[item.pillar] : t.ink;
+  const bg = item?.pillar ? t.dye[item.pillar] : t.action;
+  const fg = item?.pillar ? t.onDye : t.actionInk;
   const firstStep = res?.firstStep ?? pick?.firstStep ?? null;
   const act = (a: "do" | "not_now" | "done") => {
     const id = logId.current;
@@ -87,30 +92,29 @@ export default function WhatNow() {
 
   return (
     <View style={{ flex: 1, justifyContent: "flex-end" }}>
-      <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.35)" }} onPress={() => router.back()} accessibilityLabel="Close" />
+      <Pressable style={{ flex: 1, backgroundColor: t.scrim }} onPress={() => router.back()} accessibilityLabel="Close" />
       <View style={{ backgroundColor: t.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: insets.bottom + 20, gap: 14 }}>
-        <Label>What now?</Label>
-        {res === undefined ? <ActivityIndicator style={{ paddingVertical: 32 }} /> : item ? (
-          <View style={{ gap: 8, borderLeftWidth: 3, borderLeftColor: color, paddingLeft: 14, paddingVertical: 4 }}>
-            <Row><PillarDot pillar={item.pillar} />{item.pillar ? <Label>{PILLAR_LABEL[item.pillar]}{pick!.kind === "joy" ? " · for the tank" : ""}</Label> : null}</Row>
-            {firstStep ? (
-              <>
-                <Muted>{item.title} · start with</Muted>
-                <H1>{firstStep}</H1>
-              </>
-            ) : <H1>{item.title}</H1>}
-            <Body style={{ color: t.muted }}>{whyLine(pick!, res?.why)}{pick!.minutes ? ` · about ${pick!.minutes} min` : ""}</Body>
-            {itemSubtitle(item) ? <Muted>{itemSubtitle(item)}</Muted> : null}
-            {pick!.lighter ? <Muted>Keeping it light.</Muted> : null}
+        <Row gap={10}><Icon name="compass" size={24} /><H2>What now?</H2></Row>
+        {res === undefined ? <ActivityIndicator color={t.muted} style={{ paddingVertical: 48 }} /> : item ? (
+          <View style={{ backgroundColor: bg, borderRadius: 24, padding: 18, overflow: "hidden" }}>
+            <Row gap={8}>
+              <Icon name={item.pillar ?? itemIcon(item)} size={22} color={fg} />
+              <Text style={{ flex: 1, fontFamily: font.bodySemi, fontSize: 15, color: fg }}>{[item.pillar ? PILLAR_LABEL[item.pillar] : null, pick!.kind === "joy" ? "for the tank" : null].filter(Boolean).join(", ") || "Next"}</Text>
+              {pick!.minutes ? <Row gap={5}><Icon name="timer" size={17} color={fg} /><Text style={{ fontFamily: font.bodySemi, fontSize: 15, color: fg, ...tabular }}>{pick!.minutes} min</Text></Row> : null}
+            </Row>
+            {firstStep ? <Text style={{ fontFamily: font.bodyMedium, fontSize: 15, lineHeight: 21, color: fg, marginTop: 16 }}>{item.title}. Start with</Text> : null}
+            <Text style={{ fontFamily: font.headingBold, fontSize: 27, lineHeight: 34, letterSpacing: -0.5, color: fg, marginTop: firstStep ? 2 : 16 }}>{firstStep ?? item.title}</Text>
+            <Text style={{ fontFamily: font.bodyMedium, fontSize: 16, lineHeight: 23, color: fg, marginTop: 8 }}>{whyLine(pick!, res?.why)}{pick!.lighter ? " Keeping it light." : ""}</Text>
+            {itemSubtitle(item) ? <Text style={{ fontFamily: font.bodyMedium, fontSize: 14, lineHeight: 20, color: fg, marginTop: 4 }}>{itemSubtitle(item)}</Text> : null}
           </View>
         ) : (
-          <Body>Nothing open fits right now. Rest counts. Or add something to Watch.</Body>
+          <Empty icon="joy" title="Nothing open fits right now" line="Rest counts. Or add something to Watch." />
         )}
         {res?.facts?.length ? (
           <View style={{ gap: 6 }}>
             <Row style={{ flexWrap: "wrap" }}>
               {res.facts.map((f) => (
-                <Chip key={f.key} label={f.label} onPress={f.next != null || f.key === "company" ? () => tapFact(f) : undefined} />
+                <Chip key={f.key} icon={FACT_ICON[f.key]} label={f.label} onPress={f.next != null || f.key === "company" ? () => tapFact(f) : undefined} />
               ))}
             </Row>
             <Muted>What I'm going on. Tap one if it's wrong.</Muted>
@@ -119,16 +123,15 @@ export default function WhatNow() {
         {offline ? <Muted>Offline · this was the last suggestion</Muted> : null}
         {item ? (
           <>
-            <Button title="Do it · start Pomodoro" onPress={() => { act("do"); void startItem(item.id); router.replace({ pathname: "/focus", params: { itemId: item.id } }); }} />
+            <Button icon="timer" title="Do it, start 25 minutes" onPress={() => { act("do"); void startItem(item.id); router.replace({ pathname: "/focus", params: { itemId: item.id } }); }} />
             <Row gap={8}>
               <Button title="Not now" kind="secondary" style={{ flex: 1 }} onPress={() => { act("not_now"); setFlip(null); setNotNow([...notNow, item.id]); }} />
-              <Button title="Already done" kind="ghost" style={{ flex: 1 }} onPress={() => { act("done"); void markDone(item); setFlip(null); setNotNow([...notNow, item.id]); }} />
+              <Button title="Already done" kind="secondary" icon="check" style={{ flex: 1 }} onPress={() => { act("done"); void markDone(item); setFlip(null); setNotNow([...notNow, item.id]); }} />
             </Row>
           </>
         ) : null}
-        <Pressable onPress={() => router.replace({ pathname: "/joy", params: { free: String(overrides.minutesFree ?? minutesFree ?? 240) } })} accessibilityRole="link" hitSlop={8}>
-          <Muted style={{ textAlign: "center", textDecorationLine: "underline" }}>Something for the tank</Muted>
-        </Pressable>
+        <Button small kind="ghost" icon="joy" title="Something for the tank" style={{ alignSelf: "center" }}
+          onPress={() => router.replace({ pathname: "/joy", params: { free: String(overrides.minutesFree ?? minutesFree ?? 240) } })} />
       </View>
     </View>
   );

@@ -1,4 +1,3 @@
-import Feather from "@expo/vector-icons/Feather";
 import { Image } from "expo-image";
 import React, { useEffect, useState } from "react";
 import { Dimensions, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
@@ -6,12 +5,13 @@ import Animated, {
   FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Icon, type IconName } from "./Icon";
 import { font, useTheme } from "../lib/theme";
 import { Button, Chip, Sheet } from "./ui";
 
 /** Pieces of the Chat tab: the long-press menu, photo viewer, text selection, thinking dots, toast. */
 
-export interface MenuAction { icon: React.ComponentProps<typeof Feather>["name"]; label: string; run: () => void; danger?: boolean }
+export interface MenuAction { icon: IconName; label: string; run: () => void; danger?: boolean }
 
 /** Long-press on a message: a sheet with a preview of the message and its actions (Copy, Edit, Retry...). */
 export function MessageMenu({ visible, onClose, preview, meta, actions }: {
@@ -21,20 +21,20 @@ export function MessageMenu({ visible, onClose, preview, meta, actions }: {
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)" }} onPress={onClose} accessibilityLabel="Close menu" />
+      <Pressable style={{ flex: 1, backgroundColor: t.scrim }} onPress={onClose} accessibilityLabel="Close menu" />
       <View style={{ backgroundColor: t.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 10, paddingBottom: 12 + insets.bottom }}>
         <View style={{ alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: t.line, marginBottom: 12 }} />
         {preview ? (
           <View style={{ marginHorizontal: 16, marginBottom: 8, padding: 12, borderRadius: 14, backgroundColor: t.sunk }}>
             <Text numberOfLines={3} style={{ fontFamily: font.body, fontSize: 14, lineHeight: 20, color: t.ink }}>{preview}</Text>
-            {meta ? <Text style={{ fontFamily: font.body, fontSize: 12, color: t.muted, marginTop: 6 }}>{meta}</Text> : null}
+            {meta ? <Text style={{ fontFamily: font.body, fontSize: 13, color: t.muted, marginTop: 6 }}>{meta}</Text> : null}
           </View>
         ) : null}
         {actions.map((a) => (
           <Pressable key={a.label} onPress={() => { onClose(); setTimeout(a.run, 120); }} accessibilityRole="button"
-            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 20, height: 52, backgroundColor: pressed ? t.sunk : "transparent" })}>
-            <Feather name={a.icon} size={20} color={a.danger ? t.critical : t.ink} />
-            <Text style={{ fontFamily: font.bodyMedium, fontSize: 16, color: a.danger ? t.critical : t.ink }}>{a.label}</Text>
+            style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 20, height: 54, backgroundColor: pressed ? t.sunk : "transparent" })}>
+            <Icon name={a.icon} size={22} color={a.danger ? t.critical : t.ink} />
+            <Text style={{ fontFamily: font.bodyMedium, fontSize: 17, color: a.danger ? t.critical : t.ink }}>{a.label}</Text>
           </Pressable>
         ))}
       </View>
@@ -63,7 +63,7 @@ export function PhotoViewer({ uris, start, onClose }: { uris: string[]; start: n
           <Text style={{ color: "#FFF", fontFamily: font.bodyMedium, fontSize: 14, paddingLeft: 8 }}>{uris.length > 1 ? `${page + 1} of ${uris.length}` : ""}</Text>
           <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close"
             style={{ width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.15)" }}>
-            <Feather name="x" size={22} color="#FFF" />
+            <Icon name="x" size={22} color="#FFF" />
           </Pressable>
         </View>
       </View>
@@ -122,7 +122,7 @@ export function Toast({ text }: { text: string | null }) {
     <Animated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(160)} pointerEvents="none"
       style={{ position: "absolute", bottom: 16, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6,
         paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: t.ink }}>
-      <Feather name="check" size={14} color={t.bg} />
+      <Icon name="check" size={14} color={t.bg} />
       <Text style={{ fontFamily: font.bodyMedium, fontSize: 13, color: t.bg }}>{text}</Text>
     </Animated.View>
   );

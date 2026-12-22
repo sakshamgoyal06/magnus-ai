@@ -1,8 +1,8 @@
-import Feather from "@expo/vector-icons/Feather";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import React, { useMemo, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, View, type TextStyle } from "react-native";
+import { Icon } from "./Icon";
 import { parseBlocks, parseInline, type Block } from "../lib/chatLogic";
 import { font, useTheme } from "../lib/theme";
 
@@ -90,7 +90,7 @@ function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
   return (
     <View style={{ borderRadius: 12, backgroundColor: t.sunk, borderWidth: 1, borderColor: t.line, overflow: "hidden" }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: t.line }}>
-        <Text style={{ fontFamily: font.mono, fontSize: 12, color: t.muted }}>{lang ?? "text"}</Text>
+        <Text style={{ fontFamily: font.mono, fontSize: 13, color: t.muted }}>{lang ?? "text"}</Text>
         <Pressable hitSlop={8} accessibilityRole="button" accessibilityLabel="Copy code"
           onPress={() => {
             void Clipboard.setStringAsync(code);
@@ -99,8 +99,8 @@ function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
             setTimeout(() => setCopied(false), 1500);
           }}
           style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          <Feather name={copied ? "check" : "copy"} size={13} color={t.muted} />
-          <Text style={{ fontFamily: font.bodyMedium, fontSize: 12, color: t.muted }}>{copied ? "Copied" : "Copy"}</Text>
+          <Icon name={copied ? "check" : "copy"} size={13} color={t.muted} />
+          <Text style={{ fontFamily: font.bodyMedium, fontSize: 13, color: t.muted }}>{copied ? "Copied" : "Copy"}</Text>
         </Pressable>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: 12 }}>
@@ -113,5 +113,5 @@ function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
 /** The soft block at the end of words still being written. */
 function Caret() {
   const t = useTheme();
-  return <Text style={{ color: t.muted }}> ●</Text>;
+  return <Text style={{ color: t.muted }}> …</Text>;
 }

@@ -2,14 +2,16 @@ import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Body, Button, Chip, H3, Label, Muted, Row } from "../components/ui";
+import { Tile, type IconName } from "../components/Icon";
+import { itemIcon } from "../components/ItemRow";
+import { Body, Button, Card, Chip, H2, H3, Muted, Row } from "../components/ui";
 import { markDone } from "../lib/actions";
 import { api, isOffline } from "../lib/api";
 import { getKv, setKv } from "../lib/db";
 import { useTheme } from "../lib/theme";
 import type { JoyList, JoyMood, JoyPick, JoyPicks, YouTubeMix } from "../lib/types";
 
-const MOODS: [JoyMood, string][] = [["low", "Low"], ["calm", "Calm"], ["happy", "Happy"], ["focused", "Focused"], ["energetic", "Energetic"], ["tired", "Tired"]];
+const MOODS: [JoyMood, string, IconName][] = [["low", "Low", "cloud-rain"], ["calm", "Calm", "cloud"], ["happy", "Happy", "sun"], ["focused", "Focused", "target"], ["energetic", "Energetic", "lightning"], ["tired", "Tired", "battery-low"]];
 const TIMES: (number | null)[] = [15, 30, 60, 120, null];
 const timeLabel = (m: number | null) => (m == null ? "All evening" : m < 60 ? `${m} min` : `${m / 60}h`);
 
@@ -58,21 +60,21 @@ export default function Joy() {
 
   return (
     <View style={{ flex: 1, justifyContent: "flex-end" }}>
-      <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.35)" }} onPress={() => router.back()} accessibilityLabel="Close" />
+      <Pressable style={{ flex: 1, backgroundColor: t.scrim }} onPress={() => router.back()} accessibilityLabel="Close" />
       <View style={{ backgroundColor: t.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: "88%" }}>
         <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: insets.bottom + 20, gap: 14 }}>
-          <Label>Something for the tank</Label>
+          <H2>Something for the tank</H2>
           <Muted>How are you feeling?</Muted>
           <Row style={{ flexWrap: "wrap" }}>
-            {MOODS.map(([k, l]) => <Chip key={k} label={l} selected={mood === k} onPress={() => setMood(mood === k ? null : k)} />)}
+            {MOODS.map(([k, l, icon]) => <Chip key={k} icon={icon} label={l} selected={mood === k} onPress={() => setMood(mood === k ? null : k)} />)}
           </Row>
           <Muted>How long have you got?</Muted>
           <Row style={{ flexWrap: "wrap" }}>
             {TIMES.map((m) => <Chip key={String(m)} label={timeLabel(m)} selected={minutes === m} onPress={() => setMinutes(m)} />)}
           </Row>
           <Row>
-            {([["alone", "Alone"], ["with_people", "With people"]] as const).map(([k, l]) => (
-              <Chip key={k} label={l} selected={company === k} onPress={() => setCompany(company === k ? null : k)} />
+            {([["alone", "Alone", "user"], ["with_people", "With people", "users"]] as const).map(([k, l, icon]) => (
+              <Chip key={k} icon={icon} label={l} selected={company === k} onPress={() => setCompany(company === k ? null : k)} />
             ))}
           </Row>
 
@@ -91,10 +93,10 @@ export default function Joy() {
             mix ? (
               <View style={{ gap: 8 }}>
                 <Body>Made “{mix.title}” with {mix.items.length} song{mix.items.length === 1 ? "" : "s"}{mix.missed.length ? ` · couldn't find ${mix.missed.length}` : ""}.</Body>
-                <Button title="Open in YouTube Music" onPress={() => void Linking.openURL(mix.musicUrl)} />
+                <Button icon="play" title="Open in YouTube Music" onPress={() => void Linking.openURL(mix.musicUrl)} />
               </View>
             ) : (
-              <Button kind="secondary" title="Make a playlist for this mood" busy={mixBusy} onPress={() => void makeMix()} />
+              <Button kind="secondary" icon="music-notes" title="Make a playlist for this mood" busy={mixBusy} onPress={() => void makeMix()} />
             )
           ) : <Muted>Pick a mood to make a playlist for it.</Muted>}
           {mixError ? <Muted>{mixError}</Muted> : null}
@@ -105,17 +107,19 @@ export default function Joy() {
 }
 
 function PickCard({ pick, onNotNow, onDone }: { pick: JoyPick; onNotNow: () => void; onDone: () => void }) {
-  const t = useTheme();
-  const color = pick.item.pillar ? t.pillar[pick.item.pillar] : t.ink;
   return (
-    <View style={{ gap: 6, borderLeftWidth: 3, borderLeftColor: color, paddingLeft: 14, paddingVertical: 4 }}>
-      <Pressable onPress={() => router.push(`/item/${pick.item.id}`)}><H3>{pick.item.title}</H3></Pressable>
-      <Body style={{ color: t.muted }}>{pick.why}{pick.minutes ? ` · about ${pick.minutes} min` : ""}</Body>
+    <Card style={{ gap: 12 }}>
+      <Pressable onPress={() => router.push(`/item/${pick.item.id}`)} accessibilityRole="button">
+        <Row gap={14}>
+          <Tile name={itemIcon(pick.item)} pillar={pick.item.pillar} size={48} />
+          <View style={{ flex: 1 }}><H3>{pick.item.title}</H3><Muted>{pick.why}{pick.minutes ? ` · about ${pick.minutes} min` : ""}</Muted></View>
+        </Row>
+      </Pressable>
       <Row gap={8}>
-        <Button small title={pick.app === "ytmusic" ? "Play in YT Music" : "Play on YouTube"} onPress={() => void Linking.openURL(pick.playUrl)} />
+        <Button small icon="play" title={pick.app === "ytmusic" ? "YT Music" : "YouTube"} onPress={() => void Linking.openURL(pick.playUrl)} />
         <Button small kind="secondary" title="Not now" onPress={onNotNow} />
         <Button small kind="ghost" title="Done" onPress={onDone} />
       </Row>
-    </View>
+    </Card>
   );
 }

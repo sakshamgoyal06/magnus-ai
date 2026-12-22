@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { listIcon, TYPE_ICON } from "../lib/icons/pick";
 import { Alert, View } from "react-native";
 import { api } from "../lib/api";
 import { emit } from "../lib/bus";
@@ -46,17 +47,17 @@ export function MoveSheet({ item, open, onClose, onMoved }: { item: Item; open: 
         <View style={{ gap: 6 }}>
           <Label>Magnus also thought</Label>
           <Row style={{ flexWrap: "wrap" }}>
-            {alts.map((a, i) => <Button key={i} small title={altLabel(a)} disabled={busy} onPress={() => void move({ list: a.list, type: a.type })} />)}
+            {alts.map((a, i) => <Button key={i} small icon={a.list ? listIcon(a.list) : TYPE_ICON[a.type]} title={altLabel(a)} disabled={busy} onPress={() => void move({ list: a.list, type: a.type })} />)}
           </Row>
         </View>
       ) : null}
       <Label>Lists</Label>
       <Row style={{ flexWrap: "wrap" }}>
-        {lists.map((l) => <Chip key={l.slug} label={`${l.icon ?? ""} ${l.name}`.trim()} selected={item.list === l.slug} onPress={() => void move({ list: l.slug })} />)}
+        {lists.map((l) => <Chip key={l.slug} icon={listIcon(l.slug, l.name, l.icon, l.template)} label={l.name} selected={item.list === l.slug} onPress={() => void move({ list: l.slug })} />)}
       </Row>
       <Label>Not a list</Label>
       <Row style={{ flexWrap: "wrap" }}>
-        {KINDS.map((k) => <Chip key={k} label={TYPE_LABEL[k]} selected={!item.list && item.type === k} onPress={() => void move({ list: null, type: k })} />)}
+        {KINDS.map((k) => <Chip key={k} icon={TYPE_ICON[k]} label={TYPE_LABEL[k]} selected={!item.list && item.type === k} onPress={() => void move({ list: null, type: k })} />)}
       </Row>
       <Label>New list</Label>
       <Row gap={8}>

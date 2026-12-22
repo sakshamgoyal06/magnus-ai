@@ -1,8 +1,9 @@
-import Feather from "@expo/vector-icons/Feather";
+import { TYPE_ICON } from "../../lib/icons/pick";
+import { Tile, type IconName } from "../../components/Icon";
 import { router, useLocalSearchParams } from "expo-router";
 import React from "react";
-import { Pressable, RefreshControl } from "react-native";
-import { Body, Card, Empty, H1, Muted, Row, Screen } from "../../components/ui";
+import { Pressable, RefreshControl, View } from "react-native";
+import { BackBar, Body, Card, Empty, H1, Muted, Screen } from "../../components/ui";
 import { api } from "../../lib/api";
 import { useCached } from "../../lib/hooks";
 import { useTheme } from "../../lib/theme";
@@ -16,6 +17,7 @@ const COPY: Record<Kind, { title: string; line: string; empty: string }> = {
   question: { title: "Open questions", line: "Things you're still thinking through. Mark one done when you've settled it.", empty: "Say “I keep wondering whether…” and Magnus keeps the question open here." },
 };
 
+const KIND_ICON: Record<Kind, IconName> = { memory: "note", principle: "anchor-simple", question: "question", notes: "note" };
 const TAG: Record<string, string> = { memory: "Memory", principle: "Principle", question: "Open question" };
 
 /** Memories, principles and open questions: kinds that aren't lists and aren't tasks. "notes" shows all three together. */
@@ -34,7 +36,7 @@ export default function KindScreen() {
 
   return (
     <Screen
-      header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}
+      header={<BackBar />}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
       <H1>{c.title}</H1>
@@ -42,14 +44,17 @@ export default function KindScreen() {
       {items.length ? (
         <Card>
           {items.map((i) => (
-            <Pressable key={i.id} onPress={() => router.push(`/item/${i.id}`)} style={{ paddingVertical: 8, gap: 2 }} accessibilityRole="button">
+            <Pressable key={i.id} onPress={() => router.push(`/item/${i.id}`)} style={{ paddingVertical: 8, flexDirection: "row", gap: 14 }} accessibilityRole="button">
+              <Tile name={TYPE_ICON[i.type]} pillar={i.pillar} size={38} />
+              <View style={{ flex: 1, gap: 2 }}>
               {kind === "notes" ? <Muted>{TAG[i.type] ?? i.type}</Muted> : null}
               <Body>{i.title}</Body>
               {i.original_text && i.original_text !== i.title ? <Muted numberOfLines={3} style={{ fontStyle: "italic" }}>“{i.original_text}”</Muted> : null}
+              </View>
             </Pressable>
           ))}
         </Card>
-      ) : <Empty title={`No ${c.title.toLowerCase()} yet`} line={c.empty} />}
+      ) : <Empty icon={KIND_ICON[kind]} title={`No ${c.title.toLowerCase()} yet`} line={c.empty} />}
     </Screen>
   );
 }

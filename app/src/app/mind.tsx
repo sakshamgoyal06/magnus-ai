@@ -1,22 +1,26 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React from "react";
 import { Pressable, RefreshControl, View } from "react-native";
+import { Icon, type IconName } from "../components/Icon";
 import { CloseRow, NO_WAY_BACK, SLIPPED, UndoBar, useCloseActions } from "../components/CloseRow";
 import { ItemRow } from "../components/ItemRow";
-import { Body, Card, H1, H2, Muted, Row, Screen } from "../components/ui";
+import { BackBar, Body, Card, H1, H2, IconButton, Mono, Muted, Row, Screen } from "../components/ui";
 import { markDone } from "../lib/actions";
 import { api } from "../lib/api";
 import { backLabel } from "../lib/close";
 import { useCached } from "../lib/hooks";
 import { ymd } from "../lib/logic";
 import { useTheme } from "../lib/theme";
-import type { MindView } from "../lib/types";
+import type { MindGroupKey, MindView } from "../lib/types";
 
 /**
  * On my mind: everything open, grouped by when it comes back. If it's here, LifeOS is holding it
  * and it's not your job to remember it. Things with no way back say so, with one tap to give them one.
  */
+const GROUP_ICON: Record<MindGroupKey, IconName> = {
+  overdue: "warning-circle", today: "sun", week: "calendar-dots", later: "bell", person: "users", waiting: "hourglass-medium", someday: "cloud", no_way_back: "question",
+};
+
 export default function OnMyMind() {
   const t = useTheme();
   const { data, loading, offline, refresh } = useCached<MindView>("mind", () => api.mind(), ["items", "week"]);
@@ -29,12 +33,7 @@ export default function OnMyMind() {
   return (
     <Screen
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
-      header={
-        <Row style={{ paddingHorizontal: 16, paddingVertical: 8, justifyContent: "space-between" }}>
-          <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
-          <Pressable onPress={() => router.push("/ask")} hitSlop={12} accessibilityLabel="Ask"><Feather name="search" size={22} color={t.ink} /></Pressable>
-        </Row>
-      }>
+      header={<BackBar right={<IconButton icon="magnifying-glass" label="Ask" onPress={() => router.push("/ask")} />} />}>
       <H1>On my mind</H1>
       <Muted>
         {data
@@ -48,11 +47,11 @@ export default function OnMyMind() {
       {groups.map((g) => (
         <View key={g.key} style={{ gap: 6 }}>
           <Row style={{ justifyContent: "space-between" }}>
-            <H2>{g.title}</H2>
-            <Muted>{g.items.length}</Muted>
+            <Row gap={8}><Icon name={GROUP_ICON[g.key]} size={20} color={g.key === "overdue" ? t.critical : t.ink} /><H2>{g.title}</H2></Row>
+            <Mono>{g.items.length}</Mono>
           </Row>
           {g.line ? <Muted>{g.line}</Muted> : null}
-          <Card edge={g.key === "overdue" || g.key === "no_way_back" ? t.action : undefined}>
+          <Card>
             {g.items.map((i) => g.key === "overdue" || g.key === "no_way_back"
               ? <CloseRow key={i.id} item={i} choices={g.key === "overdue" ? SLIPPED : NO_WAY_BACK} onDecide={(it, c) => void decide(it, c)} />
               : (

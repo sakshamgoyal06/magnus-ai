@@ -1,11 +1,11 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, View } from "react-native";
-import { Body, Button, Card, Field, H1, Label, Muted, Row, Screen, Sheet } from "../../components/ui";
+import { Icon } from "../../components/Icon";
+import { BackBar, Body, Button, Card, Field, H1, Label, Muted, Row, Screen, Sheet } from "../../components/ui";
 import { emit } from "../../lib/bus";
 import { getKv } from "../../lib/db";
-import { journalApi, moodColor, type Thread, type ThreadDetail } from "../../lib/journal";
+import { journalApi, moodIcon, type Thread, type ThreadDetail } from "../../lib/journal";
 import { useTheme } from "../../lib/theme";
 
 /** One thread from first mention to solved, in your own words. */
@@ -44,7 +44,7 @@ export default function ThreadScreen() {
           <Pressable key={m.entry_id} onPress={() => router.push(`/entry/${m.entry_id}`)}>
             <Row gap={12} style={{ alignItems: "flex-start" }}>
               <View style={{ alignItems: "center", width: 14 }}>
-                <View style={{ width: 12, height: 12, borderRadius: 6, marginTop: 4, backgroundColor: moodColor(m.sentiment, t.line) }} />
+                <Icon name={moodIcon(m.sentiment)} size={20} style={{ marginTop: 2 }} />
                 {i < d.mentions.length - 1 ? <View style={{ width: 2, flex: 1, minHeight: 28, backgroundColor: t.line }} /> : null}
               </View>
               <View style={{ flex: 1, gap: 2, paddingBottom: 12 }}>
@@ -55,7 +55,7 @@ export default function ThreadScreen() {
             </Row>
           </Pressable>
         ))}
-        {th.status === "solved" ? <Row gap={12}><Feather name="check-circle" size={14} color={t.pillar.health} /><Body>Solved {th.solved_on}</Body></Row> : null}
+        {th.status === "solved" ? <Row gap={12}><Icon name="check-circle" size={20} color={t.pillar.health} /><Body>Solved {th.solved_on}</Body></Row> : null}
       </Card>
 
       <View style={{ gap: 8 }}>
@@ -76,7 +76,7 @@ export default function ThreadScreen() {
         <Muted>Its mentions move to the thread you pick.</Muted>
         {others.map((o) => (
           <Card key={o.id} onPress={() => void run(() => journalApi.merge(id, o.id)).then(() => router.replace(`/thread/${o.id}`))}>
-            <Body>{o.title}</Body><Muted>{o.status === "solved" ? "Solved" : "Open"} · {o.mentions}×</Muted>
+            <Body>{o.title}</Body><Muted>{o.status === "solved" ? "Solved" : "Open"} · {o.mentions} times</Muted>
           </Card>
         ))}
       </Sheet>
@@ -86,5 +86,5 @@ export default function ThreadScreen() {
 
 function Back() {
   const t = useTheme();
-  return <Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12}><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>;
+  return <BackBar />;
 }

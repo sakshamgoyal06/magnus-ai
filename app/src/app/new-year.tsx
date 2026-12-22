@@ -12,7 +12,7 @@ import { boardApi, PillarFullError } from "../lib/board";
 import { getKv, setKv } from "../lib/db";
 import { ymd } from "../lib/logic";
 import {
-  applyBreakdown, blankGoal, builtInBreakdown, DAY_SHORT, finishBody, goalReady, habitWhen, journeyYear, LEAVE_CHIPS, LESSON_CHIPS,
+  applyBreakdown, blankGoal, markEdited, ownMeasure, replanGoal, type PlanField, builtInBreakdown, DAY_SHORT, finishBody, goalReady, habitWhen, journeyYear, LEAVE_CHIPS, LESSON_CHIPS,
   MAX_GOALS, seedGoals, toggleDay, WEEK, WORDS, yearHeadline, type Draft, type GoalChoice, type PlanGoal, type YPillar,
 } from "../lib/newYear";
 import { yearApi, type JourneyState } from "../lib/newYearApi";
@@ -54,7 +54,6 @@ export default function NewYear() {
   const [saved, setSaved] = useState<{ pictures: number; failed: number } | null>(null);
   const [burst, setBurst] = useState(0);
   const [sharpening, setSharpening] = useState<string | null>(null);
-  const touched = useRef(new Set<string>());
   const scroll = useRef<ScrollViewInstance>(null);
 
   useEffect(() => {
@@ -92,9 +91,8 @@ export default function NewYear() {
   });
 
   const update = (patch: Partial<Draft>) => setD((cur) => (cur ? { ...cur, ...patch } : cur));
-  const updateGoal = (key: string, patch: Partial<PlanGoal>, byHand = true) => {
-    if (byHand) touched.current.add(key);
-    setD((cur) => (cur ? { ...cur, goals: cur.goals.map((g) => (g.key === key ? { ...g, ...patch } : g)) } : cur));
+  const updateGoal = (key: string, patch: Partial<PlanGoal> | ((g: PlanGoal) => PlanGoal)) => {
+    setD((cur) => (cur ? { ...cur, goals: cur.goals.map((g) => (g.key === key ? (typeof patch === "function" ? patch(g) : { ...g, ...patch }) : g)) } : cur));
   };
 
   function go(dir: 1 | -1) {
@@ -110,21 +108,23 @@ export default function NewYear() {
     scroll.current?.scrollTo({ y: 0, animated: false });
   }
 
-  // A goal's plan step: the built-in breakdown shows at once, then Magnus's replaces it unless they've started editing.
+  // A goal's plan step: the built-in breakdown shows at once, then Magnus's replaces whatever they haven't typed themselves.
   useEffect(() => {
     if (!d || !step.startsWith("plan:")) return;
     const key = step.slice(5);
     const g = d.goals.find((x) => x.key === key);
     if (!g || g.planned) return;
-    updateGoal(key, applyBreakdown(g, builtInBreakdown(g.pillar, g.title, g.measure)), false);
+    const measure = ownMeasure(g);
+    updateGoal(key, applyBreakdown(g, builtInBreakdown(g.pillar, g.title, measure)));
     setSharpening(key);
-    void yearApi.breakdown({ pillar: g.pillar, title: g.title, why: g.why || null, measure: g.measure || null, year: d.year }).then((b) => {
+    void yearApi.breakdown({ pillar: g.pillar, title: g.title, why: g.why || null, measure: measure || null, year: d.year }).then((b) => {
       setSharpening((s) => (s === key ? null : s));
-      if (!b || touched.current.has(key)) return;
+      if (!b) return;
+      // Only if it's still the same goal: a rename since then plans it again.
       setD((cur) => cur ? {
         ...cur,
-        goals: cur.goals.map((x) => x.key === key
-          ? applyBreakdown({ ...x, measure: g.measure, milestones: ["", "", "", ""], habit: { action: "", every: "day", on: null }, minimum: "", failSafe: { if: "", then: "" } }, { ...b, habit: { ...b.habit, on: b.habit.on ?? null } })
+        goals: cur.goals.map((x) => x.key === key && x.title === g.title && x.pillar === g.pillar && x.why === g.why
+          ? applyBreakdown(x, { ...b, habit: { ...b.habit, on: b.habit.on ?? null } })
           : x),
       } : cur);
     });
@@ -457,7 +457,7 @@ function Word({ d, update, year }: { d: Draft; update: (p: Partial<Draft>) => vo
 }
 
 function PickGoals({ d, year, update, updateGoal }: {
-  d: Draft; year: number; update: (p: Partial<Draft>) => void; updateGoal: (key: string, p: Partial<PlanGoal>) => void;
+  d: Draft; year: number; update: (p: Partial<Draft>) => void; updateGoal: (key: string, p: Partial<PlanGoal> | ((g: PlanGoal) => PlanGoal)) => void;
 }) {
   const [adding, setAdding] = useState<YPillar | null>(null);
   const add = (p: YPillar) => {
@@ -477,7 +477,7 @@ function PickGoals({ d, year, update, updateGoal }: {
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
               <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap", flex: 1 }}>
                 {PILLARS.map((p) => (
-                  <Pressable key={p} onPress={() => updateGoal(g.key, { pillar: p, planned: false })} hitSlop={4}
+                  <Pressable key={p} onPress={() => updateGoal(g.key, (x) => replanGoal(x, { pillar: p }))} hitSlop={4}
                     style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, minHeight: 34, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: g.pillar === p ? Y.dye[p] : Y.off }}
                     accessibilityRole="button" accessibilityState={{ selected: g.pillar === p }} accessibilityLabel={PILLAR_LABEL[p]}>
                     <Icon name={p} size={16} color={g.pillar === p ? Y.onDye : PILLAR_COLOR[p]} />
@@ -488,8 +488,8 @@ function PickGoals({ d, year, update, updateGoal }: {
               <Pressable onPress={() => update({ goals: d.goals.filter((x) => x.key !== g.key) })} hitSlop={10} accessibilityLabel="Remove goal"><Icon name="trash" size={18} color={Y.muted} /></Pressable>
             </View>
             {g.fromChoice ? <YLabel>{g.fromChoice === "keep" ? "Carried on" : "Levelled up"}</YLabel> : null}
-            <YField value={g.title} autoFocus={!g.title} placeholder={placeholderFor(g.pillar)} onChangeText={(v) => updateGoal(g.key, { title: v, planned: false })} style={{ fontFamily: font.heading, fontSize: 19 }} />
-            <YField value={g.why} placeholder="Why it matters to you (optional)" onChangeText={(v) => updateGoal(g.key, { why: v })} />
+            <YField value={g.title} autoFocus={!g.title} placeholder={placeholderFor(g.pillar)} onChangeText={(v) => updateGoal(g.key, (x) => replanGoal(x, { title: v }))} style={{ fontFamily: font.heading, fontSize: 19 }} />
+            <YField value={g.why} placeholder="Why it matters to you (optional)" onChangeText={(v) => updateGoal(g.key, (x) => replanGoal(x, { why: v }))} />
           </YCard>
         </Animated.View>
       ))}
@@ -519,10 +519,11 @@ function placeholderFor(p: YPillar): string {
 }
 
 function PlanStep({ g, sharpening, updateGoal, index, total }: {
-  g: PlanGoal; sharpening: boolean; updateGoal: (key: string, p: Partial<PlanGoal>) => void; index: number; total: number;
+  g: PlanGoal; sharpening: boolean; updateGoal: (key: string, p: Partial<PlanGoal> | ((g: PlanGoal) => PlanGoal)) => void; index: number; total: number;
 }) {
   const c = PILLAR_COLOR[g.pillar];
-  const set = (p: Partial<PlanGoal>) => updateGoal(g.key, p);
+  // Typing in a field makes it theirs: Magnus's breakdown and a rename leave it alone.
+  const set = (p: Partial<PlanGoal>, field?: PlanField) => updateGoal(g.key, (x) => ({ ...x, ...p, ...(field ? { edited: markEdited(x, field) } : null) }));
   return (
     <View style={{ gap: 14 }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
@@ -542,7 +543,7 @@ function PlanStep({ g, sharpening, updateGoal, index, total }: {
 
       <YCard>
         <YLabel color={c}>How you'll know on 31 Dec</YLabel>
-        <YField value={g.measure} placeholder="A number or a clear finish line" onChangeText={(v) => set({ measure: v })} />
+        <YField value={g.measure} placeholder="A number or a clear finish line" multiline onChangeText={(v) => set({ measure: v }, "measure")} />
       </YCard>
 
       <YCard>
@@ -554,7 +555,7 @@ function PlanStep({ g, sharpening, updateGoal, index, total }: {
             </View>
             <View style={{ flex: 1 }}>
               <YField value={g.milestones[i] ?? ""} placeholder={i === 3 ? "Done" : `By ${["March", "June", "September"][i]}`}
-                onChangeText={(v) => { const m = [...g.milestones]; m[i] = v; set({ milestones: m }); }} />
+                multiline onChangeText={(v) => { const m = [...g.milestones]; m[i] = v; set({ milestones: m }, `m${i}` as PlanField); }} />
             </View>
           </View>
         ))}
@@ -564,11 +565,11 @@ function PlanStep({ g, sharpening, updateGoal, index, total }: {
       <YCard>
         <YLabel color={c}>The steady action</YLabel>
         <YBody color={Y.muted} style={{ fontSize: 14 }}>The one thing you do again and again. It goes on your days and reminds you.</YBody>
-        <YField value={g.habit.action} placeholder="e.g. Run 30 min" onChangeText={(v) => set({ habit: { ...g.habit, action: v } })} />
+        <YField value={g.habit.action} placeholder="e.g. Run 30 min" onChangeText={(v) => set({ habit: { ...g.habit, action: v } }, "habit")} />
         <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
           {([["day", "Daily"], ["weekday", "Weekdays"], ["week", "Pick days"]] as const).map(([k, l]) => (
             <YChip key={k} label={l} color={c} selected={g.habit.every === k}
-              onPress={() => set({ habit: { ...g.habit, every: k, on: k === "week" ? (g.habit.on?.length ? g.habit.on : ["mon", "wed", "fri"]) : null } })} />
+              onPress={() => set({ habit: { ...g.habit, every: k, on: k === "week" ? (g.habit.on?.length ? g.habit.on : ["mon", "wed", "fri"]) : null } }, "habit")} />
           ))}
         </View>
         {g.habit.every === "week" ? (
@@ -576,7 +577,7 @@ function PlanStep({ g, sharpening, updateGoal, index, total }: {
             {WEEK.map((day) => {
               const on = (g.habit.on ?? []).includes(day);
               return (
-                <Pressable key={day} onPress={() => set({ habit: { ...g.habit, on: toggleDay(g.habit.on, day) } })} accessibilityLabel={day}
+                <Pressable key={day} onPress={() => set({ habit: { ...g.habit, on: toggleDay(g.habit.on, day) } }, "habit")} accessibilityLabel={day}
                   style={{ width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: on ? c : Y.off }}>
                   <Text style={{ fontFamily: font.bodySemi, color: on ? Y.actionInk : Y.ink2 }}>{DAY_SHORT[day]}</Text>
                 </Pressable>
@@ -590,7 +591,7 @@ function PlanStep({ g, sharpening, updateGoal, index, total }: {
       <YCard>
         <YLabel>Fail-safe 1 · The bad-day minimum</YLabel>
         <YBody color={Y.muted} style={{ fontSize: 14 }}>So tiny you'll do it even when everything goes wrong. It keeps the chain alive and shows on Minimum viable days.</YBody>
-        <YField value={g.minimum} placeholder="e.g. Shoes on, move for 5 min" onChangeText={(v) => set({ minimum: v })} />
+        <YField value={g.minimum} placeholder="e.g. Shoes on, move for 5 min" onChangeText={(v) => set({ minimum: v }, "minimum")} />
       </YCard>
 
       <YCard>
@@ -598,11 +599,11 @@ function PlanStep({ g, sharpening, updateGoal, index, total }: {
         <YBody color={Y.muted} style={{ fontSize: 14 }}>Decide now what you'll do when it goes wrong. Never miss twice.</YBody>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={{ fontFamily: font.heading, fontSize: 18, color: Y.action, width: 34 }}>If</Text>
-          <View style={{ flex: 1 }}><YField value={g.failSafe.if} placeholder="I miss two days in a row" onChangeText={(v) => set({ failSafe: { ...g.failSafe, if: v } })} /></View>
+          <View style={{ flex: 1 }}><YField value={g.failSafe.if} placeholder="I miss two days in a row" onChangeText={(v) => set({ failSafe: { ...g.failSafe, if: v } }, "failSafe")} /></View>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={{ fontFamily: font.heading, fontSize: 18, color: Y.action, width: 34 }}>then</Text>
-          <View style={{ flex: 1 }}><YField value={g.failSafe.then} placeholder="I do the minimum first thing" onChangeText={(v) => set({ failSafe: { ...g.failSafe, then: v } })} /></View>
+          <View style={{ flex: 1 }}><YField value={g.failSafe.then} placeholder="I do the minimum first thing" onChangeText={(v) => set({ failSafe: { ...g.failSafe, then: v } }, "failSafe")} /></View>
         </View>
       </YCard>
       {!goalReady(g) ? <YBody color={Y.muted}>Add a steady action or a minimum to go on.</YBody> : null}

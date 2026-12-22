@@ -32,7 +32,11 @@ export interface PlanGoal {
   picture: string | null;
   /** The breakdown has been filled in (by Magnus or the built-in one), so don't overwrite their edits. */
   planned: boolean;
+  /** Plan fields they typed themselves. Everything else was filled in and follows the goal when it's rewritten. */
+  edited?: PlanField[];
 }
+
+export type PlanField = "measure" | "m0" | "m1" | "m2" | "m3" | "habit" | "minimum" | "failSafe";
 
 export interface Draft {
   year: number;
@@ -155,21 +159,50 @@ export function seedGoals(
 export function blankGoal(key: string, pillar: YPillar, title = "", extra: Partial<PlanGoal> = {}): PlanGoal {
   return {
     key, pillar, title, why: "", fromId: null, fromChoice: null, measure: "", milestones: ["", "", "", ""],
-    habit: { action: "", every: "day", on: null }, minimum: "", failSafe: { if: "", then: "" }, picture: null, planned: false, ...extra,
+    habit: { action: "", every: "day", on: null }, minimum: "", failSafe: { if: "", then: "" }, picture: null, planned: false, edited: [], ...extra,
   };
 }
 
-/** Fill a goal's plan from a breakdown, keeping anything they already typed. */
+/** Fill a goal's plan from a breakdown. Fields they typed themselves stay; everything else takes the breakdown. */
 export function applyBreakdown(g: PlanGoal, b: Breakdown): PlanGoal {
-  const ms = [0, 1, 2, 3].map((i) => g.milestones[i]?.trim() || b.milestones[i] || "");
+  const mine = new Set(g.edited ?? []);
+  const ms = [0, 1, 2, 3].map((i) => (mine.has(`m${i}` as PlanField) ? g.milestones[i] ?? "" : b.milestones[i] ?? ""));
   return {
     ...g, planned: true,
-    measure: g.measure.trim() || b.measure,
+    measure: mine.has("measure") ? g.measure : b.measure,
     milestones: ms,
-    habit: g.habit.action.trim() ? g.habit : b.habit,
-    minimum: g.minimum.trim() || b.minimum,
-    failSafe: g.failSafe.if.trim() && g.failSafe.then.trim() ? g.failSafe : b.failSafe,
+    habit: mine.has("habit") ? g.habit : b.habit,
+    minimum: mine.has("minimum") ? g.minimum : b.minimum,
+    failSafe: mine.has("failSafe") ? g.failSafe : b.failSafe,
   };
+}
+
+/** The measure they typed themselves, for a breakdown to build on; a filled-in or carried-over one doesn't count. */
+export function ownMeasure(g: PlanGoal): string {
+  return (g.edited ?? []).includes("measure") ? g.measure : "";
+}
+
+/**
+ * The goal was renamed, its why changed or it moved to another pillar: clear the plan fields that were filled in (by Magnus,
+ * the built-in breakdown or the old goal it came from), keep the ones they typed, and plan it afresh.
+ */
+export function replanGoal(g: PlanGoal, patch: Partial<Pick<PlanGoal, "title" | "pillar" | "why">>): PlanGoal {
+  const next = { ...g, ...patch };
+  if (next.title.trim() === g.title.trim() && next.pillar === g.pillar && next.why.trim() === g.why.trim()) return next;
+  const mine = new Set(g.edited ?? []);
+  return {
+    ...next, planned: false,
+    measure: mine.has("measure") ? g.measure : "",
+    milestones: [0, 1, 2, 3].map((i) => (mine.has(`m${i}` as PlanField) ? g.milestones[i] ?? "" : "")),
+    habit: mine.has("habit") ? g.habit : { action: "", every: "day", on: null },
+    minimum: mine.has("minimum") ? g.minimum : "",
+    failSafe: mine.has("failSafe") ? g.failSafe : { if: "", then: "" },
+  };
+}
+
+/** Mark plan fields as typed by them, so a breakdown or a rename never overwrites them. */
+export function markEdited(g: PlanGoal, ...fields: PlanField[]): PlanField[] {
+  return [...new Set([...(g.edited ?? []), ...fields])];
 }
 
 /** A goal is ready to lock in when it has a name and a steady action or a minimum. */

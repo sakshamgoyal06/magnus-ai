@@ -32,7 +32,7 @@ Break the goal down into:
 - habit: the one steady action that moves it most. action under 7 words, starts with a verb. every is "day", "weekday" or "week"; for "week" give on as 1-4 of sun mon tue wed thu fri sat.
 - minimum: the 2-minute version of that action that still counts on a bad day. Under 9 words, starts with a verb.
 - failSafe: if = the most likely way this slips (under 8 words, no leading "if"); then = what they'll do (under 12 words, starts with a verb, no "I will").
-Use only what you're told. Never invent names or facts. If the goal is in Hindi or Hinglish, answer the same way. No emoji, no affirmations, no cliches.`;
+Build every part from the goal and its why exactly as written now; if a measure is given, aim the milestones at it. Use only what you're told. Never invent names or facts. If the goal is in Hindi or Hinglish, answer the same way. No emoji, no affirmations, no cliches.`;
 
 const TOOL = {
   name: "breakdown",

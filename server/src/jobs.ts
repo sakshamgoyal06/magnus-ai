@@ -8,6 +8,7 @@ import { runResumeTriggers } from "./domain/resume.js";
 import { checkGmail, checkNewSpends } from "./domain/moneyAlerts.js";
 import { syncGmailSpends, type SpendReader } from "./domain/spends.js";
 import { localDate } from "./domain/time.js";
+import { healthDue, syncHealth, type FetchFn, type HealthLinkConfig } from "./domain/health.js";
 import { pruneLog, tagOpenItems, weeklyTasteSummary, type WhatNowWriter } from "./domain/pickNow.js";
 import type { Google } from "./google/google.js";
 
@@ -22,11 +23,13 @@ export interface JobDeps {
   reviewer?: Reviewer | null; reviewEveryDays?: number;
   /** What now: hourly tags for untagged open tasks, a daily prune, the Sunday taste summary. */
   whatNow?: WhatNowWriter | null;
+  /** The Magnus Health link (HEALTH_APP_TOKEN): the owner's 7-day health summary, every 30 minutes. */
+  health?: { cfg: HealthLinkConfig; fetchFn?: FetchFn } | null;
 }
 
 export async function runAllJobs(root: Db, deps: JobDeps, now = new Date()) {
-  const users = await root.query<{ id: string; time_zone: string }>(
-    `select id, time_zone from users where status = 'active' order by created_at`,
+  const users = await root.query<{ id: string; time_zone: string; is_owner: boolean }>(
+    `select id, time_zone, is_owner from users where status = 'active' order by created_at`,
   );
   for (const u of users) {
     try {
@@ -37,7 +40,7 @@ export async function runAllJobs(root: Db, deps: JobDeps, now = new Date()) {
   }
 }
 
-export async function runUserJobs(root: Db, u: { id: string; time_zone: string }, deps: JobDeps, now: Date) {
+export async function runUserJobs(root: Db, u: { id: string; time_zone: string; is_owner?: boolean }, deps: JobDeps, now: Date) {
   const db = scopedDb(root, u.id);
   const tz = u.time_zone || "Asia/Kolkata";
   const today = localDate(now, tz);
@@ -84,6 +87,17 @@ export async function runUserJobs(root: Db, u: { id: string; time_zone: string }
     && (await g.resource("gmail.spends.mode")) !== "tap" && (await claim(`gmail_spends_${hour}`))) {
     const r = await syncGmailSpends(db, g, null);
     await checkNewSpends(db, r.newIds ?? []);
+  }
+
+  // Magnus Health: the owner's 7-day summary (training, food, readings, score), read-only, every 30
+  // minutes. One token for now (HEALTH_APP_TOKEN), so only the owner account. Last, and on its own
+  // catch, so a health app outage (or health_link.sql not run yet) never stops the jobs above.
+  if (deps.health && u.is_owner) {
+    try {
+      if (await healthDue(db, now)) await syncHealth(db, deps.health.cfg, today, deps.health.fetchFn);
+    } catch (e) {
+      console.error("health sync", e instanceof Error ? e.message : e);
+    }
   }
 }
 

@@ -92,3 +92,16 @@ describe("multi-ask and long voice go to Sonnet", () => {
     expect((await r.process(at(long, { via: "voice" }))).model).toBe("claude-sonnet-5-5");
   });
 });
+
+describe("task dumps get talked through", () => {
+  it("spots a list of things to do, not a single ask or a shopping line", async () => {
+    const { isTaskDump, needsSmart } = await import("./router.js");
+    const dump = "I need to go to the gym. Then finish the quarterly report at work. Need to fix the sink.\n" +
+      "I have to pick up the car from service today. Need to pack for the trip. And then practice for the interview.";
+    expect(isTaskDump({ text: dump, sharedUrl: null })).toBe(true);
+    expect(needsSmart(at(dump))).toBe("dump");
+    expect(isTaskDump({ text: "remind me to call the CA tomorrow and also book the train tickets", sharedUrl: null })).toBe(false);
+    expect(isTaskDump({ text: "buy milk, eggs, bread, butter and onions", sharedUrl: null })).toBe(false);
+    expect(isTaskDump({ text: dump, sharedUrl: "https://example.com" })).toBe(false);
+  });
+});

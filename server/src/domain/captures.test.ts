@@ -158,6 +158,90 @@ describe("capture pipeline", () => {
     expect(await undoCapture(db, r.captureId, "Asia/Kolkata", now())).toBe(false);
   });
 
+  it("coaches a task dump: asks first and saves nothing, then saves the plan once it's talked through", async () => {
+    const already = await createItem(db, { type: "todo", title: "Renew passport", dueDate: "2026-12-02" });
+    const dump = "I need to go to the gym. Then finish the quarterly report. Need to fix the sink. " +
+      "I have to pick up the car from service today. Need to pack for the trip.";
+    const brain = new FakeBrain((i) => i.coach === "start"
+      ? { reply: "Okay, take a breath. Let's go one by one.\n1. When is the trip?", invalid: 0, actions: [{ tool: "save_item", input: { ...blank, title: "Pack for the trip" } }] }
+      : i.coach === "continue"
+        ? { reply: "Gym now.\nSaved 1 todo.", invalid: 0, actions: [{ tool: "save_item", input: { ...blank, title: "Pack for the trip", due_date: "2026-12-04" } }] }
+        : { reply: "Sure.", invalid: 0, actions: [] });
+
+    const first = await processCapture(deps(brain), { clientId: "co1", kind: "text", text: dump,
+      calendar: [{ title: "Team standup", start: "2026-12-02T04:30:00Z", end: "2026-12-02T05:00:00Z" }] });
+    expect(brain.calls[0].coach).toBe("start");
+    expect(brain.calls[0].plate!.some((l) => l.includes("Renew passport") && l.startsWith(already.id))).toBe(true);
+    expect(brain.calls[0].plate!.some((l) => l.includes("calendar") && l.includes("10:00-10:30") && l.includes("Team standup"))).toBe(true);
+    expect(first.cards).toEqual([]);
+    expect((await listItems(db)).map((i) => i.title)).toEqual(["Renew passport"]);
+
+    const second = await processCapture(deps(brain), { clientId: "co2", kind: "text", text: "the trip is on the 5th, leaving at 6" });
+    expect(brain.calls[1].coach).toBe("continue");
+    expect(second.cards).toHaveLength(1);
+    expect((await listItems(db)).map((i) => i.title).sort()).toEqual(["Pack for the trip", "Renew passport"]);
+
+    await processCapture(deps(brain), { clientId: "co3", kind: "text", text: "thanks" });
+    expect(brain.calls[2].coach).toBeNull();
+    expect(brain.calls[2].plate).toBeNull();
+  });
+
+  it("says take a breath only for the first two dumps, keeps 2-3 things quick, and points out a heavy load once a day", async () => {
+    const dump = "I need to go to the gym. Then finish the quarterly report. Need to fix the sink. " +
+      "I have to pick up the car from service today. Need to pack for the trip.";
+    let n = 0;
+    const brain = new FakeBrain(() => ({ reply: "ok", invalid: 0, actions: [{ tool: "save_item", input: { ...blank, title: `Thing ${++n}`, due_date: "2026-12-09" } }] }));
+    await processCapture(deps(brain), { clientId: "d1", kind: "text", text: dump });
+    expect(brain.calls.at(-1)).toMatchObject({ coach: "start", calm: true });
+    // Answers that hold several things carry on the coaching; saving the plan closes it.
+    await processCapture(deps(brain), { clientId: "d2", kind: "text", text: "Trip on the 5th, need to finish the report by Friday, fix the sink Saturday and pick up the car at 6" });
+    expect(brain.calls.at(-1)!.coach).toBe("continue");
+    await processCapture(deps(brain), { clientId: "d3", kind: "text", text: dump + " Also need to call the bank." });
+    expect(brain.calls.at(-1)).toMatchObject({ coach: "start", calm: true });
+    await processCapture(deps(brain), { clientId: "d4", kind: "text", text: "the trip is on the 5th" });
+    expect(brain.calls.at(-1)!.coach).toBe("continue");
+    await processCapture(deps(brain), { clientId: "d5", kind: "text", text: dump + " And need to renew the insurance." });
+    expect(brain.calls.at(-1)).toMatchObject({ coach: "start", calm: false });
+    await processCapture(deps(brain), { clientId: "d6", kind: "text", text: "ok" });
+
+    await processCapture(deps(brain), { clientId: "q1", kind: "text", text: "remind me to call the CA tomorrow and also book the train tickets" });
+    expect(brain.calls.at(-1)!.coach).toBe("quick");
+    expect(brain.calls.at(-1)!.plate).toBeNull();
+
+    for (let i = 0; i < 8; i++) await createItem(db, { type: "todo", title: `Due ${i}`, dueDate: "2026-12-02" });
+    await processCapture(deps(brain), { clientId: "l1", kind: "text", text: "buy a lamp" });
+    expect(brain.calls.at(-1)!.load).toMatchObject({ nudge: true });
+    expect(brain.calls.at(-1)!.load!.today).toBeGreaterThanOrEqual(8);
+    await processCapture(deps(brain), { clientId: "l2", kind: "text", text: "buy a rug" });
+    expect(brain.calls.at(-1)!.load!.nudge).toBe(false);
+
+    await processCapture(deps(brain), { clientId: "w1", kind: "text", text: "can you talk me through my day" });
+    expect(brain.calls.at(-1)!.coach).toBe("start");
+  });
+
+  it("reschedules an item to a new day, and Undo puts the old day back", async () => {
+    const pack = await createItem(db, { type: "todo", title: "Pack for the trip", dueDate: "2026-12-03" });
+    const brain = new FakeBrain(() => ({
+      reply: "Moved packing to the 5th.", invalid: 0,
+      actions: [{ tool: "update_item", input: { item_id: pack.id, action: "reschedule", rating: null, note: null, pause_reason: null, resume_on: null, resume_when_person: null, progress_add: null, progress_set: null, progress_stage: null, due_on: "2026-12-05" } }],
+    }));
+    const r = await processCapture(deps(brain), { clientId: "rs1", kind: "text", text: "the trip is on the 6th" });
+    expect(r.cards[0]).toMatchObject({ kind: "updated", action: "reschedule" });
+    expect((await getItem(db, pack.id))!.due_date).toBe("2026-12-05");
+    expect(await undoCapture(db, r.captureId, "Asia/Kolkata", now())).toBe(true);
+    expect((await getItem(db, pack.id))!.due_date).toBe("2026-12-03");
+
+    const take = await createItem(db, { type: "reminder", title: "Take tissues for the trip", remindAt: "2026-12-03T03:30:00Z" });
+    const brain2 = new FakeBrain(() => ({
+      reply: "Moved.", invalid: 0,
+      actions: [{ tool: "update_item", input: { item_id: take.id, action: "reschedule", rating: null, note: null, pause_reason: null, resume_on: null, resume_when_person: null, progress_add: null, progress_set: null, progress_stage: null, due_on: null, remind_at: "2026-12-05T20:00:00+05:30" } }],
+    }));
+    const r2 = await processCapture(deps(brain2), { clientId: "rs2", kind: "text", text: "trip is on the 6th morning" });
+    expect(new Date((await getItem(db, take.id))!.remind_at!).toISOString()).toBe("2026-12-05T14:30:00.000Z");
+    expect(await undoCapture(db, r2.captureId, "Asia/Kolkata", now())).toBe(true);
+    expect(new Date((await getItem(db, take.id))!.remind_at!).toISOString()).toBe("2026-12-03T03:30:00.000Z");
+  });
+
   it("talks back without filing anything, and remembers the conversation and what's coming up", async () => {
     await createItem(db, { type: "event", title: "Quarterly review", eventStart: "2026-12-03T05:30:00Z" });
     const brain = new FakeBrain((i) => ({

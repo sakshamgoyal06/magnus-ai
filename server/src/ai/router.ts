@@ -15,8 +15,28 @@ export const LONG_INPUT_CHARS = 600;
 /** A voice note longer than about 20 seconds (people speak ~2.5 words a second). */
 export const LONG_VOICE_WORDS = 50;
 
+/** A message with this many separate asks is a task dump: Magnus talks it through, not just files it. */
+export const DUMP_ASKS = 4;
+
+/**
+ * "Here's everything on my plate": several things to do in one message, typed or said. These get a
+ * talk-through (what has a clock, what doesn't, what to do first and the order after) on top of filing.
+ * A link shared with a note is never a dump.
+ */
+export function isTaskDump(input: Pick<BrainInput, "text" | "sharedUrl">): boolean {
+  if (input.sharedUrl) return false;
+  return countAsks(input.text ?? "") >= DUMP_ASKS;
+}
+
+/** "Talk me through my day", "help me plan": they're asking for the coaching on what's already there. */
+export function wantsCoaching(text: string | null): boolean {
+  return /\b(talk me through|walk me through|help me (plan|prioriti[sz]e|organi[sz]e)|plan my (day|week)|organi[sz]e my (day|tasks|todos|to-dos)|prioriti[sz]e my)\b/i.test(text ?? "");
+}
+
 export function needsSmart(input: BrainInput): string | null {
   const text = input.text ?? "";
+  if (input.coach === "start" || input.coach === "continue" || isTaskDump(input)) return "dump";
+  if (input.coach === "quick") return "multi";
   if (text.length > LONG_INPUT_CHARS) return "long";
   if (input.images.length > 1) return "photos";
   if (input.via === "voice" && wordCount(text) > LONG_VOICE_WORDS) return "long-voice";

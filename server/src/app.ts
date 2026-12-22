@@ -318,6 +318,9 @@ export function createApp(deps: AppDeps) {
       kind: z.enum(["text", "voice"]),
       text: z.string().min(1).max(20_000),
       capturedAt: z.string().optional(),
+      calendar: z.array(z.object({
+        title: z.string().max(300), start: z.string().max(40), end: z.string().max(40).nullish(), allDay: z.boolean().nullish(),
+      })).max(60).nullish(),
     }).parse(req.body);
     const user = res.locals.user as AuthUser;
     const key = `${user.id}:${body.clientId}`;

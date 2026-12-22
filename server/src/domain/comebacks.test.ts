@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Brain, BrainAction, BrainInput, BrainOutput, SaveItem } from "../ai/brain.js";
 import { parseToolCall } from "../ai/brain.js";
 import type { Db } from "../db/db.js";
@@ -63,7 +63,10 @@ describe("recurring reminders", () => {
     const item = await createItem(db, { type: "reminder", title: "Meals", remindAt: "2026-12-19T02:30:00Z" });
     const r = await setRepeat(db, item.id, { every: "day", time: "08:00" }, TZ, now);
     expect(r!.item.remind_at).toBe("2026-12-20T02:30:00.000Z");
-    const after = await changeStatus(db, item.id, { action: "done" });
+    // Done goes by the wall clock: pin it to the morning of the 20th so the next time is the 21st on any day.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-20T03:00:00Z"));
+    const after = await changeStatus(db, item.id, { action: "done" }).finally(() => vi.useRealTimers());
     expect(after.status).toBe("active");
     expect(after.remind_at).toBe("2026-12-21T02:30:00.000Z");
     expect((await recurringFor(db, item.id))!.acted_count).toBe(1);

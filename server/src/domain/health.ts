@@ -3,7 +3,8 @@ import { setHealthScore } from "./today.js";
 
 /**
  * The health app link. Magnus Health (a separate app) serves a read-only 7-day summary at
- * GET /api/health/lifeos/summary for a `lifeos` token. LifeOS fetches it every 30 minutes, keeps
+ * GET /api/health/lifeos/summary for a `lifeos` token. Each person's token sits on their own
+ * health_summaries row (HEALTH_APP_TOKEN is the owner's fallback). LifeOS fetches every 30 minutes, keeps
  * its own copy in health_summaries, gives Magnus a few lines of it in chat, and sets today's health
  * score from it. LifeOS never reads the health app's database and never writes to the health app.
  *
@@ -88,6 +89,19 @@ export async function readHealthSummary(db: Db): Promise<{ summary: HealthSummar
     `select summary, fetched_at::text, error from health_summaries`,
   );
   return row ? { summary: row.summary, fetchedAt: row.fetched_at, error: row.error } : null;
+}
+
+/**
+ * The person's own health app token (health_summaries.token), or null. The table may not exist yet
+ * (health_link.sql not run), so it is checked first.
+ */
+export async function healthToken(db: Db): Promise<string | null> {
+  const [t] = await db.query<{ ok: boolean }>(
+    `select exists (select 1 from information_schema.columns where table_name = 'health_summaries' and column_name = 'token') as ok`,
+  );
+  if (!t?.ok) return null;
+  const [row] = await db.query<{ token: string | null }>(`select token from health_summaries`);
+  return row?.token?.trim() || null;
 }
 
 /** Whether the copy is older than HEALTH_REFRESH_MS (or missing). */

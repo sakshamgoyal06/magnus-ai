@@ -8,7 +8,7 @@ import { runResumeTriggers } from "./domain/resume.js";
 import { checkGmail, checkNewSpends } from "./domain/moneyAlerts.js";
 import { syncGmailSpends, type SpendReader } from "./domain/spends.js";
 import { localDate } from "./domain/time.js";
-import { healthDue, syncHealth, type FetchFn, type HealthLinkConfig } from "./domain/health.js";
+import { healthDue, healthToken, syncHealth, type FetchFn } from "./domain/health.js";
 import { pruneLog, tagOpenItems, weeklyTasteSummary, type WhatNowWriter } from "./domain/pickNow.js";
 import type { Google } from "./google/google.js";
 
@@ -23,8 +23,11 @@ export interface JobDeps {
   reviewer?: Reviewer | null; reviewEveryDays?: number;
   /** What now: hourly tags for untagged open tasks, a daily prune, the Sunday taste summary. */
   whatNow?: WhatNowWriter | null;
-  /** The Magnus Health link (HEALTH_APP_TOKEN): the owner's 7-day health summary, every 30 minutes. */
-  health?: { cfg: HealthLinkConfig; fetchFn?: FetchFn } | null;
+  /**
+   * The Magnus Health link: each person's 7-day health summary, every 30 minutes, with their own token
+   * (health_summaries.token). ownerToken (HEALTH_APP_TOKEN) is used for the owner when they have none.
+   */
+  health?: { url: string; ownerToken?: string | null; fetchFn?: FetchFn } | null;
 }
 
 export async function runAllJobs(root: Db, deps: JobDeps, now = new Date()) {
@@ -89,12 +92,13 @@ export async function runUserJobs(root: Db, u: { id: string; time_zone: string; 
     await checkNewSpends(db, r.newIds ?? []);
   }
 
-  // Magnus Health: the owner's 7-day summary (training, food, readings, score), read-only, every 30
-  // minutes. One token for now (HEALTH_APP_TOKEN), so only the owner account. Last, and on its own
-  // catch, so a health app outage (or health_link.sql not run yet) never stops the jobs above.
-  if (deps.health && u.is_owner) {
+  // Magnus Health: the person's 7-day summary (training, food, readings, score), read-only, every 30
+  // minutes, with their own token; people without one are skipped. Last, and on its own catch, so a
+  // health app outage (or the SQL not run yet) never stops the jobs above.
+  if (deps.health) {
     try {
-      if (await healthDue(db, now)) await syncHealth(db, deps.health.cfg, today, deps.health.fetchFn);
+      const token = (await healthToken(db)) ?? (u.is_owner ? deps.health.ownerToken ?? null : null);
+      if (token && (await healthDue(db, now))) await syncHealth(db, { url: deps.health.url, token }, today, deps.health.fetchFn);
     } catch (e) {
       console.error("health sync", e instanceof Error ? e.message : e);
     }

@@ -14,6 +14,7 @@ import { listLabel } from "../lib/lists";
 import { MoveSheet } from "./MoveSheet";
 import { CATEGORY_META, rupees, shortDate, spendsApi } from "../lib/spends";
 import { Muted, PillarDot, Row } from "./ui";
+import { PlaceCardBody, placeHeadline } from "./PlaceCards";
 
 const TYPE_LABEL: Record<string, string> = KIND_LABEL;
 const ACTION_LABEL: Record<string, string> = {
@@ -39,6 +40,7 @@ export function headline(c: Card): string {
     case "moment_fallback": return "Kept as a moment";
     case "journal": return "Kept in your journal";
     case "spend": return SPEND_HEADLINE[c.outcome];
+    case "place": case "place_pin": case "place_choices": return placeHeadline(c);
   }
 }
 
@@ -49,7 +51,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
   const [answered, setAnswered] = useState(false);
   const [moving, setMoving] = useState(false);
   const [placed, setPlaced] = useState<Item | null>(null);
-  const item = placed ?? ("item" in card ? card.item : null);
+  const item = placed ?? ("item" in card && card.item ? card.item : null);
   // A guess: filed where Magnus thought best, with the other places one tap away.
   const guess = !!item && card.kind === "saved" && !placed && !item.needs_sort && item.confidence != null && item.confidence < 0.8;
   const edge = item?.pillar ? t.pillar[item.pillar] : card.kind === "spend" ? t.pillar.wealth : card.kind === "mode" || card.kind === "journal" ? t.muted : t.line;
@@ -109,6 +111,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
       ) : null}
       {card.kind === "journal" ? <Muted numberOfLines={3} style={{ fontStyle: "italic", textDecorationLine: undone ? "line-through" : "none" }}>“{card.text}”</Muted> : null}
       {card.kind === "spend" ? <SpendBody card={card} undone={!!undone} /> : null}
+      {card.kind === "place" || card.kind === "place_pin" || card.kind === "place_choices" ? <PlaceCardBody card={card} undone={!!undone} /> : null}
       {card.kind === "mode" ? <Muted>{card.pausedCount ? `${card.pausedCount} item${card.pausedCount > 1 ? "s" : ""} paused till then.` : "Nothing needed pausing."}</Muted> : null}
       {card.kind === "duplicate" && !card.people ? <Muted>You already have “{card.existing.title}”.</Muted> : null}
       {card.kind === "duplicate" && card.people?.length ? <Muted>{card.people.map((p) => `${p.name} ${ROLE_LABEL[p.role]} it`).join(" · ")}</Muted> : null}

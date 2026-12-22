@@ -4,6 +4,7 @@ import { RoutedBrain } from "./ai/router.js";
 import { ElevenLabsTranscriber } from "./ai/transcribe.js";
 import { ClaudeTidier } from "./ai/tidy.js";
 import { createApp } from "./app.js";
+import { GoogleMaps } from "./google/maps.js";
 import { cachedPreview } from "./domain/linkPreview.js";
 import { createPgDb } from "./db/db.js";
 import { loadEnv } from "./env.js";
@@ -49,6 +50,8 @@ const whatNow = new RoutedWhatNow({
 });
 const app = createApp({
   preview: (url) => cachedPreview(url),
+  // Places: map search and day routes. Without the key, pins still work and search says it isn't set up.
+  maps: env.GOOGLE_MAPS_SERVER_KEY ? new GoogleMaps(env.GOOGLE_MAPS_SERVER_KEY) : null,
   photos,
   boardCoach,
   yearCoach,
@@ -73,8 +76,10 @@ const app = createApp({
   timeZone: env.LIFEOS_TZ,
 });
 
-// Per-user jobs (resume triggers, Sunday journal note, goal check, hourly Gmail spends), checked every 10 minutes.
-const tick = () => runAllJobs(db, { journaler, google, mail, reviewer, reviewEveryDays: env.LIFEOS_REVIEW_EVERY_DAYS, whatNow }).catch((e) => console.error("jobs failed", e));
+// Per-user jobs (resume triggers, Sunday journal note, goal check, hourly Gmail spends, the health app
+// summary every 30 minutes), checked every 10 minutes.
+const health = env.HEALTH_APP_TOKEN ? { cfg: { url: env.HEALTH_APP_URL, token: env.HEALTH_APP_TOKEN } } : null;
+const tick = () => runAllJobs(db, { journaler, google, mail, reviewer, reviewEveryDays: env.LIFEOS_REVIEW_EVERY_DAYS, whatNow, health }).catch((e) => console.error("jobs failed", e));
 setInterval(tick, 10 * 60_000);
 void tick();
 

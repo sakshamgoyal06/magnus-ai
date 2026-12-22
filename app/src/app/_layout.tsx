@@ -163,6 +163,9 @@ function App() {
         <Stack.Screen name="board/add" />
         <Stack.Screen name="board/[id]" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="places" />
+        <Stack.Screen name="place-pick" />
+        <Stack.Screen name="route" />
         <Stack.Screen name="entry/[id]" />
         <Stack.Screen name="thread/[id]" />
         <Stack.Screen name="threads" />
@@ -178,6 +181,7 @@ function App() {
         <Stack.Screen name="spend/[id]" />
         <Stack.Screen name="spend-email/[id]" />
         <Stack.Screen name="letter" />
+        <Stack.Screen name="sort" />
         <Stack.Screen name="admin" />
         <Stack.Screen name="profile" />
         <Stack.Screen name="auth" options={{ animation: "none" }} />

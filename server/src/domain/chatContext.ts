@@ -2,6 +2,7 @@ import type { Db } from "../db/db.js";
 import { latestReview } from "./goalReview.js";
 import { openBringUps } from "./comebacks.js";
 import { describeProfile, listProfile, type ProfileNote } from "./profile.js";
+import { describeHealth, readHealthSummary } from "./health.js";
 import { addDays, localDate } from "./time.js";
 
 /**
@@ -34,6 +35,8 @@ export interface ChatContext {
   name?: string | null;
   /** "Next time I see X" things still open, so Magnus can mention them when X comes up. */
   bringUps?: { person: string; title: string }[];
+  /** Their Magnus Health app's last 7 days as a few lines (health.ts), when the link is set up. */
+  health?: string | null;
 }
 
 const TURN_HOURS = 24;
@@ -109,7 +112,10 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
   const [season] = seasons;
   const [me] = mes;
   const bringUps = bringUpRows.map((b) => ({ person: b.person, title: b.title }));
-  return { name: me?.name ?? null, bringUps, turns, journal, threads, upcoming, goals, review, northStar: season?.north_star ?? null, profile };
+  // health_link.sql not run yet, or no copy: just no health lines.
+  const h = await readHealthSummary(db).catch(() => null);
+  const health = h ? describeHealth(h.summary, h.fetchedAt) : null;
+  return { name: me?.name ?? null, bringUps, health, turns, journal, threads, upcoming, goals, review, northStar: season?.north_star ?? null, profile };
 }
 
 /** The context as plain lines for the system prompt. Empty sections are left out. */
@@ -130,6 +136,7 @@ export function describeContext(c: ChatContext): string {
     out.push("To bring up next time they see or talk to someone (if they mention that person, remind them in a line):",
       ...c.bringUps.slice(0, 12).map((b) => `- ${b.person}: ${b.title}`));
   }
+  if (c.health) out.push(c.health);
   if (c.upcoming.length) out.push("Coming up (next 7 days):", ...c.upcoming.map((u) => `- ${u.when} · ${u.type} · ${u.title}`));
   if (c.threads.length) {
     out.push("On their mind (from the journal):", ...c.threads.map((t) => `- ${t.title} (${t.kind}, ${t.status}, ${t.days} days)`));

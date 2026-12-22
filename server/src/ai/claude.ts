@@ -359,6 +359,18 @@ Voice notes come from the phone's speech recognition and can contain misheard wo
 Pillars: health (body), wealth (money, work, career), wisdom (learning, reading, mind), joy (relationships, fun, creativity).
 Never invent facts about their life that aren't in the context or the conversation.`;
 
+/** Said when the model answers without thinking first, so a tool call never ends up written out as text. */
+const NO_THINKING_NOTE =
+  "When you use a tool, you may say a brief sentence first. If no tool can express what they asked for, say so instead of guessing. " +
+  "Do not include internal or system XML tags in your response.";
+
+/** How to turn thinking off for a model: Haiku takes "disabled", Sonnet 5.5 "between_tools". Others keep thinking. */
+export function thinkingOff(model: string): { type: "disabled" } | { type: "between_tools" } | null {
+  if (model.startsWith("claude-haiku-5")) return { type: "disabled" };
+  if (model.startsWith("claude-sonnet-5-5")) return { type: "between_tools" };
+  return null;
+}
+
 /**
  * Coaching through a task dump ("gym, office, close the MCP, bike from service, pack for Manali...").
  * Filing every line as a todo leaves them as foggy as before. A coach first asks everything it needs
@@ -421,7 +433,11 @@ export function describePlate(plate: string[]): string {
 
 export class ClaudeBrain implements Brain {
   private client: Anthropic;
-  constructor(private opts: { apiKey?: string; model: string; effort: "low" | "medium" | "high" }) {
+  constructor(private opts: {
+    apiKey?: string; model: string; effort: "low" | "medium" | "high";
+    /** "off": answer straight away with no thinking first. Much faster; for the everyday tier. */
+    thinking?: "off" | "adaptive";
+  }) {
     this.client = new Anthropic(opts.apiKey ? { apiKey: opts.apiKey } : {});
   }
 
@@ -460,15 +476,23 @@ export class ClaudeBrain implements Brain {
 
     // Haiku has no server-side fallback (a fallbacks field is a 400 there); the router escalates instead.
     const haiku = this.opts.model.startsWith("claude-haiku");
+    const noThinking = this.opts.thinking === "off" ? thinkingOff(this.opts.model) : null;
+    // Messages come minutes or hours apart, so the default 5-minute cache was almost never hit.
+    // An hour keeps the fixed instructions warm across a normal stretch of use.
+    const cache = { type: "ephemeral" as const, ttl: "1h" as const };
+    const fixed: Anthropic.Beta.Messages.BetaTextBlockParam[] = [
+      { type: "text" as const, text: noThinking ? `${SYSTEM}\n\n${NO_THINKING_NOTE}` : SYSTEM },
+      ...(input.organize ? [{ type: "text" as const, text: ORGANIZE }] : []),
+    ];
+    fixed[fixed.length - 1] = { ...fixed[fixed.length - 1]!, cache_control: cache };
     const params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming = {
       model: this.opts.model,
       max_tokens: 8000,
       ...(haiku ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
       output_config: { effort: this.opts.effort },
+      ...(noThinking ? { thinking: noThinking } : {}),
       system: [
-        ...(input.organize
-          ? [{ type: "text" as const, text: SYSTEM }, { type: "text" as const, text: ORGANIZE, cache_control: { type: "ephemeral" as const } }]
-          : [{ type: "text" as const, text: SYSTEM, cache_control: { type: "ephemeral" as const } }]),
+        ...fixed,
         { type: "text", text: context },
         ...(input.coach === "start" ? [{ type: "text" as const, text: coachStart(!!input.calm) }]
           : input.coach === "continue" ? [{ type: "text" as const, text: COACH_CONTINUE }]

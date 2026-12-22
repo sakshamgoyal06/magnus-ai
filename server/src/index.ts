@@ -58,7 +58,7 @@ const app = createApp({
   reviewEveryDays: env.LIFEOS_REVIEW_EVERY_DAYS,
   db,
   brain: new RoutedBrain({
-    fast: new ClaudeBrain({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: env.LIFEOS_CAPTURE_EFFORT }),
+    fast: new ClaudeBrain({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: env.LIFEOS_CAPTURE_EFFORT, thinking: env.LIFEOS_FAST_THINKING }),
     smart: new ClaudeBrain({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_SMART, effort: env.LIFEOS_CAPTURE_EFFORT }),
   }),
   journaler,

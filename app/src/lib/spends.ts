@@ -43,6 +43,17 @@ export interface SpendDetail { spend: Spend; evidence: Evidence[]; duplicateOf: 
 export interface SpendMonth {
   month: string; spent: number; received: number; byCategory: { category: SpendCategory; amount: number }[];
   spends: Spend[]; trend: { month: string; spent: number }[]; lastSync: string | null;
+  gmail?: GmailState; insights?: MonthInsights;
+}
+/** Is Gmail feeding Money: "reconnect" when Google ended the sign-in. */
+export interface GmailState { state: "ok" | "reconnect" | "off"; readAt: string | null }
+export interface MonthInsights {
+  usual: number | null; categoryUsual: Record<string, number>;
+  top: { id: string; merchant: string | null; amount: number; category: SpendCategory; spent_at: string }[];
+  payees: { merchant: string; count: number; amount: number; category: SpendCategory }[];
+  /** Spend id → why it stands out ("big", "8× your usual eating out"). */
+  flags: Record<string, string>;
+  unknown: { count: number; amount: number }; unread: number; possibleDuplicates: number; moved: number;
 }
 export type GmailMode = "auto" | "tap";
 export interface MoneySummary {

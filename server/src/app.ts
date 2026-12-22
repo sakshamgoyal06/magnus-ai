@@ -22,6 +22,7 @@ import {
 } from "./domain/spends.js";
 import { checkNewSpends, markAlertSeen, unseenAlerts } from "./domain/moneyAlerts.js";
 import { monthInsights } from "./domain/insights.js";
+import { claudeSort, sortSpends, unknownSpends, type SpendClassifier } from "./domain/sortUnknowns.js";
 import { activity, decideSubscription, highlights, moneySummary, monthLetter, shiftMonth } from "./domain/money.js";
 import { processCapture, rateCapture, undoCapture } from "./domain/captures.js";
 import { listProfile, PROFILE_TOPICS, saveProfile } from "./domain/profile.js";
@@ -63,7 +64,7 @@ export interface AppDeps {
   /** Null when the four Google variables aren't set. */
   google?: Google | null;
   /** Haiku: reads alert emails the code can't, and writes Gmail drafts. */
-  mail?: (SpendReader & DraftWriter) | null;
+  mail?: (SpendReader & DraftWriter & SpendClassifier) | null;
   transcriber: Transcriber | null;
   /** Haiku tidies voice notes before filing (misheard Hinglish, names, punctuation). Null: filed as heard. */
   tidier?: VoiceTidier | null;
@@ -956,6 +957,26 @@ export function createApp(deps: AppDeps) {
   }));
   r.get("/spends/summary", h(async (_req, res) => {
     res.json({ ...(await moneySummary(db, today(), tz())), lastSync: await lastSync(), gmailMode: await gmailMode(), gmail: await gmailState() });
+  }));
+  // Sort unknowns: grouped by payee, one answer for many; Claude only on tap.
+  r.get("/spends/unknown", h(async (_req, res) => { res.json(await unknownSpends(db)); }));
+  r.post("/spends/sort", h(async (req, res) => {
+    const b = z.object({
+      ids: z.array(z.string().uuid()).min(1).max(500),
+      category: z.enum(SPEND_CATEGORIES).optional(), notSpending: z.literal(true).optional(), remove: z.literal(true).optional(),
+      essential: z.boolean().nullable().optional(), reason: z.string().max(300).nullable().optional(), always: z.boolean().optional(),
+    }).parse(req.body);
+    const answer = b.remove ? { remove: true as const } : b.notSpending ? { notSpending: true as const } : b.category ? { category: b.category } : null;
+    if (!answer) { res.status(400).json({ error: "Pick a category" }); return; }
+    res.json(await db.transaction((tx) => sortSpends(tx, b.ids, { ...answer, essential: b.essential, reason: b.reason, always: b.always })));
+  }));
+  r.post("/spends/claude-sort", h(async (_req, res) => {
+    const user = me();
+    const own = scopedDb(root, user.id);
+    const g = googleFor(own);
+    if (!g || !deps.mail) throw new GoogleError("Claude sorting isn't set up on the server.", 409);
+    if (!(await google().status()).features.gmail) throw new GoogleError("Allow gmail for Google in Settings first.", 409);
+    res.json(await claudeSort(own, g, deps.mail, { today: today() }));
   }));
   // Alerts the phone shows as notifications: big or unusual spends, Gmail needing a reconnect.
   r.get("/money/alerts", h(async (_req, res) => { res.json({ alerts: await unseenAlerts(db) }); }));

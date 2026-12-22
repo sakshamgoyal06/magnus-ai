@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyBreakdown, markEdited, ownMeasure, replanGoal, blankGoal, builtInBreakdown, finishBody, goalReady, habitWhen, journeyYear, seedGoals, toggleDay, type Draft } from "./newYear.ts";
+import { applyBreakdown, needsPlan, markEdited, ownMeasure, replanGoal, blankGoal, builtInBreakdown, finishBody, goalReady, habitWhen, journeyYear, seedGoals, toggleDay, type Draft } from "./newYear.ts";
 
 test("offered from 15 Dec to 31 Jan for the year being planned", () => {
   assert.equal(journeyYear("2026-12-14"), null);
@@ -82,4 +82,18 @@ test("rewriting a goal clears what was filled in for the old one, keeps what the
   // A new why plans it again too; the same words don't.
   assert.equal(replanGoal(planned, { why: "Feel strong" }).planned, false);
   assert.equal(replanGoal(planned, { title: "Run 1 full round of Agara" }).planned, true);
+});
+
+test("every goal gets Magnus's own fresh plan, also when not rewritten", () => {
+  const g = blankGoal("a", "health", "Lose 7 kgs", { fromId: "g1", fromChoice: "keep", measure: "old measure" });
+  assert.ok(needsPlan(g));
+  const builtIn = applyBreakdown(g, builtInBreakdown("health", g.title));
+  assert.ok(needsPlan(builtIn), "the built-in plan only holds the place");
+  const magnus = applyBreakdown(builtIn, { ...builtInBreakdown("health", g.title), measure: "7 kgs down by Dec", lastTime: { worked: ["Gym Mondays"], didnt: ["Food logging"] } }, true);
+  assert.equal(needsPlan(magnus), false);
+  assert.equal(magnus.measure, "7 kgs down by Dec");
+  assert.deepEqual(magnus.lastTime, { worked: ["Gym Mondays"], didnt: ["Food logging"] });
+  // A draft planned for other words (or by an older app) is planned again.
+  assert.ok(needsPlan({ ...magnus, why: "Feel light" }));
+  assert.ok(needsPlan({ ...magnus, plannedFor: undefined }));
 });

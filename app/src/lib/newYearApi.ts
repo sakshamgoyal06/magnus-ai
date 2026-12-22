@@ -26,7 +26,7 @@ export interface StockPicture { id: string; thumb: string; url: string; title: s
 export interface FinishResult { goals: { id: string; title: string; pillar: YPillar; habitItemId: string | null }[]; closed: string[]; seasonId: string | null }
 
 /** Magnus is given this long to break a goal down; the built-in breakdown is already on screen. */
-const BREAKDOWN_WAIT_MS = 6_000;
+const BREAKDOWN_WAIT_MS = 10_000;
 
 export const yearApi = {
   journey: (force = false) => request<JourneyState>(`/v1/year/journey${force ? "?force=1" : ""}`, { timeoutMs: 15_000 }),
@@ -34,7 +34,7 @@ export const yearApi = {
     await request(`/v1/year/snooze`, { method: "POST", json: { year, kind } });
     emit("year");
   },
-  async breakdown(b: { pillar: YPillar; title: string; why?: string | null; measure?: string | null; year: number }): Promise<Breakdown | null> {
+  async breakdown(b: { pillar: YPillar; title: string; why?: string | null; measure?: string | null; year: number; fromGoalId?: string | null }): Promise<Breakdown | null> {
     try {
       const out = await request<{ breakdown: Breakdown | null }>(`/v1/year/breakdown`, { method: "POST", json: b, timeoutMs: BREAKDOWN_WAIT_MS });
       return out.breakdown;

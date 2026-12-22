@@ -212,3 +212,26 @@ describe("Stock pictures for a goal", () => {
     expect(b.pictureQueries).toEqual(["Finish line race", "sunrise trail", "mountain"]);
   });
 });
+
+describe("Last time, for a goal carried on", () => {
+  it("tells Magnus what happened with the old goal, and passes on what worked and what didn't", async () => {
+    const old = await goal("health", "Lose 7 kgs");
+    await db.query(`insert into items (type, title, goal_id, status, completed_at) values ('todo', 'Gym Monday', $1, 'done', now())`, [old.id]);
+    await db.query(`insert into items (type, title, goal_id, status, due_date) values ('todo', 'Log food', $1, 'active', '2026-11-01')`, [old.id]);
+    let seen: string[] | undefined;
+    coach = { async breakdown(i) {
+      seen = i.history;
+      return { breakdown: { measure: "10k", milestones: ["a", "b", "c", "d"], habit: { action: "Run", every: "day", on: null }, minimum: "Walk", failSafe: { if: "x", then: "y" },
+        lastTime: { worked: ["Gym on Mondays stuck"], didnt: ["Food logging slipped"] } }, model: "claude-haiku-5-5", usage: { input: 1, output: 1 } };
+    } };
+    const res = await call("/v1/year/breakdown", { method: "POST", json: { pillar: "health", title: "Run a 10k", year: 2027, fromGoalId: old.id } });
+    expect(res.body.breakdown.lastTime).toEqual({ worked: ["Gym on Mondays stuck"], didnt: ["Food logging slipped"] });
+    expect(seen?.[0]).toContain("Lose 7 kgs");
+    expect(seen?.[1]).toContain("1 done, 1 still open (1 past their day)");
+    expect(seen?.join("\n")).toContain("slipped or dropped: Log food");
+
+    // A new goal sends no history.
+    await call("/v1/year/breakdown", { method: "POST", json: { pillar: "health", title: "Run a 10k", year: 2027 } });
+    expect(seen).toBeUndefined();
+  });
+});

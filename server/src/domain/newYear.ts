@@ -251,3 +251,56 @@ export function cleanLookBack(l: LookBack | undefined): LookBack {
     wins: list(l?.wins), lessons: list(l?.lessons), leave: list(l?.leave), proud: l?.proud?.trim() || null,
   };
 }
+
+/** What happened with a goal they're carrying on, for Magnus to say what worked and what didn't. */
+export interface GoalHistory {
+  title: string; why: string | null; measure: string | null; progress: string | null; daysOpen: number;
+  done: number; open: number; dropped: number; slipped: number; lastDoneOn: string | null;
+  doneTitles: string[]; slippedTitles: string[];
+  boardPlan: string | null; lastStep: string | null; checkLines: string[];
+}
+
+export async function goalHistory(db: Db, goalId: string, today: string): Promise<GoalHistory | null> {
+  const [g] = await safe(() => db.query<Goal>(`select * from goals where id = $1`, [goalId]), [] as Goal[]);
+  if (!g) return null;
+  const counts = (await safe(() => db.query<{ done: number; open: number; dropped: number; slipped: number; last_done: string | null }>(
+    `select count(*) filter (where status = 'done')::int as done,
+            count(*) filter (where status in ('active','doing','paused'))::int as open,
+            count(*) filter (where status = 'dropped')::int as dropped,
+            count(*) filter (where status in ('active','doing','paused') and due_date < $2::date)::int as slipped,
+            max(completed_at)::date::text as last_done
+     from items where goal_id = $1`, [goalId, today]), []))[0];
+  const titles = (sql: string) => safe(async () => (await db.query<{ title: string }>(sql, [goalId, today])).map((r) => r.title.slice(0, 100)), [] as string[]);
+  const doneTitles = await titles(`select title from items where goal_id = $1 and status = 'done' and $2::date is not null order by completed_at desc nulls last limit 5`);
+  const slippedTitles = await titles(`select title from items where goal_id = $1 and (status = 'dropped' or (status in ('active','doing','paused') and due_date < $2::date)) order by updated_at desc limit 5`);
+  const [card] = await safe(() => db.query<{ woop: { obstacle?: string; plan?: string } | null; last_step: string | null }>(
+    `select woop, last_step from board_cards where goal_id = $1 order by created_at desc limit 1`, [goalId]), []);
+  const words = g.title.split(/\s+/).filter((w) => w.length > 3).slice(0, 3);
+  const where = words.map((_, i) => "text ilike $" + String(i + 1)).join(" or ");
+  const checkLines = words.length ? await safe(async () => (await db.query<{ text: string }>(
+    `select text from goal_reviews where ${where} order by created_at desc limit 2`, words.map((w) => `%${w}%`),
+  )).map((r) => r.text.slice(0, 400)), [] as string[]) : [];
+  const progress = g.target != null && g.current != null ? `${g.current} of ${g.target}${g.unit ? ` ${g.unit}` : ""}` : null;
+  return {
+    title: g.title, why: g.why, measure: g.measure, progress,
+    daysOpen: Math.max(0, Math.round((Date.parse(today) - Date.parse(g.created_at.slice(0, 10))) / 86_400_000)),
+    done: counts?.done ?? 0, open: counts?.open ?? 0, dropped: counts?.dropped ?? 0, slipped: counts?.slipped ?? 0, lastDoneOn: counts?.last_done ?? null,
+    doneTitles, slippedTitles,
+    boardPlan: card?.woop?.plan ? `if ${card.woop.obstacle ?? "it slips"}, then ${card.woop.plan}` : null, lastStep: card?.last_step ?? null,
+    checkLines,
+  };
+}
+
+/** The history as lines for Magnus. */
+export function describeHistory(h: GoalHistory): string[] {
+  const out = [
+    `last time the goal was: ${h.title}${h.measure ? ` (measure: ${h.measure})` : ""}, open ${h.daysOpen} days${h.progress ? `, progress ${h.progress}` : ""}`,
+    `linked tasks: ${h.done} done, ${h.open} still open (${h.slipped} past their day), ${h.dropped} dropped${h.lastDoneOn ? `, last one done ${h.lastDoneOn}` : ""}`,
+  ];
+  if (h.doneTitles.length) out.push(`done: ${h.doneTitles.join("; ")}`);
+  if (h.slippedTitles.length) out.push(`slipped or dropped: ${h.slippedTitles.join("; ")}`);
+  if (h.boardPlan) out.push(`their if-then plan was: ${h.boardPlan}`);
+  if (h.lastStep) out.push(`last step they logged: ${h.lastStep}`);
+  for (const c of h.checkLines) out.push(`a goal check said: ${c}`);
+  return out;
+}

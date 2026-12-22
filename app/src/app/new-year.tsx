@@ -12,7 +12,7 @@ import { boardApi, PillarFullError } from "../lib/board";
 import { getKv, setKv } from "../lib/db";
 import { ymd } from "../lib/logic";
 import {
-  applyBreakdown, blankGoal, markEdited, ownMeasure, replanGoal, type PlanField, builtInBreakdown, DAY_SHORT, finishBody, goalReady, habitWhen, journeyYear, LEAVE_CHIPS, LESSON_CHIPS,
+  applyBreakdown, blankGoal, markEdited, needsPlan, ownMeasure, replanGoal, type PlanField, builtInBreakdown, DAY_SHORT, finishBody, goalReady, habitWhen, journeyYear, LEAVE_CHIPS, LESSON_CHIPS,
   MAX_GOALS, seedGoals, toggleDay, WEEK, WORDS, yearHeadline, type Draft, type GoalChoice, type PlanGoal, type YPillar,
 } from "../lib/newYear";
 import { yearApi, type JourneyState, type StockPicture } from "../lib/newYearApi";
@@ -115,12 +115,12 @@ export default function NewYear() {
     if (!d || !step.startsWith("plan:")) return;
     const key = step.slice(5);
     const g = d.goals.find((x) => x.key === key);
-    if (!g || g.planned) return;
+    if (!g || !needsPlan(g)) return;
     const measure = ownMeasure(g);
     updateGoal(key, applyBreakdown(g, builtInBreakdown(g.pillar, g.title, measure)));
     setSharpening(key);
     const want = (pics: StockPicture[]) => { if (pics.length) setSuggested((cur) => ({ ...cur, [`${key}|${g.title}`]: pics })); };
-    void yearApi.breakdown({ pillar: g.pillar, title: g.title, why: g.why || null, measure: measure || null, year: d.year }).then((b) => {
+    void yearApi.breakdown({ pillar: g.pillar, title: g.title, why: g.why || null, measure: measure || null, year: d.year, fromGoalId: g.fromId }).then((b) => {
       setSharpening((s) => (s === key ? null : s));
       if (!b) return;
       if (b.pictureQueries?.length) void yearApi.pictures({ pillar: g.pillar, title: g.title, queries: b.pictureQueries }).then(want);
@@ -128,7 +128,7 @@ export default function NewYear() {
       setD((cur) => cur ? {
         ...cur,
         goals: cur.goals.map((x) => x.key === key && x.title === g.title && x.pillar === g.pillar && x.why === g.why
-          ? applyBreakdown(x, { ...b, habit: { ...b.habit, on: b.habit.on ?? null } })
+          ? applyBreakdown(x, { ...b, habit: { ...b.habit, on: b.habit.on ?? null } }, true)
           : x),
       } : cur);
     });
@@ -547,9 +547,10 @@ function PlanStep({ g, suggested, sharpening, updateGoal, index, total }: {
     <View style={{ gap: 14 }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><Tile name={g.pillar} pillar={g.pillar} kind="solid" size={36} /><YLabel color={c}>{PILLAR_LABEL[g.pillar]}, goal {index + 1} of {total}</YLabel></View>
-        {sharpening ? <Animated.View entering={FadeIn}><YLabel>Magnus is sharpening this…</YLabel></Animated.View> : null}
+        {sharpening ? <Animated.View entering={FadeIn}><YLabel>{g.fromId ? "Magnus is reading last year…" : "Magnus is breaking it down…"}</YLabel></Animated.View> : null}
       </View>
       <YTitle size={30}>{g.title}</YTitle>
+      {g.lastTime && (g.lastTime.worked.length || g.lastTime.didnt.length) ? <LastTimeCard last={g.lastTime} color={c} levelUp={g.fromChoice === "level_up"} /> : null}
 
       {/* Picture: the goal's card on the Board. */}
       <Pressable onPress={() => void pickPicture().then((uri) => uri && set({ picture: uri, pictureCredit: null }))} accessibilityLabel="Add a picture"
@@ -720,6 +721,30 @@ function PicturePicks({ g, pictures, color, onPick }: { g: PlanGoal; pictures: S
         })}
       </ScrollView>
       <YBody color={Y.muted} style={{ fontSize: 12 }}>Openly licensed photos. Tap one to put it on this goal, or add your own above.</YBody>
+    </Animated.View>
+  );
+}
+
+/** For a goal carried on: what worked and what didn't last time, read by Magnus from what actually happened. */
+function LastTimeCard({ last, color, levelUp }: { last: { worked: string[]; didnt: string[] }; color: string; levelUp: boolean }) {
+  return (
+    <Animated.View entering={FadeInDown}>
+      <YCard style={{ gap: 10 }}>
+        <YLabel color={color}>{levelUp ? "What you're building on" : "Last time"}, as Magnus sees it</YLabel>
+        {last.worked.map((w) => (
+          <View key={`w${w}`} style={{ flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
+            <Text style={{ fontFamily: font.bodySemi, color: Y.pillar.health, fontSize: 16, width: 18 }}>✓</Text>
+            <YBody style={{ flex: 1 }}>{w}</YBody>
+          </View>
+        ))}
+        {last.didnt.map((w) => (
+          <View key={`d${w}`} style={{ flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
+            <Text style={{ fontFamily: font.bodySemi, color: Y.critical, fontSize: 16, width: 18 }}>✗</Text>
+            <YBody style={{ flex: 1 }}>{w}</YBody>
+          </View>
+        ))}
+        {last.didnt.length ? <YBody color={Y.muted} style={{ fontSize: 13 }}>The plan below is built to fix what didn't work.</YBody> : null}
+      </YCard>
     </Animated.View>
   );
 }

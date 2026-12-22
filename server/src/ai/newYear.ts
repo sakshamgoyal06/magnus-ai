@@ -10,6 +10,8 @@ export interface BreakdownInput {
   year: number;
   /** A few lines from their profile for this pillar. */
   context?: string[];
+  /** What happened with the goal this one carries on or grows from, when there is one. */
+  history?: string[];
 }
 
 export interface Breakdown {
@@ -20,6 +22,8 @@ export interface Breakdown {
   failSafe: { if: string; then: string };
   /** 2-3 short English photo searches for what reaching this goal looks like. */
   pictureQueries?: string[];
+  /** For a goal carried on from last year: what worked and what didn't, from what actually happened. */
+  lastTime?: { worked: string[]; didnt: string[] };
 }
 
 export interface BreakdownOutput { breakdown: Breakdown | null; model: string | null; usage: { input: number; output: number } | null }
@@ -34,6 +38,7 @@ Break the goal down into:
 - habit: the one steady action that moves it most. action under 7 words, starts with a verb. every is "day", "weekday" or "week"; for "week" give on as 1-4 of sun mon tue wed thu fri sat.
 - minimum: the 2-minute version of that action that still counts on a bad day. Under 9 words, starts with a verb.
 - failSafe: if = the most likely way this slips (under 8 words, no leading "if"); then = what they'll do (under 12 words, starts with a verb, no "I will").
+- lastTime: only when you're given "last time" history (a goal they're carrying on or levelling up). worked = up to 3 things that went well, didnt = up to 3 things that didn't, each under 14 words, specific to the numbers and tasks you're given, kind but honest. Then make this year's habit, minimum and fail-safe fix what didn't work. With no history, give empty lists.
 - pictureQueries: 3 short English stock-photo searches (2-4 words each) showing what having reached this goal looks like: the place, the scene, the feeling. Concrete nouns, no people's names, always in English even if the goal is not.
 Build every part from the goal and its why exactly as written now; if a measure is given, aim the milestones at it. Use only what you're told. Never invent names or facts. If the goal is in Hindi or Hinglish, answer the same way. No emoji, no affirmations, no cliches.`;
 
@@ -55,8 +60,13 @@ const TOOL = {
       minimum: { type: "string" },
       failSafe: { type: "object", additionalProperties: false, properties: { if: { type: "string" }, then: { type: "string" } }, required: ["if", "then"] },
       pictureQueries: { type: "array", items: { type: "string" } },
+      lastTime: {
+        type: "object", additionalProperties: false,
+        properties: { worked: { type: "array", items: { type: "string" } }, didnt: { type: "array", items: { type: "string" } } },
+        required: ["worked", "didnt"],
+      },
     },
-    required: ["measure", "milestones", "habit", "minimum", "failSafe", "pictureQueries"],
+    required: ["measure", "milestones", "habit", "minimum", "failSafe", "pictureQueries", "lastTime"],
   },
 };
 
@@ -68,6 +78,7 @@ const Output = z.object({
   minimum: short,
   failSafe: z.object({ if: short, then: short }),
   pictureQueries: z.array(z.string().trim().max(60)).nullish(),
+  lastTime: z.object({ worked: z.array(z.string().max(200)), didnt: z.array(z.string().max(200)) }).nullish(),
 });
 
 export function describeBreakdown(i: BreakdownInput): string {
@@ -75,6 +86,7 @@ export function describeBreakdown(i: BreakdownInput): string {
   if (i.why) lines.push(`why it matters: ${i.why}`);
   if (i.measure) lines.push(`measure they gave: ${i.measure}`);
   for (const c of i.context ?? []) lines.push(`about them: ${c}`);
+  for (const h of i.history ?? []) lines.push(`last time: ${h}`);
   return lines.join("\n");
 }
 
@@ -89,6 +101,9 @@ export function cleanBreakdown(b: z.infer<typeof Output>): Breakdown {
     habit: { action: strip(b.habit.action), every: b.habit.every === "week" && !on?.length ? "day" : b.habit.every, on: on?.length ? on : null },
     minimum: strip(b.minimum),
     failSafe: { if: strip(b.failSafe.if).replace(/^if\s+/i, ""), then: strip(b.failSafe.then).replace(/^(then\s+)?(i'?ll|i will)\s+/i, "") },
+    lastTime: b.lastTime && (b.lastTime.worked.length || b.lastTime.didnt.length)
+      ? { worked: b.lastTime.worked.map(strip).filter(Boolean).slice(0, 3), didnt: b.lastTime.didnt.map(strip).filter(Boolean).slice(0, 3) }
+      : undefined,
     pictureQueries: (b.pictureQueries ?? []).map(strip).filter((q, i, all) => q && all.findIndex((x) => x.toLowerCase() === q.toLowerCase()) === i).slice(0, 3),
   };
 }

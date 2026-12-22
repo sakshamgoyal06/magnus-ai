@@ -11,7 +11,9 @@ const DAY_NAME: Record<Weekday, string> = { mon: "Mon", tue: "Tue", wed: "Wed", 
 
 export interface Habit { action: string; every: "day" | "weekday" | "week"; on: Weekday[] | null; time?: string | null }
 export interface FailSafe { if: string; then: string }
-export interface Breakdown { measure: string; milestones: string[]; habit: Habit; minimum: string; failSafe: FailSafe; pictureQueries?: string[] }
+export interface Breakdown { measure: string; milestones: string[]; habit: Habit; minimum: string; failSafe: FailSafe; pictureQueries?: string[]; lastTime?: LastTime }
+/** For a goal carried on: what worked and what didn't last time, from what actually happened. */
+export interface LastTime { worked: string[]; didnt: string[] }
 
 /** What they decided about a goal that was open when the year ended. */
 export type GoalChoice = "keep" | "level_up" | "done" | "let_go";
@@ -36,6 +38,10 @@ export interface PlanGoal {
   planned: boolean;
   /** Plan fields they typed themselves. Everything else was filled in and follows the goal when it's rewritten. */
   edited?: PlanField[];
+  /** The goal, why and pillar the plan was made for, and whether Magnus (not the built-in) made it. */
+  plannedFor?: string;
+  byMagnus?: boolean;
+  lastTime?: LastTime | null;
 }
 
 export type PlanField = "measure" | "m0" | "m1" | "m2" | "m3" | "habit" | "minimum" | "failSafe";
@@ -166,11 +172,21 @@ export function blankGoal(key: string, pillar: YPillar, title = "", extra: Parti
 }
 
 /** Fill a goal's plan from a breakdown. Fields they typed themselves stay; everything else takes the breakdown. */
-export function applyBreakdown(g: PlanGoal, b: Breakdown): PlanGoal {
+/** What a plan was made for: a different goal, why or pillar means Magnus plans it again. */
+export function planSig(g: Pick<PlanGoal, "pillar" | "title" | "why">): string {
+  return `${g.pillar}|${g.title.trim()}|${g.why.trim()}`;
+}
+
+/** Every goal gets Magnus's own fresh plan for what it says now; the built-in one only holds the place. */
+export function needsPlan(g: PlanGoal): boolean {
+  return !g.planned || g.plannedFor !== planSig(g) || !g.byMagnus;
+}
+
+export function applyBreakdown(g: PlanGoal, b: Breakdown, byMagnus = false): PlanGoal {
   const mine = new Set(g.edited ?? []);
   const ms = [0, 1, 2, 3].map((i) => (mine.has(`m${i}` as PlanField) ? g.milestones[i] ?? "" : b.milestones[i] ?? ""));
   return {
-    ...g, planned: true,
+    ...g, planned: true, plannedFor: planSig(g), byMagnus, lastTime: b.lastTime ?? (byMagnus ? null : g.lastTime ?? null),
     measure: mine.has("measure") ? g.measure : b.measure,
     milestones: ms,
     habit: mine.has("habit") ? g.habit : b.habit,

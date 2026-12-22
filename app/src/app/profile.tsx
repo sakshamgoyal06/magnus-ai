@@ -1,9 +1,9 @@
-import Feather from "@expo/vector-icons/Feather";
 import Constants from "expo-constants";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
-import { Body, Button, Card, Chip, Field, H1, H2, Label, Mono, Muted, Row, Screen, Sheet } from "../components/ui";
+import type { IconName } from "../components/Icon";
+import { BackBar, Body, Button, Card, Chip, Field, H1, H2, Label, Mono, Muted, NavRow, Notice, Row, Screen, Sheet } from "../components/ui";
 import { getConnection } from "../lib/api";
 import { account, cachedUser, DELETE_PHRASE, deviceTimeZone, type Me } from "../lib/auth";
 import { useTopic } from "../lib/bus";
@@ -21,14 +21,14 @@ const APP_COMMIT = (process.env.EXPO_PUBLIC_COMMIT ?? "").slice(0, 7);
 const USAGE: [keyof Me["usage"]["today"], string][] = [["captures", "Captures"], ["journal", "Journal entries"], ["aiReads", "AI reads"], ["drafts", "Drafts"]];
 
 /** One menu for everything about you that isn't today: Magnus's picture of you, goals, people, money, settings. */
-const MENU: [React.ComponentProps<typeof Feather>["name"], string, string, "/about" | "/goals" | "/people" | "/spends" | "/places" | "/settings" | "/lessons" | "/knows"][] = [
-  ["user", "What Magnus knows about you", "About you, and your goal and what matters for each pillar. Magnus reads this before every reply.", "/about"],
+const MENU: [IconName, string, string, "/about" | "/goals" | "/people" | "/spends" | "/places" | "/settings" | "/lessons" | "/knows"][] = [
+  ["identification-card", "What Magnus knows about you", "About you, and your goal and what matters for each pillar. Magnus reads this before every reply.", "/about"],
   ["target", "Goals and season", "North star, one focus per pillar, non-negotiables, day times.", "/goals"],
   ["users", "People", "Who Magnus knows about, birthdays, what they've seen and want.", "/people"],
-  ["credit-card", "Money", "Spends from chat and bank emails, and what to check.", "/spends"],
+  ["wallet", "Money", "Spends from chat and bank emails, and what to check.", "/spends"],
   ["map-pin", "Places", "Pins and places you picked, place reminders, today's route.", "/places"],
-  ["settings", "Settings and connections", "Google, calendars, health app, sync, widgets.", "/settings"],
-  ["book-open", "What Magnus learned", "Where things go, learned from your moves.", "/lessons"],
+  ["gear", "Settings and connections", "Google, calendars, health app, sync, widgets.", "/settings"],
+  ["magnus", "What Magnus learned", "Where things go, learned from your moves.", "/lessons"],
   ["compass", "What What now has learned", "What you tend to start and skip, what it reads from your phone, and a way to forget it.", "/knows"],
 ];
 
@@ -78,10 +78,10 @@ export default function Profile() {
   const initial = (u?.name || u?.email || "Me").trim().charAt(0).toUpperCase();
 
   return (
-    <Screen header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}>
+    <Screen header={<BackBar />}>
       <Row gap={14}>
-        <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: t.action, alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ fontFamily: font.headingBold, fontSize: 28, color: t.actionInk }}>{initial}</Text>
+        <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: t.raised, alignItems: "center", justifyContent: "center" }}>
+          <Text style={{ fontFamily: font.headingBold, fontSize: 28, lineHeight: 36, color: t.ink }}>{initial}</Text>
         </View>
         <View style={{ flex: 1 }}>
           <H1 numberOfLines={1}>{u?.name || "Profile"}</H1>
@@ -94,18 +94,12 @@ export default function Profile() {
           <Label>Account</Label>
           <Row><Body style={{ flex: 1 }}>Signed in with</Body><Muted>Google</Muted></Row>
           <Row><Body style={{ flex: 1 }}>Role</Body><Muted>{u.role === "admin" ? "Admin" : "Member"}</Muted></Row>
-          <Row><Body style={{ flex: 1 }}>User ID</Body><Mono selectable style={{ fontSize: 12 }}>{u.id}</Mono></Row>
+          <Row><Body style={{ flex: 1 }}>User ID</Body><Mono selectable style={{ fontSize: 13 }}>{u.id}</Mono></Row>
         </Card>
       ) : null}
 
       <Card>
-        {MENU.map(([icon, label, line, href], n) => (
-          <Pressable key={href} onPress={() => router.push(href)} accessibilityRole="button" accessibilityLabel={label}
-            style={({ pressed }) => ({ paddingVertical: 10, gap: 2, opacity: pressed ? 0.7 : 1, borderTopWidth: n ? 1 : 0, borderTopColor: t.line })}>
-            <Row><Feather name={icon} size={18} color={t.ink} /><Body style={{ flex: 1 }}>{label}</Body><Feather name="chevron-right" size={18} color={t.muted} /></Row>
-            <Muted>{line}</Muted>
-          </Pressable>
-        ))}
+        {MENU.map(([icon, label, line, href]) => <NavRow key={href} icon={icon} label={label} line={line} onPress={() => router.push(href)} />)}
       </Card>
 
       <H2>Preferences</H2>
@@ -131,7 +125,7 @@ export default function Profile() {
         </>
       ) : null}
 
-      {u?.role === "admin" ? <Card onPress={() => router.push("/admin")}><Row><Feather name="users" size={18} color={t.ink} /><Body style={{ flex: 1 }}>Admin: users and invites</Body><Feather name="chevron-right" size={18} color={t.muted} /></Row></Card> : null}
+      {u?.role === "admin" ? <Notice icon="shield-check" title="Admin" line="Users and invites" onPress={() => router.push("/admin")} /> : null}
 
       <H2>Your data</H2>
       <Card>

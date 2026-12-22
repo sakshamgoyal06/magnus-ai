@@ -1,25 +1,30 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
+import { Tile, type IconName } from "../../components/Icon";
 import { ItemRow } from "../../components/ItemRow";
-import { Body, Button, Chip, Field, H1, H3, Muted, Row, Screen, Sheet } from "../../components/ui";
+import { Body, Button, Card, Chip, Field, H1, H2, H3, Muted, NavRow, Notice, Row, Screen, Sheet } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { api } from "../../lib/api";
 import { useTopic } from "../../lib/bus";
 import { cachedItems } from "../../lib/db";
 import { useCached } from "../../lib/hooks";
-import { font, useTheme } from "../../lib/theme";
+import { font, radius, tabular, useTheme } from "../../lib/theme";
 import { listMeta, rememberLists } from "../../lib/lists";
 import { emit } from "../../lib/bus";
 import { LISTS, type Item, type ListTemplate } from "../../lib/types";
 
+const tile = { width: "48%", flexGrow: 1, borderRadius: radius, padding: 14, minHeight: 128, justifyContent: "space-between", gap: 10 } as const;
+
 type Summary = Awaited<ReturnType<typeof api.lists>>;
 /** Things you keep that aren't lists: who's who, moments from chat, journal entries, and notes. */
-const KEPT: [React.ComponentProps<typeof Feather>["name"], string, "/mind" | "/people" | "/moments" | "/journal" | "/kind/notes"][] = [
-  ["layers", "On my mind", "/mind"], ["users", "People", "/people"], ["star", "Moments", "/moments"], ["feather", "Journal", "/journal"], ["file-text", "Notes", "/kind/notes"],
+const KEPT: [IconName, string, "/mind" | "/people" | "/moments" | "/journal" | "/kind/notes"][] = [
+  ["brain", "On my mind", "/mind"], ["users", "People", "/people"], ["flower", "Moments", "/moments"], ["notebook", "Journal", "/journal"], ["note", "Notes", "/kind/notes"],
 ];
-const TEMPLATES: [ListTemplate, string][] = [["media", "Things to watch, read or hear"], ["place", "Places to go"], ["shopping", "Things to buy"], ["checklist", "Steps to tick off"], ["notes", "Anything else"]];
+const TEMPLATES: [ListTemplate, string, IconName][] = [
+  ["media", "Things to watch, read or hear", "play"], ["place", "Places to go", "map-pin"], ["shopping", "Things to buy", "shopping-cart"],
+  ["checklist", "Steps to tick off", "list-checks"], ["notes", "Anything else", "note"],
+];
 
 export default function Lists() {
   const t = useTheme();
@@ -49,17 +54,12 @@ export default function Lists() {
         <H1>Lists</H1>
         <ProfileButton />
       </Row>
-      <Pressable onPress={() => setFreeOpen(true)} accessibilityRole="button" accessibilityLabel="Free time? Pick something from your lists"
-        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: t.action, borderRadius: 14, minHeight: 52, paddingHorizontal: 16, opacity: pressed ? 0.8 : 1 })}>
-        <Feather name="coffee" size={20} color={t.actionInk} />
-        <Text style={{ flex: 1, fontFamily: font.bodySemi, fontSize: 15, color: t.actionInk }}>Free time? Three things that fit</Text>
-        <Feather name="chevron-right" size={18} color={t.actionInk} />
-      </Pressable>
+      <Notice icon="popcorn" title="Free time?" line="Three things from your lists that fit" onPress={() => setFreeOpen(true)} />
 
       {doingNow.length ? (
-        <View style={{ gap: 4 }}>
-          <H3>In progress</H3>
-          {doingNow.map((i) => <ItemRow key={i.id} item={i} />)}
+        <View style={{ gap: 8 }}>
+          <H2>In progress</H2>
+          <Card style={{ paddingVertical: 8 }}>{doingNow.map((i) => <ItemRow key={i.id} item={i} />)}</Card>
         </View>
       ) : null}
 
@@ -67,35 +67,35 @@ export default function Lists() {
         {slugs.map((l) => {
           const c = counts(l);
           const meta = listMeta(l);
-          const color = t.pillar[meta.pillar];
           return (
-            <Pressable key={l} onPress={() => router.push(`/list/${l}`)} accessibilityRole="button" accessibilityLabel={`${meta.label} list`}
-              style={({ pressed }) => ({ width: "48%", flexGrow: 1, backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.line, padding: 14, gap: 6, opacity: pressed ? 0.8 : 1 })}>
-              <Row style={{ justifyContent: "space-between" }}>
-                <Text style={{ fontSize: 22 }}>{meta.icon}</Text>
-                {c.doing ? <Text style={{ fontFamily: font.bodySemi, fontSize: 12, color }}>{c.doing} on</Text> : null}
+            <Pressable key={l} onPress={() => router.push(`/list/${l}`)} accessibilityRole="button" accessibilityLabel={`${meta.label}: ${c.want} waiting${c.doing ? `, ${c.doing} on` : ""}`}
+              style={({ pressed }) => [tile, { backgroundColor: pressed ? t.sunk : t.surface, borderWidth: t.dark ? 0 : 1, borderColor: t.line }]}>
+              <Row style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+                <Tile name={meta.icon} pillar={meta.pillar} kind="solid" size={46} />
+                <Text style={{ fontFamily: font.headingBold, fontSize: 24, lineHeight: 30, color: c.want ? t.ink : t.muted, ...tabular }}>{c.want}</Text>
               </Row>
-              <H3>{meta.label}</H3>
-              <Muted>{c.want} waiting{c.done_this_year ? ` · ${c.done_this_year} done in ${data?.year ?? "this year"}` : ""}</Muted>
+              <View>
+                <H3 numberOfLines={1}>{meta.label}</H3>
+                <Muted numberOfLines={1}>{[c.doing ? `${c.doing} on` : null, c.done_this_year ? `${c.done_this_year} done this year` : null].filter(Boolean).join(" · ") || (c.want ? "Waiting" : "Empty")}</Muted>
+              </View>
             </Pressable>
           );
         })}
         <Pressable onPress={() => setNewOpen(true)} accessibilityRole="button" accessibilityLabel="New list"
-          style={({ pressed }) => ({ width: "48%", flexGrow: 1, borderRadius: 16, borderWidth: 1, borderStyle: "dashed", borderColor: t.line, padding: 14, gap: 6, justifyContent: "center", opacity: pressed ? 0.8 : 1 })}>
-          <H3>+ New list</H3>
-          <Muted>{hidden.length ? `Or just say “add … to ${hidden[0]!.toLowerCase()}”. Waiting empty: ${hidden.join(", ")}` : "Gifts for Maa, Goa trip, books for later…"}</Muted>
+          style={({ pressed }) => [tile, { borderWidth: 1.5, borderColor: t.line, opacity: pressed ? 0.7 : 1 }]}>
+          <Tile name="plus" size={46} />
+          <View>
+            <H3>New list</H3>
+            <Muted numberOfLines={1}>Gifts for Maa, Goa trip…</Muted>
+          </View>
         </Pressable>
       </View>
-      <H3>Kept</H3>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-        {KEPT.map(([icon, label, href]) => (
-          <Pressable key={href} onPress={() => router.push(href)} accessibilityRole="button" accessibilityLabel={label}
-            style={({ pressed }) => ({ width: "48%", flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.line, padding: 14, opacity: pressed ? 0.8 : 1 })}>
-            <Feather name={icon} size={18} color={t.ink} />
-            <Text style={{ fontFamily: font.bodySemi, fontSize: 15, color: t.ink }}>{label}</Text>
-          </Pressable>
-        ))}
-      </View>
+      {hidden.length ? <Muted>Empty for now: {hidden.join(", ")}. Say “add … to {hidden[0]!.toLowerCase()}” and it shows up here.</Muted> : null}
+
+      <H2 style={{ marginTop: 6 }}>Kept</H2>
+      <Card style={{ paddingVertical: 6 }}>
+        {KEPT.map(([icon, label, href]) => <NavRow key={href} icon={icon} label={label} onPress={() => router.push(href)} />)}
+      </Card>
       <Muted>Everything you want to watch, read, hear, try and make. Say “add … to watch” or share it from any app. Name a new list and Magnus makes it.</Muted>
       <FreeTime open={freeOpen} onClose={() => setFreeOpen(false)} />
       <NewList open={newOpen} onClose={() => setNewOpen(false)} onMade={() => void refresh()} />
@@ -121,7 +121,7 @@ function NewList({ open, onClose, onMade }: { open: boolean; onClose: () => void
     <Sheet visible={open} onClose={onClose} title="New list">
       <Field label="Name" value={name} onChangeText={setName} placeholder="Gifts for Maa" autoFocus />
       <Field label="What goes on it (helps Magnus file things here)" value={about} onChangeText={setAbout} placeholder="Gift ideas for her birthday and Diwali" />
-      <Row style={{ flexWrap: "wrap" }} gap={8}>{TEMPLATES.map(([k, l]) => <Chip key={k} label={l} selected={template === k} onPress={() => setTemplate(k)} />)}</Row>
+      <Row style={{ flexWrap: "wrap" }} gap={8}>{TEMPLATES.map(([k, l, i]) => <Chip key={k} icon={i} label={l} selected={template === k} onPress={() => setTemplate(k)} />)}</Row>
       {err ? <Muted>{err}</Muted> : null}
       <Button title="Make it" onPress={() => void make()} disabled={!name.trim()} busy={busy} />
     </Sheet>

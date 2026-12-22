@@ -2,6 +2,7 @@ import { requestRecordingPermissionsAsync } from "expo-audio";
 import { router } from "expo-router";
 import React, { useState } from "react";
 import { Linking, Pressable, View } from "react-native";
+import { Icon, MagnusMark, Tile, type IconName } from "../components/Icon";
 import { SetupWizard } from "../components/SetupWizard";
 import { Body, Button, Card, Chip, Field, H1, H3, Label, Muted, Row, Screen, Sheet } from "../components/ui";
 import { account, builtInServer, cachedUser, deviceTimeZone, serverOverride, serverUrl, setServerOverride, signInWithGoogle, type User } from "../lib/auth";
@@ -9,7 +10,6 @@ import { api, getConnection, setConnection } from "../lib/api";
 import { askCalendar } from "../lib/calendar";
 import { setKv } from "../lib/db";
 import { markOnboardingDone } from "../lib/onboarding";
-import Feather from "@expo/vector-icons/Feather";
 import { setVoiceLang, VOICE_LANGS, voiceLang, type VoiceLang } from "../lib/dictation";
 import { askNotificationPermission, scheduleRhythm } from "../lib/notify";
 import { askLocation } from "../lib/places";
@@ -55,14 +55,14 @@ function Welcome({ next, signedIn }: { next: () => void; signedIn: boolean }) {
   const t = useTheme();
   return (
     <View style={{ gap: 20, paddingTop: 40 }}>
-      <Row gap={6}>{(["health", "wealth", "wisdom", "joy"] as const).map((p) => <View key={p} style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: t.pillar[p] }} />)}</Row>
-      <H1 style={{ fontSize: 40, lineHeight: 44 }}>LifeOS</H1>
+      <MagnusMark size={72} dyed />
+      <H1 style={{ fontSize: 40, lineHeight: 50 }}>LifeOS</H1>
       <Body style={{ fontSize: 18, lineHeight: 26 }}>Say it, type it, snap it or share it. Magnus files it, reminds you, and tells you what to do next.</Body>
       <Card>
-        <Point title="Capture anything" line="Hindi, English or both. Voice, photos, links from any app. Works offline." />
-        <Point title="Every change is a card" line="Edit or Undo anything Magnus does." />
-        <Point title="One focus per pillar" line="Health, Wealth, Wisdom, Joy. What now? picks the next thing." />
-        <Point title="Your lists, kept" line="Watch, songs, read, ideas, poetry, travel, food and more." />
+        <Point icon="microphone" title="Capture anything" line="Hindi, English or both. Voice, photos, links from any app. Works offline." />
+        <Point icon="arrow-counter-clockwise" title="Every change is a card" line="Edit or Undo anything Magnus does." />
+        <Point icon="target" title="One focus per pillar" line="Health, Wealth, Wisdom, Joy. What now? picks the next thing." />
+        <Point icon="cards-three" title="Your lists, kept" line="Watch, songs, read, ideas, poetry, travel, food and more." />
       </Card>
       <Button title={signedIn ? "Let's set you up" : "Get started"} onPress={next} />
       {signedIn ? <Muted>About two minutes: you, a few permissions, your pillars and lists, and a quick tour.</Muted> : null}
@@ -94,21 +94,21 @@ function SignIn({ onSignedIn, onOwnerToken }: { onSignedIn: (u: User) => void; o
   return (
     <View style={{ gap: 20, paddingTop: 40 }}>
       <Pressable onLongPress={() => setOverride(true)} delayLongPress={1200} accessibilityLabel="LifeOS">
-        <Row gap={6}>{(["health", "wealth", "wisdom", "joy"] as const).map((p) => <View key={p} style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: t.pillar[p] }} />)}</Row>
-        <H1 style={{ fontSize: 40, lineHeight: 44, marginTop: 12 }}>LifeOS</H1>
+        <MagnusMark size={72} dyed />
+        <H1 style={{ fontSize: 40, lineHeight: 50, marginTop: 12 }}>LifeOS</H1>
       </Pressable>
       <Body style={{ fontSize: 18, lineHeight: 26 }}>Create your account or sign back in.</Body>
       <Card>
         <Label>What LifeOS asks for, and when</Label>
-        <Point title="Now: your Google name and email" line="That's your account. Your captures, lists and journal belong to it and nobody else sees them." />
-        <Point title="Next: phone permissions" line="Notifications, microphone, calendar and (optional) location, each with a reason. Skip any." />
-        <Point title="Later: Google features" line="Calendar, Gmail or YouTube only when you first use them. Turn them off any time." />
+        <Point icon="user" title="Now: your Google name and email" line="That's your account. Your captures, lists and journal belong to it and nobody else sees them." />
+        <Point icon="device-mobile" title="Next: phone permissions" line="Notifications, microphone, calendar and (optional) location, each with a reason. Skip any." />
+        <Point icon="google-logo" title="Later: Google features" line="Calendar, Gmail or YouTube only when you first use them. Turn them off any time." />
       </Card>
       {showInvite
         ? <Field label="Invite code" value={invite} onChangeText={setInvite} placeholder="e.g. 7K2M-QX9P" autoCapitalize="characters" autoCorrect={false} />
         : <Pressable onPress={() => setShowInvite(true)} hitSlop={8}><Muted style={{ textDecorationLine: "underline" }}>Have an invite code?</Muted></Pressable>}
       {err ? <Card><Body>{err}</Body></Card> : null}
-      <Button title="Continue with Google" icon="G" busy={busy} onPress={() => void go()} />
+      <Button title="Continue with Google" icon="google-logo" busy={busy} onPress={() => void go()} />
       {serverOverride() ? <Muted>Testing server: {serverUrl()}</Muted> : null}
 
       <Sheet visible={override} onClose={() => setOverride(false)} title="Server (testing)">
@@ -163,8 +163,8 @@ function Profile({ user, next }: { user: User | null; next: (u: User) => void })
   );
 }
 
-function Point({ title, line }: { title: string; line: string }) {
-  return <View style={{ gap: 2, paddingVertical: 4 }}><H3>{title}</H3><Muted>{line}</Muted></View>;
+function Point({ icon, title, line }: { icon: IconName; title: string; line: string }) {
+  return <Row gap={14} style={{ alignItems: "flex-start", paddingVertical: 6 }}><Tile name={icon} size={40} /><View style={{ flex: 1, gap: 2 }}><H3>{title}</H3><Muted>{line}</Muted></View></Row>;
 }
 
 /** The old owner-token connection, kept behind the hidden override until everyone is on Google sign-in. */
@@ -213,11 +213,11 @@ function Connect({ next, back }: { next: (s: Status_) => void; back: () => void 
 function Permissions({ next }: { next: () => void }) {
   const [got, setGot] = useState<Record<string, boolean>>({});
   const mark = (k: string, v: boolean) => setGot((g) => ({ ...g, [k]: v }));
-  const rows: { key: string; title: string; why: string; ask: () => Promise<boolean>; optional?: boolean }[] = [
-    { key: "notify", title: "Notifications", why: "Reminders, the morning brief, the Close the day nudge and the Pomodoro bell.", ask: askNotificationPermission },
-    { key: "mic", title: "Microphone", why: "Hold the mic to send a voice note in Hindi, English or both.", ask: async () => (await requestRecordingPermissionsAsync()).granted },
-    { key: "calendar", title: "Calendar", why: "Read today's events from the Google account on this phone, to plan around them and spot clashes.", ask: askCalendar },
-    { key: "location", title: "Location (optional)", why: "Place reminders: “when I'm at DMart, buy atta”. Choose “Allow all the time” on the next screen.", ask: () => askLocation(true), optional: true },
+  const rows: { key: string; icon: IconName; title: string; why: string; ask: () => Promise<boolean>; optional?: boolean }[] = [
+    { key: "notify", icon: "bell", title: "Notifications", why: "Reminders, the morning brief, the Close the day nudge and the Pomodoro bell.", ask: askNotificationPermission },
+    { key: "mic", icon: "microphone", title: "Microphone", why: "Hold the mic to send a voice note in Hindi, English or both.", ask: async () => (await requestRecordingPermissionsAsync()).granted },
+    { key: "calendar", icon: "calendar-dots", title: "Calendar", why: "Read today's events from the Google account on this phone, to plan around them and spot clashes.", ask: askCalendar },
+    { key: "location", icon: "map-pin", title: "Location (optional)", why: "Place reminders: “when I'm at DMart, buy atta”. Choose “Allow all the time” on the next screen.", ask: () => askLocation(true), optional: true },
   ];
   return (
     <View style={{ gap: 16, paddingTop: 24 }}>
@@ -225,9 +225,10 @@ function Permissions({ next }: { next: () => void }) {
       <Muted>Each one is used only for what it says. You can change them later in Android settings.</Muted>
       {rows.map((r) => (
         <Card key={r.key}>
-          <Row>
+          <Row gap={14}>
+            <Tile name={r.icon} size={40} />
             <View style={{ flex: 1, gap: 2 }}><H3>{r.title}</H3><Muted>{r.why}</Muted></View>
-            {got[r.key] ? <Label>Allowed</Label> : (
+            {got[r.key] ? <Icon name="check-circle" size={24} /> : (
               <Button small kind="secondary" title={got[r.key] === false ? "Settings" : "Allow"}
                 onPress={() => (got[r.key] === false ? void Linking.openSettings() : void r.ask().then((v) => mark(r.key, v)).catch(() => mark(r.key, false)))} />
             )}
@@ -239,13 +240,13 @@ function Permissions({ next }: { next: () => void }) {
   );
 }
 
-const TOUR: { icon: React.ComponentProps<typeof Feather>["name"]; title: string; line: string }[] = [
-  { icon: "mic", title: "Tell Magnus anything", line: "The bar above the tabs takes typing, a held mic or a photo. Share links and songs to LifeOS from any app. Offline, it waits and sends later." },
-  { icon: "check-square", title: "Every change is a card", line: "Magnus answers in Chat with a card for each thing it filed. Tap Edit to fix it or Undo to take it back." },
+const TOUR: { icon: IconName; title: string; line: string }[] = [
+  { icon: "microphone", title: "Tell Magnus anything", line: "The bar above the tabs takes typing, a held mic or a photo. Share links and songs to LifeOS from any app. Offline, it waits and sends later." },
+  { icon: "list-checks", title: "Every change is a card", line: "Magnus answers in Chat with a card for each thing it filed. Tap Edit to fix it or Undo to take it back." },
   { icon: "sun", title: "Today", line: "Your next thing, reminders and one focus per pillar. Stuck? What now? picks something that fits the time you have." },
-  { icon: "bookmark", title: "Lists", line: "Watch, songs, read, ideas, travel, food and more. Free time? suggests something from them." },
-  { icon: "feather", title: "Journal", line: "For feelings, not tasks. Write or talk; Magnus spots threads and patterns over time. It stays private to you." },
-  { icon: "calendar", title: "Week and goals", line: "How the week went per pillar, and your season's focus goals." },
+  { icon: "cards-three", title: "Lists", line: "Watch, songs, read, ideas, travel, food and more. Free time? suggests something from them." },
+  { icon: "notebook", title: "Journal", line: "For feelings, not tasks. Write or talk; Magnus spots threads and patterns over time. It stays private to you." },
+  { icon: "calendar-dots", title: "Week and goals", line: "How the week went per pillar, and your season's focus goals." },
   { icon: "user", title: "Your profile", line: "The round button at the top right of every tab: your account, preferences, usage, version, and Replay onboarding." },
 ];
 
@@ -259,9 +260,7 @@ function Tour({ next }: { next: () => void }) {
       <Row gap={4}>{TOUR.map((_, k) => <View key={k} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: k <= i ? t.ink : t.line }} />)}</Row>
       <Label>Quick tour · {i + 1} of {TOUR.length}</Label>
       <Card>
-        <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: t.sunk, alignItems: "center", justifyContent: "center" }}>
-          <Feather name={s.icon} size={24} color={t.ink} />
-        </View>
+        <Tile name={s.icon} size={72} />
         <H1>{s.title}</H1>
         <Body style={{ fontSize: 17, lineHeight: 25 }}>{s.line}</Body>
       </Card>
@@ -300,7 +299,7 @@ function Done({ status, user }: { status: Status_ | null; user: User | null }) {
       </Card>
       <Card>
         <H3>Add the widget</H3>
-        <Muted>Long-press your home screen → Widgets → LifeOS. Talk, type or snap from the home screen without opening the app.</Muted>
+        <Muted>Long-press your home screen, tap Widgets, then LifeOS. Talk, type or snap from the home screen without opening the app.</Muted>
       </Card>
       <Button title="Open Today" onPress={() => void finish()} />
     </View>

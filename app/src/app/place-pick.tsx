@@ -1,10 +1,10 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Map, type MapRef } from "../components/Map";
-import { Button, Field, Muted, Row } from "../components/ui";
+import { Icon } from "../components/Icon";
+import { Button, Field, IconButton, Muted, Row } from "../components/ui";
 import { hereNow } from "../lib/here";
 import { canSearch, fixNow, openInMaps, savePlace, searchPlaces } from "../lib/places";
 import { distanceText } from "../lib/placeText";
@@ -85,14 +85,14 @@ export default function PlacePick() {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top }}>
-      <Row style={{ paddingHorizontal: 12, paddingVertical: 8 }} gap={10}>
-        <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
+      <Row style={{ paddingLeft: 8, paddingRight: 12, paddingVertical: 8 }} gap={4}>
+        <IconButton icon="arrow-left" label="Back" size={24} onPress={() => router.back()} />
         <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: t.sunk, borderRadius: 14, paddingHorizontal: 12 }}>
-          <Feather name="search" size={16} color={t.muted} />
+          <Icon name="magnifying-glass" size={18} color={t.muted} />
           <TextInput
             value={q} onChangeText={setQ} onSubmitEditing={() => void search()} returnKeyType="search" autoFocus={!params.q}
             placeholder="Search places: service center, Toit, dentist" placeholderTextColor={t.muted}
-            style={{ flex: 1, minHeight: 44, fontFamily: font.body, fontSize: 15, color: t.ink }}
+            style={{ flex: 1, minHeight: 48, fontFamily: font.body, fontSize: 16, color: t.ink }}
           />
           {searching ? <ActivityIndicator color={t.muted} /> : null}
         </View>
@@ -134,21 +134,19 @@ export default function PlacePick() {
             {error ? <Muted>{error}</Muted> : null}
             {!results.length && !error ? <Muted>Search, tap a place on the map, or long-press anywhere to drop a pin.</Muted> : null}
             {!results.length ? (
-              <Button small kind="secondary" title="Use where I am" style={{ alignSelf: "flex-start", marginTop: 4 }}
+              <Button small kind="secondary" icon="map-pin" title="Use where I am" style={{ alignSelf: "flex-start", marginTop: 4 }}
                 onPress={() => void fixNow().then((here) => choose({ name: params.name || "Here", ...here, source: "map" }))
                   .catch((e: unknown) => Alert.alert("Couldn't find you", e instanceof Error ? e.message : String(e)))} />
             ) : null}
             {results.map((h) => (
               <Pressable key={h.googlePlaceId} onPress={() => choose({ ...h, source: "search" })} accessibilityRole="button"
                 style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: t.line, opacity: pressed ? 0.7 : 1 })}>
-                <Feather name="map-pin" size={16} color={t.muted} />
+                <Icon name="map-pin" size={20} color={t.muted} />
                 <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={{ fontFamily: font.bodySemi, fontSize: 15, color: t.ink }} numberOfLines={1}>{h.name}</Text>
+                  <Text style={{ fontFamily: font.bodySemi, fontSize: 16, color: t.ink }} numberOfLines={1}>{h.name}</Text>
                   <Muted numberOfLines={2}>{[h.type, distanceText(h.distanceM), h.address].filter(Boolean).join(" · ")}</Muted>
                 </View>
-                <Pressable onPress={() => openInMaps(h)} hitSlop={10} accessibilityLabel={`Open ${h.name} in Google Maps`}>
-                  <Feather name="external-link" size={16} color={t.muted} />
-                </Pressable>
+                <IconButton icon="arrow-square-out" size={18} color={t.muted} label={`Open ${h.name} in Google Maps`} onPress={() => openInMaps(h)} />
               </Pressable>
             ))}
           </ScrollView>

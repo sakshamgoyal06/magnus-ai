@@ -5,7 +5,7 @@ import { Modal, Pressable, Text, View } from "react-native";
 import Animated, { FadeIn, ZoomIn } from "react-native-reanimated";
 import { font } from "../lib/theme";
 import { yearApi, type JourneyState } from "../lib/newYearApi";
-import { Pulse, Y, YBody, YButton } from "./NewYearBits";
+import { Pulse, StampRow, Y, YBody, YButton } from "./NewYearBits";
 
 /** Shown once per app open at most, so closing it never brings it straight back. */
 let shownThisRun = false;
@@ -32,17 +32,15 @@ export function NewYearPrompt({ state }: { state: JourneyState | null }) {
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={later} statusBarTranslucent>
-      <Animated.View entering={FadeIn} style={{ flex: 1, backgroundColor: "rgba(5,8,12,0.78)", justifyContent: "center", padding: 22 }}>
+      <Animated.View entering={FadeIn} style={{ flex: 1, backgroundColor: Y.scrim, justifyContent: "center", padding: 22 }}>
         <Animated.View entering={ZoomIn.springify().delay(80)}
-          style={{ backgroundColor: Y.surface, borderRadius: 28, borderWidth: 1, borderColor: "rgba(242,181,68,0.45)", padding: 24, gap: 14, overflow: "hidden" }}>
-          <View pointerEvents="none" style={{ position: "absolute", top: -90, right: -70, width: 240, height: 240, borderRadius: 120, backgroundColor: Y.glowB, opacity: 0.16 }} />
-          <View pointerEvents="none" style={{ position: "absolute", bottom: -110, left: -60, width: 260, height: 260, borderRadius: 130, backgroundColor: Y.glowA, opacity: 0.14 }} />
-          <Text style={{ fontFamily: font.bodySemi, fontSize: 12, letterSpacing: 1.2, color: Y.action }}>✦ NEW YEAR</Text>
+          style={{ backgroundColor: Y.surface, borderRadius: 28, padding: 24, gap: 14, overflow: "hidden" }}>
+          <StampRow size={36} />
           <View style={{ flexDirection: "row", alignItems: "baseline", gap: 12 }}>
             <Text style={{ fontFamily: font.headingBold, fontSize: 30, color: Y.muted, textDecorationLine: "line-through" }}>{year - 1}</Text>
-            <Pulse><Text style={{ fontFamily: font.headingBold, fontSize: 64, lineHeight: 68, color: Y.action, letterSpacing: -2 }}>{year}</Text></Pulse>
+            <Pulse><Text style={{ fontFamily: font.headingBold, fontSize: 64, lineHeight: 76, color: Y.action, letterSpacing: -2 }}>{year}</Text></Pulse>
           </View>
-          <Text style={{ fontFamily: font.headingBold, fontSize: 24, lineHeight: 29, color: Y.ink }}>Close out {year - 1}. Set up {year} to win.</Text>
+          <Text style={{ fontFamily: font.headingBold, fontSize: 24, lineHeight: 31, color: Y.ink }}>Close out {year - 1}. Set up {year} to win.</Text>
           <YBody>Look back at your year, decide what carries on, and set goals with a bad-day minimum and a fail-safe so they hold. About 8 minutes.</YBody>
           <YButton title="Let's do it" onPress={start} style={{ marginTop: 6 }} />
           <View style={{ flexDirection: "row", gap: 10 }}>

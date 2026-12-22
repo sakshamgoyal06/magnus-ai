@@ -51,8 +51,8 @@ public class QuickCaptureActivity extends Activity {
     private static final long MAX_LISTEN_MS = 3 * 60_000;
 
     // LifeOS dark palette (src/lib/theme.ts)
-    private static final int BG = 0xFF0F1620, SURFACE = 0xFF18222E, LINE = 0xFF253242, INK = 0xFFE8EDF3,
-        MUTED = 0xFF8D9AA8, ACTION = 0xFFF2B544, LIVE = 0xFFE5484D;
+    private static final int BG = 0xFF181416, SURFACE = 0xFF231D20, LINE = 0xFF3B3236, INK = 0xFFF3ECE6,
+        MUTED = 0xFFADA1A4, ACTION = 0xFFF3ECE6, LIVE = 0xFFFF6647;
 
     private String mode = "text", widget = "Capture", lang = "en-IN";
     private int widgetId = -1;
@@ -373,7 +373,7 @@ public class QuickCaptureActivity extends Activity {
     private final RecognitionListener listener = new RecognitionListener() {
         @Override public void onReadyForSpeech(Bundle params) {
             if (sending || editing) return;
-            title.setText("● Listening… tap Send when you're done");
+            title.setText("Listening… tap Send when you're done");
             title.setTextColor(LIVE);
         }
         @Override public void onBeginningOfSpeech() { }

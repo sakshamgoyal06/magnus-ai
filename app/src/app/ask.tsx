@@ -1,9 +1,9 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
+import { Icon } from "../components/Icon";
 import { ItemRow } from "../components/ItemRow";
-import { Body, Button, Card, H1, H2, Muted, Row, Screen } from "../components/ui";
+import { BackBar, Body, Button, Card, Chip, H1, Muted, Row, Screen, Section } from "../components/ui";
 import { api, isOffline } from "../lib/api";
 import { rupees } from "../lib/money";
 import { capture } from "../lib/sync";
@@ -48,38 +48,38 @@ export default function Ask() {
   const day = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
   return (
-    <Screen header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}>
+    <Screen header={<BackBar />}>
       <H1>Ask</H1>
       <Row gap={10} style={{ backgroundColor: t.surface, borderRadius: 14, borderWidth: 1, borderColor: t.line, paddingHorizontal: 14, minHeight: 52 }}>
-        <Feather name="search" size={18} color={t.muted} />
+        <Icon name="magnifying-glass" size={18} color={t.muted} />
         <TextInput value={q} onChangeText={setQ} autoFocus placeholder="Anything you've told LifeOS" placeholderTextColor={t.muted}
           returnKeyType="search" onSubmitEditing={() => { if (!count && q.trim()) void askMagnus(); }}
           accessibilityLabel="Ask" style={{ flex: 1, fontFamily: font.body, fontSize: 16, color: t.ink, paddingVertical: 12 }} />
-        {q ? <Pressable onPress={() => setQ("")} hitSlop={10} accessibilityLabel="Clear"><Feather name="x" size={18} color={t.muted} /></Pressable> : null}
+        {q ? <Pressable onPress={() => setQ("")} hitSlop={10} accessibilityLabel="Clear"><Icon name="x" size={18} color={t.muted} /></Pressable> : null}
       </Row>
 
-      {q.trim().length >= 2 ? <Button title="Ask Magnus" kind={count ? "secondary" : "primary"} onPress={() => void askMagnus()} /> : null}
+      {q.trim().length >= 2 ? <Button icon="magnus" title="Ask Magnus" kind={count ? "secondary" : "primary"} onPress={() => void askMagnus()} /> : null}
 
       {!q.trim() ? (
-        <View style={{ gap: 8 }}>
+        <View style={{ gap: 8, alignItems: "flex-start" }}>
           <Muted>Searches your lists, todos, notes, people, journal, money and chat.</Muted>
-          {EXAMPLES.map((e) => <Pressable key={e} onPress={() => setQ(e)}><Muted>“{e}”</Muted></Pressable>)}
+          {EXAMPLES.map((e) => <Chip key={e} icon="magnifying-glass" label={e} onPress={() => setQ(e)} />)}
         </View>
       ) : null}
       {state === "busy" && !res ? <Muted>Looking…</Muted> : null}
       {state === "offline" ? <Muted>Offline. Search needs the server; Ask Magnus will send when you're back.</Muted> : null}
       {state === "error" ? <Muted>Couldn't search right now.</Muted> : null}
-      {res && !count && state === "idle" ? <Muted>Nothing matches those words. Ask Magnus and he'll look in what you've said.</Muted> : null}
+      {res && !count && state === "idle" ? <Muted>Nothing matches those words. Ask Magnus to look in what you've said.</Muted> : null}
 
       {res?.items.length ? (
         <View style={{ gap: 6 }}>
-          <H2>Things</H2>
+          <Section icon="list-checks" title="Things" />
           <Card>{res.items.map((i) => <ItemRow key={i.id} item={i} />)}</Card>
         </View>
       ) : null}
       {res?.people.length ? (
         <View style={{ gap: 6 }}>
-          <H2>People</H2>
+          <Section icon="users" title="People" />
           <Card>
             {res.people.map((p) => (
               <Pressable key={p.id} onPress={() => router.push(`/person/${p.id}`)} style={{ paddingVertical: 8, gap: 2 }}>
@@ -92,7 +92,7 @@ export default function Ask() {
       ) : null}
       {res?.journal.length ? (
         <View style={{ gap: 6 }}>
-          <H2>Journal</H2>
+          <Section icon="notebook" title="Journal" />
           <Card>
             {res.journal.map((j) => (
               <Pressable key={j.id} onPress={() => router.push(`/entry/${j.id}`)} style={{ paddingVertical: 8, gap: 2 }}>
@@ -105,7 +105,7 @@ export default function Ask() {
       ) : null}
       {res?.spends.length ? (
         <View style={{ gap: 6 }}>
-          <H2>Money</H2>
+          <Section icon="wallet" title="Money" />
           <Card>
             {res.spends.map((s) => (
               <Pressable key={s.id} onPress={() => router.push(`/spend/${s.id}`)} style={{ paddingVertical: 8 }}>
@@ -121,7 +121,7 @@ export default function Ask() {
       ) : null}
       {res?.chat.length ? (
         <View style={{ gap: 6 }}>
-          <H2>Chat</H2>
+          <Section icon="chat-circle" title="Chat" />
           <Card>
             {res.chat.map((c) => (
               <Pressable key={c.id} onPress={() => router.push("/chat")} style={{ paddingVertical: 8, gap: 2 }}>

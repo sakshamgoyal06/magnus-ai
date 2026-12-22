@@ -1,9 +1,9 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import { Alert, Pressable, View } from "react-native";
+import { Icon } from "../../components/Icon";
 import { CardPicture, friendlyError, pickPicture } from "../../components/BoardBits";
-import { Body, Button, Card, Chip, Field, H1, H3, Label, Muted, PillarDot, Row, Screen, Sheet } from "../../components/ui";
+import { Body, Button, Chip, Field, H1, H3, Label, Muted, Notice, PillarMark, Row, Screen, Sheet } from "../../components/ui";
 import { api } from "../../lib/api";
 import { boardApi, newCardId, PillarFullError, type Board, type BoardCard, type Woop } from "../../lib/board";
 import { useCached } from "../../lib/hooks";
@@ -52,7 +52,7 @@ export default function AddCard() {
   const header = (
     <Row style={{ paddingHorizontal: 16, paddingVertical: 8, justifyContent: "space-between" }}>
       <Pressable onPress={() => (step === 2 && !params.goalId && !params.cardId ? setStep(1) : router.back())} hitSlop={12} accessibilityLabel="Back">
-        <Feather name="arrow-left" size={24} color={t.ink} />
+        <Icon name="arrow-left" size={24} color={t.ink} />
       </Pressable>
       {!params.cardId ? <Muted>{step} of 2</Muted> : null}
     </Row>
@@ -91,23 +91,21 @@ export default function AddCard() {
           const isFull = countOn(p) >= per;
           return (
             <View key={p} style={{ gap: 6 }}>
-              <Row><PillarDot pillar={p} /><Label>{PILLAR_LABEL[p]}{isFull ? " · full" : countOn(p) === per - 1 ? " · 1 spot left" : ""}</Label></Row>
+              <Row><PillarMark pillar={p} /><Label>{PILLAR_LABEL[p]}{isFull ? " · full" : countOn(p) === per - 1 ? " · 1 spot left" : ""}</Label></Row>
               <Row gap={8} style={{ flexWrap: "wrap" }}>
-                {mine.map((g) => <Chip key={g.id} label={g.title} selected={goalId === g.id} color={t.pillar[p]} onPress={() => { setGoalId(g.id); setDream(false); }} />)}
+                {mine.map((g) => <Chip key={g.id} label={g.title} selected={goalId === g.id} pillar={p} onPress={() => { setGoalId(g.id); setDream(false); }} />)}
               </Row>
             </View>
           );
         })}
-        <Card onPress={() => { setDream(true); setGoalId(null); }} edge={dream ? t.action : undefined}>
-          <Body>Just a dream, no goal yet</Body>
-          <Muted>You can turn it into a goal later.</Muted>
-        </Card>
+        <Notice icon="cloud" title="Just a dream, no goal yet" line="You can turn it into a goal later." onPress={() => { setDream(true); setGoalId(null); }}
+          right={<Icon name={dream ? "check-circle" : "circle"} size={24} color={dream ? t.ink : t.line} />} />
         {dream ? (
           <View style={{ gap: 8 }}>
             <Field label="What is it?" value={dreamName} onChangeText={setDreamName} placeholder="Play guitar again" maxLength={200} />
             <Label>Pillar</Label>
             <Row gap={8} style={{ flexWrap: "wrap" }}>
-              {PILLARS.map((p) => <Chip key={p} label={PILLAR_LABEL[p]} selected={dreamPillar === p} color={t.pillar[p]} onPress={() => setDreamPillar(p)} />)}
+              {PILLARS.map((p) => <Chip key={p} label={PILLAR_LABEL[p]} selected={dreamPillar === p} pillar={p} onPress={() => setDreamPillar(p)} />)}
             </Row>
           </View>
         ) : null}
@@ -119,7 +117,7 @@ export default function AddCard() {
   return (
     <Screen header={header}>
       {pillar ? (
-        <Row><PillarDot pillar={pillar} /><Label>{PILLAR_LABEL[pillar]}</Label><Body style={{ flex: 1 }} numberOfLines={1}>{title}</Body></Row>
+        <Row><PillarMark pillar={pillar} /><Label>{PILLAR_LABEL[pillar]}</Label><Body style={{ flex: 1 }} numberOfLines={1}>{title}</Body></Row>
       ) : null}
       <Questions
         key={`${goalId ?? ""}-${title}`}

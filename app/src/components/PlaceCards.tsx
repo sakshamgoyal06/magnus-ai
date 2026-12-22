@@ -1,4 +1,3 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
@@ -8,7 +7,8 @@ import { directionsTo, fixNow, openInMaps, placeById, savePick, savePlace, setIt
 import { distanceText } from "../lib/placeText";
 import { font, useTheme } from "../lib/theme";
 import type { Card, Place, PlaceHit } from "../lib/types";
-import { Body, Muted, Row } from "./ui";
+import { Icon, type IconName } from "./Icon";
+import { Button, H3, IconButton, Muted, Row } from "./ui";
 
 type PlaceCard = Extract<Card, { kind: "place" | "place_pin" | "place_choices" }>;
 
@@ -31,9 +31,9 @@ function Pinned({ place, undone }: { place: Place; undone: boolean }) {
       <Title text={place.name} struck={undone} />
       {place.note ? <Muted>“{place.note}”</Muted> : null}
       {!undone ? (
-        <Row gap={16} style={{ marginTop: 2, flexWrap: "wrap" }}>
-          <Link label="Take me there" onPress={() => directionsTo(place, "walk")} />
-          <Link label="See on map" onPress={() => router.push(`/places?focus=${place.id}`)} />
+        <Row gap={6} style={{ flexWrap: "wrap" }}>
+          <Link icon="navigation-arrow" label="Take me there" onPress={() => directionsTo(place, "walk")} />
+          <Link icon="map-trifold" label="See on map" onPress={() => router.push(`/places?focus=${place.id}`)} />
         </Row>
       ) : null}
     </>
@@ -58,9 +58,9 @@ function PinAsk({ card, undone }: { card: Extract<Card, { kind: "place_pin" }>; 
       <Title text={card.name} struck={undone} />
       {card.note ? <Muted>“{card.note}”</Muted> : null}
       {!undone ? (
-        <Row gap={16} style={{ marginTop: 2 }}>
-          <Link label={busy ? "Finding you…" : "Pin where I am"} disabled={busy} onPress={() => void pin()} />
-          <Link label="Pick on the map" onPress={() => router.push(`/place-pick?name=${encodeURIComponent(card.name)}${card.itemId ? `&itemId=${card.itemId}` : ""}`)} />
+        <Row gap={6} style={{ flexWrap: "wrap" }}>
+          <Link icon="map-pin" label={busy ? "Finding you…" : "Pin where I am"} disabled={busy} onPress={() => void pin()} />
+          <Link icon="map-trifold" label="Pick on the map" onPress={() => router.push(`/place-pick?name=${encodeURIComponent(card.name)}${card.itemId ? `&itemId=${card.itemId}` : ""}`)} />
         </Row>
       ) : null}
     </>
@@ -83,9 +83,9 @@ function Choices({ card, undone }: { card: Extract<Card, { kind: "place_choices"
       <>
         <Title text={picked.name} struck={undone} />
         <Muted>{[picked.address, card.itemTitle ? `Saved for “${card.itemTitle}”` : "Saved to your places"].filter(Boolean).join(" · ")}</Muted>
-        <Row gap={16} style={{ marginTop: 2 }}>
-          <Link label="Take me there" onPress={() => directionsTo(picked)} />
-          <Link label="Change" onPress={() => { setPicked(null); }} />
+        <Row gap={6} style={{ flexWrap: "wrap" }}>
+          <Link icon="navigation-arrow" label="Take me there" onPress={() => directionsTo(picked)} />
+          <Link icon="pencil-simple" label="Change" onPress={() => { setPicked(null); }} />
         </Row>
       </>
     );
@@ -98,20 +98,18 @@ function Choices({ card, undone }: { card: Extract<Card, { kind: "place_choices"
           key={h.googlePlaceId} disabled={undone || !!busy} onPress={() => void pick(h)} accessibilityRole="button"
           style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: t.line, opacity: pressed || busy === h.googlePlaceId ? 0.6 : 1 })}
         >
-          <Feather name="map-pin" size={16} color={t.muted} />
+          <Icon name="map-pin" size={16} color={t.muted} />
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={{ fontFamily: font.bodySemi, fontSize: 15, color: t.ink }} numberOfLines={1}>{h.name}</Text>
+            <Text style={{ fontFamily: font.bodySemi, fontSize: 16, color: t.ink }} numberOfLines={1}>{h.name}</Text>
             <Muted numberOfLines={2}>{[h.type, distanceText(h.distanceM), h.address].filter(Boolean).join(" · ")}</Muted>
           </View>
-          <Pressable onPress={() => openInMaps(h)} hitSlop={10} accessibilityLabel={`Open ${h.name} in Google Maps`}>
-            <Feather name="external-link" size={16} color={t.muted} />
-          </Pressable>
+          <IconButton icon="arrow-square-out" size={18} color={t.muted} label={`Open ${h.name} in Google Maps`} onPress={() => openInMaps(h)} />
         </Pressable>
       ))}
       {!undone ? (
-        <Row gap={16} style={{ marginTop: 2 }}>
+        <Row gap={6} style={{ flexWrap: "wrap" }}>
           {card.choices.length ? <Muted style={{ flex: 1 }}>{busy ? "Saving…" : "Tap the right one."}</Muted> : null}
-          <Link label="Search the map" onPress={searchMap} />
+          <Link icon="magnifying-glass" label="Search the map" onPress={searchMap} />
         </Row>
       ) : null}
     </>
@@ -119,17 +117,11 @@ function Choices({ card, undone }: { card: Extract<Card, { kind: "place_choices"
 }
 
 function Title({ text, struck }: { text: string; struck: boolean }) {
-  const t = useTheme();
-  return <Text style={{ fontFamily: font.bodySemi, fontSize: 16, color: t.ink, textDecorationLine: struck ? "line-through" : "none" }}>{text}</Text>;
+  return <H3 style={{ textDecorationLine: struck ? "line-through" : "none" }}>{text}</H3>;
 }
 
-function Link({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
-  const t = useTheme();
-  return (
-    <Pressable onPress={onPress} disabled={disabled} hitSlop={8} accessibilityRole="button">
-      <Text style={{ fontFamily: font.bodySemi, fontSize: 14, color: t.ink, opacity: disabled ? 0.5 : 1 }}>{label}</Text>
-    </Pressable>
-  );
+function Link({ icon, label, onPress, disabled }: { icon: IconName; label: string; onPress: () => void; disabled?: boolean }) {
+  return <Button small kind="secondary" icon={icon} title={label} onPress={onPress} disabled={disabled} style={{ alignSelf: "flex-start" }} />;
 }
 
 /** The place row on an item: where it happens, Take me there, change or remove it, or find it on the map. */
@@ -147,13 +139,13 @@ export function ItemPlaceRow({ item: given }: { item: import("../lib/types").Ite
   }
   if (place) {
     return (
-      <View style={{ gap: 4 }}>
-        <Row><Feather name="map-pin" size={14} color={t.muted} /><Body style={{ flex: 1 }}>At {place.name}</Body></Row>
+      <View style={{ gap: 8 }}>
+        <Row><Icon name="map-pin" size={18} color={t.muted} /><H3 style={{ flex: 1 }}>{place.name}</H3></Row>
         {place.address || place.note ? <Muted numberOfLines={2}>{[place.note ? `“${place.note}”` : null, place.address].filter(Boolean).join(" · ")}</Muted> : null}
-        <Row gap={16}>
-          <Link label="Take me there" onPress={() => directionsTo(place)} />
-          <Link label="Change" onPress={pick} />
-          <Link label="Remove" disabled={busy} onPress={() => void unlink()} />
+        <Row gap={6} style={{ flexWrap: "wrap" }}>
+          <Link icon="navigation-arrow" label="Take me there" onPress={() => directionsTo(place)} />
+          <Link icon="pencil-simple" label="Change" onPress={pick} />
+          <Link icon="x" label="Remove" disabled={busy} onPress={() => void unlink()} />
         </Row>
       </View>
     );
@@ -161,11 +153,11 @@ export function ItemPlaceRow({ item: given }: { item: import("../lib/types").Ite
   if (item.place) {
     return (
       <Row style={{ justifyContent: "space-between" }}>
-        <Body style={{ flex: 1 }}>At {item.place}</Body>
-        <Link label="Find on map" onPress={pick} />
+        <Icon name="map-pin" size={18} color={t.muted} /><H3 style={{ flex: 1 }}>{item.place}</H3>
+        <Link icon="magnifying-glass" label="Find on map" onPress={pick} />
       </Row>
     );
   }
   if (!["todo", "reminder", "event", "shopping", "follow_up", "list_item"].includes(item.type)) return null;
-  return <Link label="Add a place" onPress={pick} />;
+  return <Link icon="map-pin" label="Add a place" onPress={pick} />;
 }

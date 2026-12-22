@@ -1,7 +1,7 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useState } from "react";
 import { Alert, Pressable, RefreshControl, Text } from "react-native";
+import { Icon } from "../components/Icon";
 import { Body, Card, Chip, H1, H3, Label, Muted, Row, Screen } from "../components/ui";
 import { useCached } from "../lib/hooks";
 import { monthLabel, rupees, shiftMonth, spendsApi, type MonthLetter } from "../lib/spends";
@@ -24,11 +24,11 @@ export default function Letter() {
     <Screen
       header={
         <Row style={{ paddingHorizontal: 16, paddingVertical: 8, justifyContent: "space-between" }}>
-          <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
+          <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Icon name="arrow-left" size={24} color={t.ink} /></Pressable>
           <Row gap={16}>
-            <Pressable onPress={() => setMonth(shiftMonth(month, -1))} hitSlop={12} accessibilityLabel="Previous month"><Feather name="chevron-left" size={24} color={t.ink} /></Pressable>
+            <Pressable onPress={() => setMonth(shiftMonth(month, -1))} hitSlop={12} accessibilityLabel="Previous month"><Icon name="caret-left" size={24} color={t.ink} /></Pressable>
             <Pressable disabled={month >= lastMonth()} onPress={() => setMonth(shiftMonth(month, 1))} hitSlop={12} accessibilityLabel="Next month">
-              <Feather name="chevron-right" size={24} color={month >= lastMonth() ? t.line : t.ink} />
+              <Icon name="caret-right" size={24} color={month >= lastMonth() ? t.line : t.ink} />
             </Pressable>
           </Row>
         </Row>
@@ -41,19 +41,19 @@ export default function Letter() {
           <H1>{data.headline}</H1>
           <Body>{data.story}</Body>
           <Row gap={12}>
-            <Card style={{ flex: 1 }}><Label>Spent</Label><Text style={{ fontFamily: font.mono, fontSize: 18, color: t.pillar.wealth }}>{rupees(data.spent)}</Text></Card>
-            <Card style={{ flex: 1 }}><Label>Usual</Label><Text style={{ fontFamily: font.mono, fontSize: 18, color: t.ink }}>{data.usual ? rupees(data.usual) : "—"}</Text></Card>
-            <Card style={{ flex: 1 }}><Label>To exist</Label><Text style={{ fontFamily: font.mono, fontSize: 18, color: t.ink }}>{data.floor ? rupees(data.floor) : "—"}</Text></Card>
+            <Card style={{ flex: 1 }}><Label>Spent</Label><Text style={{ fontFamily: font.headingBold, fontSize: 21, lineHeight: 28, color: t.pillar.wealth }}>{rupees(data.spent)}</Text></Card>
+            <Card style={{ flex: 1 }}><Label>Usual</Label><Text style={{ fontFamily: font.headingBold, fontSize: 21, lineHeight: 28, color: t.ink }}>{data.usual ? rupees(data.usual) : "—"}</Text></Card>
+            <Card style={{ flex: 1 }}><Label>To exist</Label><Text style={{ fontFamily: font.headingBold, fontSize: 21, lineHeight: 28, color: t.ink }}>{data.floor ? rupees(data.floor) : "—"}</Text></Card>
           </Row>
           {data.findings.length ? (
             <Card>
               <Label>What stood out</Label>
-              {data.findings.map((f, i) => <Body key={i}>• {f}</Body>)}
+              {data.findings.map((f, i) => <Row key={i} gap={10} style={{ alignItems: "flex-start" }}><Icon name="trend-up" size={16} color={t.muted} style={{ marginTop: 4 }} /><Body style={{ flex: 1 }}>{f}</Body></Row>)}
             </Card>
           ) : null}
           {data.tryThis ? (
-            <Card edge={t.pillar.wealth}>
-              <Label>One thing to try</Label>
+            <Card>
+              <Row gap={8}><Icon name="lightbulb" size={20} /><Label color={t.ink}>One thing to try</Label></Row>
               <Body>{data.tryThis}</Body>
             </Card>
           ) : null}

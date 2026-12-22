@@ -1,4 +1,3 @@
-import Feather from "@expo/vector-icons/Feather";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
@@ -7,6 +6,7 @@ import { ActivityIndicator, Linking, Pressable, ScrollView, Text, TextInput, Vie
 import Animated, {
   FadeIn, FadeInDown, FadeOut, FadeOutDown, LinearTransition, useAnimatedStyle, useSharedValue, withSpring, withTiming, ZoomIn, ZoomOut,
 } from "react-native-reanimated";
+import { Icon } from "./Icon";
 import { getKv, setKv } from "../lib/db";
 import { useDictation } from "../lib/dictation";
 import { useNow } from "../lib/hooks";
@@ -253,7 +253,7 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
             </Pressable>
           ) : null}
           <Pressable onPress={() => { setNote(null); dict.clearError(); }} hitSlop={8} accessibilityLabel="Dismiss">
-            <Feather name="x" size={16} color={t.muted} />
+            <Icon name="x" size={16} color={t.muted} />
           </Pressable>
         </Animated.View>
       ) : null}
@@ -261,16 +261,16 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
       {editing ? (
         <Animated.View entering={FadeInDown.duration(160)} exiting={FadeOutDown.duration(120)}
           style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 12, paddingRight: 8, paddingVertical: 6, borderRadius: 12, backgroundColor: t.sunk }}>
-          <Feather name="edit-2" size={14} color={t.muted} />
+          <Icon name="pencil-simple" size={14} color={t.muted} />
           <View style={{ flex: 1 }}>
             <Text style={{ fontFamily: font.bodySemi, fontSize: 13, color: t.ink }}>Editing your message</Text>
-            <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 12, color: t.muted }}>
+            <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 13, color: t.muted }}>
               Magnus answers again; what the old answer saved is undone
             </Text>
           </View>
           <Pressable onPress={cancelEdit} hitSlop={10} accessibilityRole="button" accessibilityLabel="Cancel editing"
             style={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}>
-            <Feather name="x" size={18} color={t.ink} />
+            <Icon name="x" size={18} color={t.ink} />
           </Pressable>
         </Animated.View>
       ) : null}
@@ -290,14 +290,14 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
                 <Pressable onPress={() => setPhotos((ps) => ps.filter((x) => x.id !== p.id))} hitSlop={10}
                   accessibilityRole="button" accessibilityLabel={`Remove photo ${i + 1}`}
                   style={{ position: "absolute", top: -6, right: -6, width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: t.ink, borderWidth: 2, borderColor: t.bg }}>
-                  <Feather name="x" size={12} color={t.bg} />
+                  <Icon name="x" size={12} color={t.bg} />
                 </Pressable>
               </Animated.View>
             ))}
             {photos.length < MAX_PHOTOS && !listening ? (
               <Pressable onPress={() => setTray(true)} accessibilityLabel="Add another photo"
                 style={{ width: 64, height: 64, borderRadius: 12, borderWidth: 1, borderStyle: "dashed", borderColor: t.line, alignItems: "center", justifyContent: "center" }}>
-                <Feather name="plus" size={18} color={t.muted} />
+                <Icon name="plus" size={18} color={t.muted} />
               </Pressable>
             ) : null}
           </ScrollView>
@@ -307,16 +307,16 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
       {tray && !listening ? (
         <Animated.View entering={FadeInDown.duration(160)} exiting={FadeOutDown.duration(120)} style={{ flexDirection: "row", gap: 8 }}>
           <TrayButton icon="camera" label="Camera" onPress={() => void pickPhoto(true)} />
-          <TrayButton icon="image" label="Photos" onPress={() => void pickPhoto(false)} />
+          <TrayButton icon="images" label="Photos" onPress={() => void pickPhoto(false)} />
         </Animated.View>
       ) : null}
 
       {listening ? (
         <Animated.View entering={FadeIn.duration(150)} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 }} accessibilityLiveRegion="polite">
           <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.critical }} />
-          <Text style={{ fontFamily: font.mono, fontSize: 13, color: t.ink }}>{mmss(seconds)}</Text>
+          <Text style={{ fontFamily: font.mono, fontSize: 15, color: t.ink }}>{mmss(seconds)}</Text>
           <Text style={{ flex: 1, fontFamily: font.body, fontSize: 13, color: t.muted }} numberOfLines={1}>
-            {voice === "starting" ? "Starting…" : voice === "finishing" ? "Finishing…" : "Listening · ■ when you're done, then Send"}
+            {voice === "starting" ? "Starting…" : voice === "finishing" ? "Finishing…" : "Listening. Stop when you're done, then Send"}
           </Text>
         </Animated.View>
       ) : null}
@@ -324,18 +324,18 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
       <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
         {editing && !listening ? null : listening ? (
           <Pressable onPress={discardVoice} disabled={voice === "finishing"} accessibilityRole="button" accessibilityLabel="Discard voice" style={quiet}>
-            <Feather name="x" size={20} color={t.ink} />
+            <Icon name="x" size={20} color={t.ink} />
           </Pressable>
         ) : (
           <Pressable onPress={() => { setTray((v) => !v); void Haptics.selectionAsync(); }} accessibilityRole="button"
             accessibilityLabel={tray ? "Close attachments" : "Add a photo"} accessibilityState={{ expanded: tray }} style={quiet}>
             <Animated.View style={{ transform: [{ rotate: tray ? "45deg" : "0deg" }] }}>
-              <Feather name="plus" size={20} color={t.ink} />
+              <Icon name="plus" size={20} color={t.ink} />
             </Animated.View>
           </Pressable>
         )}
 
-        <View style={{ flex: 1, minHeight: BTN, borderRadius: 22, backgroundColor: t.surface, borderWidth: 1, borderColor: listening ? t.critical : t.line }}>
+        <View style={{ flex: 1, minHeight: BTN, borderRadius: 22, backgroundColor: t.surface, borderWidth: 1.5, borderColor: listening ? t.critical : t.line }}>
           {listening ? (
             <Pressable onPress={() => void stopListening()} accessibilityRole="button" accessibilityLabel="Stop and edit the words" accessibilityHint="Keeps what you said in the box">
               <ScrollView ref={liveScroll} style={{ maxHeight: FIELD_MAX }} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 11 }}
@@ -364,7 +364,7 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
                 <Animated.View entering={ZoomIn.duration(140)} exiting={ZoomOut.duration(100)}>
                   <Pressable onPress={() => void startVoice()} hitSlop={6} accessibilityRole="button" accessibilityLabel="Add by voice"
                     style={{ width: 40, height: BTN - 2, alignItems: "center", justifyContent: "center" }}>
-                    <Feather name="mic" size={18} color={t.muted} />
+                    <Icon name="microphone" size={18} color={t.muted} />
                   </Pressable>
                 </Animated.View>
               ) : null}
@@ -389,13 +389,13 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
   );
 });
 
-function TrayButton({ icon, label, onPress }: { icon: "camera" | "image"; label: string; onPress: () => void }) {
+function TrayButton({ icon, label, onPress }: { icon: "camera" | "images"; label: string; onPress: () => void }) {
   const t = useTheme();
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
       style={({ pressed }) => ({ flex: 1, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", height: 44, borderRadius: 14,
         backgroundColor: pressed ? t.sunk : t.surface, borderWidth: 1, borderColor: t.line })}>
-      <Feather name={icon} size={18} color={t.ink} />
+      <Icon name={icon} size={18} color={t.ink} />
       <Text style={{ fontFamily: font.bodyMedium, fontSize: 15, color: t.ink }}>{label}</Text>
     </Pressable>
   );
@@ -420,9 +420,9 @@ function MainButton({ mode, onPress, ring, circle }: {
           onPressOut={() => { press.value = withSpring(1, { damping: 12, stiffness: 300 }); }}
           style={{ ...circle, backgroundColor: bg }}>
           <Animated.View key={mode} entering={ZoomIn.duration(140)} exiting={ZoomOut.duration(100)}>
-            {mode === "mic" ? <Feather name="mic" size={20} color={t.actionInk} />
-              : mode === "send" ? <Feather name="arrow-up" size={20} color={t.actionInk} />
-              : mode === "stop" ? <View style={{ width: 16, height: 16, borderRadius: 3, backgroundColor: "#FFFFFF" }} />
+            {mode === "mic" ? <Icon name="microphone" size={24} color={t.actionInk} />
+              : mode === "send" ? <Icon name="arrow-up" size={22} color={t.actionInk} />
+              : mode === "stop" ? <View style={{ width: 16, height: 16, borderRadius: 3, backgroundColor: t.onCritical }} />
               : mode === "halt" ? <View style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: t.actionInk }} />
               : <ActivityIndicator size="small" color={t.actionInk} />}
           </Animated.View>

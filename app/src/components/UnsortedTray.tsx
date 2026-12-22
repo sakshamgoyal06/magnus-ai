@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { listIcon, TYPE_ICON } from "../lib/icons/pick";
 import { View } from "react-native";
 import { api } from "../lib/api";
 import { emit } from "../lib/bus";
@@ -52,7 +53,7 @@ export function UnsortedTray() {
             <Muted numberOfLines={2}>“{i.original_text ?? i.title}”</Muted>
             <Row gap={8} style={{ flexWrap: "wrap" }}>
               {options.map((a, n) => (
-                <Button key={n} small kind={n === 0 ? "primary" : "secondary"} title={label(a)}
+                <Button key={n} small kind={n === 0 ? "primary" : "secondary"} icon={a.list ? listIcon(a.list) : TYPE_ICON[a.type]} title={label(a)}
                   onPress={() => void (a.list === i.list && a.type === i.type ? keep(i) : place(i, a))} />
               ))}
               <Button small kind="ghost" title="Other…" onPress={() => setMoving(i)} />

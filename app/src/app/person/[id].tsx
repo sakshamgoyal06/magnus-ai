@@ -1,9 +1,9 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, View } from "react-native";
+import { Icon, type IconName } from "../../components/Icon";
 import { ItemRow } from "../../components/ItemRow";
-import { Body, Button, Card, Field, H1, H3, Muted, Row, Screen } from "../../components/ui";
+import { BackBar, Body, Button, Card, Field, H1, Initial, Muted, Row, Screen, Section } from "../../components/ui";
 import { api } from "../../lib/api";
 import { emit } from "../../lib/bus";
 import { useCached } from "../../lib/hooks";
@@ -13,6 +13,8 @@ import { type Item, type Person, type PersonRole } from "../../lib/types";
 type Data = { person: Person; items: (Item & { role: PersonRole })[] };
 const ORDER: PersonRole[] = ["wants", "for", "with", "owed_by", "about", "seen"];
 const HEADING: Record<PersonRole, string> = { wants: "Wants", for: "For them", with: "With them", owed_by: "They owe you", about: "About them", seen: "Has seen" };
+
+const ROLE_ICON: Record<PersonRole, IconName> = { wants: "gift", for: "hand-heart", with: "users", owed_by: "hand-coins", about: "note", seen: "eye" };
 
 export default function PersonScreen() {
   const t = useTheme();
@@ -54,15 +56,15 @@ export default function PersonScreen() {
 
   return (
     <Screen
-      header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}
+      header={<BackBar />}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
-      <H1>{p?.name ?? "Person"}</H1>
+      <Row gap={14}><Initial name={p?.name ?? "?"} size={52} /><View style={{ flex: 1 }}><H1>{p?.name ?? "Person"}</H1>{p?.relation ? <Muted>{p.relation}</Muted> : null}</View></Row>
       {ORDER.map((role) => {
         const items = (data?.items ?? []).filter((i) => i.role === role);
         return items.length ? (
           <View key={role} style={{ gap: 4 }}>
-            <H3>{HEADING[role]}</H3>
+            <Section icon={ROLE_ICON[role]} title={HEADING[role]} />
             {items.map((i) => <ItemRow key={`${i.id}.${role}`} item={i} />)}
           </View>
         ) : null;
@@ -81,7 +83,7 @@ export default function PersonScreen() {
       </Card>
       <Card>
         <Pressable onPress={() => setMerging(!merging)} accessibilityRole="button">
-          <Row><Body style={{ flex: 1 }}>Same person as someone else?</Body><Feather name={merging ? "chevron-up" : "chevron-down"} size={18} color={t.ink} /></Row>
+          <Row><Body style={{ flex: 1 }}>Same person as someone else?</Body><Icon name={merging ? "caret-up" : "caret-down"} size={18} color={t.ink} /></Row>
         </Pressable>
         {merging ? (
           <View style={{ gap: 6 }}>

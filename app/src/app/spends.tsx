@@ -1,15 +1,15 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
-import { LinkText, LogSpendSheet, SpendRow, logOutcomeText } from "../components/SpendBits";
-import { Big, Body, Button, Card, Chip, Field, H1, H3, Label, Muted, Row, Screen } from "../components/ui";
+import { Icon, MagnusMark } from "../components/Icon";
+import { CategoryIcon, LinkText, LogSpendSheet, SpendRow, logOutcomeText } from "../components/SpendBits";
+import { BackBar, Big, Body, Button, Card, Chip, Field, H1, H3, IconButton, Label, Mono, Muted, Notice, Row, Screen } from "../components/ui";
 import { askGoogle, cachedGoogle, googleStatus } from "../lib/google";
 import { useCached } from "../lib/hooks";
 import { monthLabel, rupees, shiftMonth } from "../lib/money";
 import { checkGmail, followSync, runningSync, syncLabel, undoLog } from "../lib/spendUndo";
 import { CATEGORY_META, ago, counted, shortDate, spendsApi, type MoneySummary, type Spend, type SyncJob, type SpendCategory, type SpendMonth } from "../lib/spends";
-import { font, useTheme } from "../lib/theme";
+import { font, tabular, tint, useTheme } from "../lib/theme";
 
 const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
 
@@ -23,7 +23,6 @@ type Filter = "all" | "unusual" | "unknown" | SpendCategory;
  */
 export default function Money() {
   const t = useTheme();
-  const gold = t.pillar.wealth;
   const sum = useCached<MoneySummary>("money.summary", () => spendsApi.summary(), ["spends"]);
   const [month, setMonth] = useState(thisMonth());
   const mon = useCached<SpendMonth>(`spends.${month}`, () => spendsApi.month(month), ["spends"]);
@@ -56,7 +55,7 @@ export default function Money() {
   const spent = mon.data?.spent ?? 0;
   const usual = ins?.usual ?? s?.usual ?? null;
   const scale = Math.max(1, spent, usual ?? 0);
-  const paceColor = !isNow ? (usual && spent > usual * 1.1 ? t.critical : gold) : s?.pace === "over" ? t.critical : s?.pace === "under" ? t.pillar.health : gold;
+  const over = isNow ? s?.pace === "over" : !!usual && spent > usual * 1.1;
   const maxCat = Math.max(1, ...(mon.data?.byCategory ?? []).map((c) => c.amount));
   const gmail = mon.data?.gmail;
 
@@ -83,37 +82,28 @@ export default function Money() {
 
   return (
     <Screen
-      header={
-        <Row style={{ paddingHorizontal: 16, paddingVertical: 8, justifyContent: "space-between" }}>
-          <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
-          <Row gap={8}>
-            <Button small kind="secondary" title="Activity" onPress={() => router.push("/activity")} />
-            <Button small title="+ Log" onPress={() => setLogging(true)} />
-          </Row>
-        </Row>
-      }
+      header={<BackBar right={<Row gap={8} style={{ paddingRight: 8 }}>
+        <Button small kind="secondary" icon="receipt" title="Activity" onPress={() => router.push("/activity")} />
+        <Button small icon="plus" title="Log" onPress={() => setLogging(true)} />
+      </Row>} />}
       refreshControl={<RefreshControl refreshing={mon.loading} onRefresh={() => { void sum.refresh(); void mon.refresh(); }} />}
     >
       <Row style={{ justifyContent: "space-between" }}>
         <H1>Money</H1>
-        <Row gap={4}>
-          <Pressable onPress={() => setMonth(shiftMonth(month, -1))} hitSlop={12} accessibilityLabel="Previous month"><Feather name="chevron-left" size={24} color={t.ink} /></Pressable>
-          <H3 style={{ minWidth: 112, textAlign: "center" }}>{monthLabel(month, true)}</H3>
-          <Pressable disabled={isNow} onPress={() => setMonth(shiftMonth(month, 1))} hitSlop={12} accessibilityLabel="Next month">
-            <Feather name="chevron-right" size={24} color={isNow ? t.line : t.ink} />
-          </Pressable>
+        <Row gap={0}>
+          <IconButton icon="caret-left" label="Previous month" onPress={() => setMonth(shiftMonth(month, -1))} />
+          <H3 style={{ minWidth: 84, textAlign: "center" }}>{monthLabel(month, true)}</H3>
+          <IconButton icon="caret-right" label="Next month" disabled={isNow} onPress={() => setMonth(shiftMonth(month, 1))} />
         </Row>
       </Row>
 
       {gmail?.state === "reconnect" ? (
-        <Card edge={t.critical} onPress={() => void askGoogle("gmail").then(() => mon.refresh())}>
-          <Body style={{ color: t.critical }}>Gmail stopped. Google ended the sign-in, so new bank emails aren't coming in.</Body>
-          <LinkText label="Reconnect Google" onPress={() => void askGoogle("gmail").then(() => mon.refresh())} />
-        </Card>
+        <Notice alarm icon="warning-circle" title="Gmail stopped" line="Google ended the sign-in, so new bank emails aren't coming in. Tap to reconnect."
+          onPress={() => void askGoogle("gmail").then(() => mon.refresh())} />
       ) : null}
 
       {note ? (
-        <Card edge={gold}>
+        <Card>
           <Body>{note.text}</Body>
           <Row gap={16}>
             {note.open ? <LinkText label="Edit" onPress={() => router.push(`/spend/${note.open}`)} /> : null}
@@ -123,31 +113,34 @@ export default function Money() {
         </Card>
       ) : null}
 
-      <Card edge={gold}>
-        <Label>Spent in {monthLabel(month).split(" ")[0]}</Label>
-        <Row style={{ alignItems: "baseline", justifyContent: "space-between" }}>
-          <Big color={gold}>{rupees(spent)}</Big>
-          {usual ? <Muted>usual {rupees(usual)}</Muted> : null}
+      <View style={{ backgroundColor: t.dye.wealth, borderRadius: 24, padding: 20, gap: 10, overflow: "hidden" }}>
+        <Text style={{ fontFamily: font.bodySemi, fontSize: 15, lineHeight: 20, color: t.onDye }}>Spent in {monthLabel(month).split(" ")[0]}</Text>
+        <Row gap={12} style={{ alignItems: "baseline", flexWrap: "wrap" }}>
+          <Big color={t.onDye}>{rupees(spent)}</Big>
+          {usual ? <Text style={{ fontFamily: font.bodyMedium, fontSize: 15, color: t.onDye }}>of a usual {rupees(usual)}</Text> : null}
         </Row>
         {usual ? (
           <>
-            <View style={{ height: 6, borderRadius: 3, backgroundColor: t.sunk, marginTop: 4 }}>
-              <View style={{ width: `${Math.min(1, spent / scale) * 100}%`, height: 6, borderRadius: 3, backgroundColor: paceColor }} />
-              {isNow && s?.paceMark ? <View style={{ position: "absolute", left: `${Math.min(1, (s.paceMark * usual) / scale) * 100}%`, top: -3, width: 2, height: 12, backgroundColor: t.ink }} /> : null}
+            <View style={{ height: 10, borderRadius: 5, backgroundColor: tint(t.onDye, 0.2), marginVertical: 4 }}>
+              <View style={{ width: `${Math.min(1, spent / scale) * 100}%`, height: 10, borderRadius: 5, backgroundColor: t.onDye }} />
+              {isNow && s?.paceMark ? <View style={{ position: "absolute", left: `${Math.min(1, (s.paceMark * usual) / scale) * 100}%`, top: -4, width: 3, height: 18, borderRadius: 2, backgroundColor: t.onDye }} /> : null}
             </View>
-            <Muted>
-              {isNow
-                ? `${s?.pace === "over" ? "Ahead of your usual pace" : s?.pace === "under" ? "Below your usual pace" : "About your usual pace"} · day ${s?.day ?? "–"} of ${s?.days ?? "–"}`
-                : spent > usual ? `${rupees(spent - usual)} more than usual` : `${rupees(usual - spent)} under usual`}
-            </Muted>
-            {isNow && s?.safeThisWeek != null ? <Body>Safe to spend this week: <Text style={{ fontFamily: font.mono, color: t.ink }}>{rupees(s.safeThisWeek)}</Text></Body> : null}
+            <Row gap={8}>
+              <Icon name={over ? "warning-circle" : "check-circle"} size={18} color={t.onDye} />
+              <Text style={{ flex: 1, fontFamily: font.bodyMedium, fontSize: 15, lineHeight: 20, color: t.onDye }}>
+                {isNow
+                  ? `${s?.pace === "over" ? "Ahead of your usual pace" : s?.pace === "under" ? "Below your usual pace" : "About your usual pace"}, day ${s?.day ?? "–"} of ${s?.days ?? "–"}`
+                  : spent > usual ? `${rupees(spent - usual)} more than usual` : `${rupees(usual - spent)} under usual`}
+              </Text>
+            </Row>
           </>
-        ) : <Muted>Once there's a month of spends, Magnus shows your usual here.</Muted>}
-        <Muted>
-          {ins?.moved ? `Moved ${rupees(ins.moved)} (transfers, card bills) · ` : ""}{mon.data?.received ? `Received ${rupees(mon.data.received)} · ` : ""}
-          {gmail?.readAt ? `Gmail read ${ago(gmail.readAt)}` : s?.lastSync ? `Gmail checked ${ago(s.lastSync)}` : "Gmail not checked yet"}{mon.offline ? " · offline" : ""}
-        </Muted>
-      </Card>
+        ) : <Text style={{ fontFamily: font.body, fontSize: 15, lineHeight: 21, color: t.onDye }}>Once there's a month of spends, Magnus shows your usual here.</Text>}
+      </View>
+      {isNow && s?.safeThisWeek != null ? <Notice icon="wallet" pillar="wealth" title={`${rupees(s.safeThisWeek)} safe to spend this week`} /> : null}
+      <Muted>
+        {ins?.moved ? `Moved ${rupees(ins.moved)} (transfers, card bills) · ` : ""}{mon.data?.received ? `Received ${rupees(mon.data.received)} · ` : ""}
+        {gmail?.readAt ? `Gmail read ${ago(gmail.readAt)}` : s?.lastSync ? `Gmail checked ${ago(s.lastSync)}` : "Gmail not checked yet"}{mon.offline ? " · offline" : ""}
+      </Muted>
 
       {mon.data?.trend?.length ? <MonthStrip trend={mon.data.trend} month={month} usual={usual} onPick={setMonth} /> : null}
 
@@ -155,9 +148,9 @@ export default function Money() {
         <View style={{ gap: 6 }}>
           <Label>Needs a look</Label>
           <Row style={{ flexWrap: "wrap" }}>
-            {ins.unknown.count || ins.unread ? <Chip label={`${ins.unknown.count + ins.unread} unknown${ins.unknown.amount ? ` · ${rupees(ins.unknown.amount)}` : ""}`} onPress={() => router.push(`/sort?month=${month}`)} /> : null}
-            {unusualCount ? <Chip label={`${unusualCount} unusual`} selected={filter === "unusual"} onPress={() => pick("unusual")} /> : null}
-            {ins.possibleDuplicates ? <Chip label={`${ins.possibleDuplicates} maybe twice`} onPress={() => router.push("/activity?filter=review")} /> : null}
+            {ins.unknown.count || ins.unread ? <Chip icon="question" label={`${ins.unknown.count + ins.unread} unknown${ins.unknown.amount ? ` · ${rupees(ins.unknown.amount)}` : ""}`} onPress={() => router.push(`/sort?month=${month}`)} /> : null}
+            {unusualCount ? <Chip icon="eye" label={`${unusualCount} unusual`} selected={filter === "unusual"} onPress={() => pick("unusual")} /> : null}
+            {ins.possibleDuplicates ? <Chip icon="copy" label={`${ins.possibleDuplicates} maybe twice`} onPress={() => router.push("/activity?filter=review")} /> : null}
           </Row>
         </View>
       ) : null}
@@ -179,16 +172,18 @@ export default function Money() {
           </Row>
           {topBy === "spends" ? ins.top.map((x) => (
             <Pressable key={x.id} onPress={() => router.push(`/spend/${x.id}`)}>
-              <Row style={{ justifyContent: "space-between", paddingVertical: 4 }}>
+              <Row gap={12} style={{ paddingVertical: 5 }}>
+                <CategoryIcon category={x.category} />
                 <Body numberOfLines={1} style={{ flex: 1 }}>{x.merchant ?? "Unknown"} <Muted>· {shortDate(x.spent_at)}{ins.flags[x.id] && ins.flags[x.id] !== "big" ? ` · ${ins.flags[x.id]}` : ""}</Muted></Body>
-                <Text style={{ fontFamily: font.mono, color: t.ink }}>{rupees(x.amount)}</Text>
+                <Mono color={t.ink}>{rupees(x.amount)}</Mono>
               </Row>
             </Pressable>
           )) : ins.payees.map((p) => (
             <Pressable key={p.merchant} onPress={() => { setFilter("all"); setQuery(p.merchant); }}>
-              <Row style={{ justifyContent: "space-between", paddingVertical: 4 }}>
-                <Body numberOfLines={1} style={{ flex: 1 }}>{p.merchant} <Muted>· {p.count}×</Muted></Body>
-                <Text style={{ fontFamily: font.mono, color: t.ink }}>{rupees(p.amount)}</Text>
+              <Row gap={12} style={{ paddingVertical: 5 }}>
+                <CategoryIcon category={p.category} />
+                <Body numberOfLines={1} style={{ flex: 1 }}>{p.merchant} <Muted>· {p.count} times</Muted></Body>
+                <Mono color={t.ink}>{rupees(p.amount)}</Mono>
               </Row>
             </Pressable>
           ))}
@@ -197,19 +192,21 @@ export default function Money() {
 
       {isNow && s?.notes?.length ? (
         <Card>
-          <Label>From Magnus</Label>
+          <Row gap={8}><MagnusMark size={18} /><Label>From Magnus</Label></Row>
           {s.notes.map((n, i) => <Body key={i}>{n}</Body>)}
         </Card>
       ) : null}
 
       {isNow ? (
-        <Row gap={12}>
+        <Row gap={12} style={{ alignItems: "stretch" }}>
           <Card style={{ flex: 1 }}>
+            <Icon name="key" size={22} color={t.muted} />
             <Label>To exist</Label>
-            <H3 style={{ fontFamily: font.mono }}>{s?.floor ? rupees(s.floor) : "—"}</H3>
+            <H3 style={tabular}>{s?.floor ? rupees(s.floor) : "—"}</H3>
             <Muted>Rent, bills, food, health. What a month needs.</Muted>
           </Card>
           <Card style={{ flex: 1 }}>
+            <Icon name="calendar-dots" size={22} color={t.muted} />
             <Label>Coming up</Label>
             {s?.upcoming?.length ? s.upcoming.slice(0, 3).map((u) => (
               <Muted key={u.merchant + u.on}>{u.merchant} · {u.on.slice(8, 10)}/{u.on.slice(5, 7)} · {rupees(u.amount)}</Muted>
@@ -219,7 +216,8 @@ export default function Money() {
       ) : null}
 
       {!gmailOn ? (
-        <Card edge={gold}>
+        <Card>
+          <Icon name="envelope-simple" size={26} />
           <Body>Connect Gmail and Magnus also reads bank and card alert emails, so you don't have to log every payment. It keeps the amount, place and date, and never sends mail.</Body>
           <Button small title="Allow Gmail" onPress={() => void askGoogle("gmail").then((ok) => { setGmailOn(ok); if (ok) void sync(); })} />
         </Card>
@@ -227,23 +225,23 @@ export default function Money() {
 
       <Row style={{ justifyContent: "space-between", marginTop: 8 }}>
         <H3>{filter === "all" ? "All spends" : filter === "unusual" ? "Unusual" : filter === "unknown" ? "Unknown" : CATEGORY_META[filter]?.label ?? "Spends"}</H3>
-        {gmailOn && isNow ? <Button small kind="ghost" title="Check Gmail" busy={syncing} onPress={() => void sync()} /> : null}
+        {gmailOn && isNow ? <Button small kind="ghost" icon="arrow-clockwise" title="Check Gmail" busy={syncing} onPress={() => void sync()} /> : null}
       </Row>
       {progress ? <Muted>{progress} It keeps going if you leave the app.</Muted> : null}
       <Field value={query} onChangeText={setQuery} placeholder="Search payee or note" />
       <Row style={{ flexWrap: "wrap" }}>
-        <Chip label="Newest" selected={sort === "new"} onPress={() => setSort("new")} />
-        <Chip label="Biggest" selected={sort === "big"} onPress={() => setSort("big")} />
+        <Chip icon="sort-ascending" label="Newest" selected={sort === "new"} onPress={() => setSort("new")} />
+        <Chip icon="chart-bar" label="Biggest" selected={sort === "big"} onPress={() => setSort("big")} />
         {filter !== "all" ? <Chip label="Show all" onPress={() => setFilter("all")} /> : null}
       </Row>
       {list.length ? list.slice(0, shown).map((r) => (
         <SpendRow key={r.id} s={r} onPress={() => router.push(`/spend/${r.id}`)}
-          right={ins?.flags[r.id] ? <Muted style={{ color: t.critical }}>{ins.flags[r.id] === "big" ? "Big spend" : ins.flags[r.id]}</Muted> : undefined} />
-      )) : <Muted>{mon.data ? (query || filter !== "all" ? "Nothing matches." : "Nothing yet. Tell Magnus “450 chai with team” or tap + Log.") : "Loading…"}</Muted>}
+          right={ins?.flags[r.id] ? <Muted style={{ color: t.ink }}>{ins.flags[r.id] === "big" ? "Big spend" : ins.flags[r.id]}</Muted> : undefined} />
+      )) : <Muted>{mon.data ? (query || filter !== "all" ? "Nothing matches." : "Nothing yet. Tell Magnus “450 chai with team” or tap Log.") : "Loading…"}</Muted>}
       {list.length > shown ? <Button kind="ghost" title={`Show ${Math.min(30, list.length - shown)} more`} onPress={() => setShown(shown + 30)} /> : null}
 
-      {month < thisMonth() ? <Button kind="secondary" title={`Read ${monthLabel(month).split(" ")[0]}'s letter`} onPress={() => router.push(`/letter?month=${month}`)} />
-        : <Button kind="secondary" title="Last month's letter" onPress={() => router.push("/letter")} />}
+      {month < thisMonth() ? <Button kind="secondary" icon="envelope-simple" title={`Read ${monthLabel(month).split(" ")[0]}'s letter`} onPress={() => router.push(`/letter?month=${month}`)} />
+        : <Button kind="secondary" icon="envelope-simple" title="Last month's letter" onPress={() => router.push("/letter")} />}
 
       <LogSpendSheet visible={logging} onClose={() => setLogging(false)} onDone={(r) => {
         setLogging(false);
@@ -258,12 +256,12 @@ function MonthStrip({ trend, month, usual, onPick }: { trend: { month: string; s
   const t = useTheme();
   const max = Math.max(1, usual ?? 0, ...trend.map((x) => x.spent));
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8, height: 64 }}>
+    <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8, height: 84 }}>
       {trend.map((x) => (
         <Pressable key={x.month} onPress={() => onPick(x.month)} accessibilityLabel={`${monthLabel(x.month)}: ${rupees(x.spent)}`}
           style={{ flex: 1, alignItems: "center", gap: 4, height: "100%", justifyContent: "flex-end" }}>
-          <View style={{ width: "60%", height: Math.max(2, (x.spent / max) * 44), borderRadius: 3, backgroundColor: x.month === month ? t.pillar.wealth : t.line }} />
-          <Text style={{ fontFamily: font.body, fontSize: 11, color: x.month === month ? t.ink : t.muted }}>{monthLabel(x.month, true).slice(0, 3)}</Text>
+          <View style={{ width: "78%", height: Math.max(2, (x.spent / max) * 58), borderRadius: 6, backgroundColor: x.month === month ? t.dye.wealth : t.raised }} />
+          <Text style={{ fontFamily: font.body, fontSize: 13, color: x.month === month ? t.ink : t.muted }}>{monthLabel(x.month, true).slice(0, 3)}</Text>
         </Pressable>
       ))}
     </View>
@@ -275,18 +273,24 @@ function CategoryBar({ category, amount, max, usual, selected, onPress }: {
 }) {
   const t = useTheme();
   const meta = CATEGORY_META[category] ?? CATEGORY_META.other;
-  // ▲/▼ against the usual for this category, only when the gap is worth noticing.
+  // Against the usual for this category, only when the gap is worth noticing.
   const diff = usual ? (amount - usual) / usual : null;
-  const delta = diff != null && Math.abs(diff) >= 0.2 && Math.abs(amount - (usual ?? 0)) >= 500
-    ? `${diff > 0 ? "▲" : "▼"}${Math.round(Math.abs(diff) * 100)}%` : null;
+  const delta = diff != null && Math.abs(diff) >= 0.2 && Math.abs(amount - (usual ?? 0)) >= 500 ? Math.round(Math.abs(diff) * 100) : null;
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected }} style={{ gap: 4, opacity: 1 }}>
-      <Row style={{ justifyContent: "space-between" }}>
-        <Body style={{ color: selected ? t.pillar.wealth : t.ink }}>{meta.label}{delta ? <Text style={{ color: diff! > 0 ? t.critical : t.pillar.health, fontSize: 13 }}>  {delta}</Text> : null}</Body>
-        <Text style={{ fontFamily: font.mono, fontSize: 14, color: t.ink }}>{rupees(amount)}</Text>
-      </Row>
-      <View style={{ height: 6, borderRadius: 3, backgroundColor: t.sunk, overflow: "hidden" }}>
-        <View style={{ width: `${(amount / max) * 100}%`, height: 6, backgroundColor: t.pillar.wealth, opacity: selected ? 1 : 0.8 }} />
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected }} 
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, padding: 6, margin: -6, borderRadius: 16, backgroundColor: selected ? t.raised : pressed ? t.sunk : "transparent" })}>
+      <CategoryIcon category={category} />
+      <View style={{ flex: 1, gap: 6 }}>
+        <Row style={{ justifyContent: "space-between" }}>
+          <Row gap={6}>
+            <Body>{meta.label}</Body>
+            {delta ? <><Icon name={diff! > 0 ? "arrow-up" : "arrow-down"} size={13} color={diff! > 0 ? t.critical : t.muted} /><Muted accessibilityLabel={`${delta}% ${diff! > 0 ? "more" : "less"} than usual`}>{delta}%</Muted></> : null}
+          </Row>
+          <Mono color={t.ink}>{rupees(amount)}</Mono>
+        </Row>
+        <View style={{ height: 8, borderRadius: 4, backgroundColor: t.sunk, overflow: "hidden" }}>
+          <View style={{ width: `${(amount / max) * 100}%`, height: 8, borderRadius: 4, backgroundColor: t.dye.wealth }} />
+        </View>
       </View>
     </Pressable>
   );

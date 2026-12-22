@@ -1,9 +1,9 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import { Alert, Pressable, View } from "react-native";
+import { Icon } from "../../components/Icon";
 import { CardPicture, friendlyError, pickPicture, Stamp } from "../../components/BoardBits";
-import { Body, Button, Card, Chip, Field, H1, H3, Label, Mono, Muted, ProgressBar, Row, Screen, Sheet } from "../../components/ui";
+import { Body, Button, Card, Chip, Field, H1, H3, Label, Mono, Muted, Notice, ProgressBar, Row, Screen, Sheet } from "../../components/ui";
 import { boardApi, planLine, PillarFullError, type BoardCard } from "../../lib/board";
 import { useCached } from "../../lib/hooks";
 import { journal } from "../../lib/journal";
@@ -48,8 +48,8 @@ export default function CardDetail() {
 
   const header = (
     <Row style={{ paddingHorizontal: 16, paddingVertical: 8, justifyContent: "space-between" }}>
-      <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
-      {card ? <Pressable onPress={() => setMenu(true)} hitSlop={12} accessibilityLabel="Card menu"><Feather name="more-vertical" size={22} color={t.ink} /></Pressable> : null}
+      <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Icon name="arrow-left" size={24} color={t.ink} /></Pressable>
+      {card ? <Pressable onPress={() => setMenu(true)} hitSlop={12} accessibilityLabel="Card menu"><Icon name="dots-three-vertical" size={22} color={t.ink} /></Pressable> : null}
     </Row>
   );
 
@@ -91,16 +91,13 @@ export default function CardDetail() {
       ) : null}
 
       {card.goalDone ? (
-        <Card edge={t.action}>
+        <Card>
           <Body>The goal is done. Move this to Came true?</Body>
           <Button title="It came true" onPress={() => setCameTrue(true)} />
         </Card>
       ) : null}
       {card.overdue ? (
-        <Card edge={t.critical} onPress={() => setOverdue(true)}>
-          <Body>The date passed. What now?</Body>
-          <Muted>Push the date, change the plan, or let it go.</Muted>
-        </Card>
+        <Notice icon="calendar-dots" alarm title="The date passed. What now?" line="Push the date, change the plan, or let it go." onPress={() => setOverdue(true)} />
       ) : null}
 
       {line ? (

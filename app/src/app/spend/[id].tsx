@@ -1,9 +1,9 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useState } from "react";
 import { Alert, Pressable, RefreshControl, View } from "react-native";
+import { Icon } from "../../components/Icon";
 import { CategoryIcon, LinkText } from "../../components/SpendBits";
-import { Big, Body, Button, Card, Chip, Divider, Field, H2, Label, Muted, Row, Screen } from "../../components/ui";
+import { BackBar, Big, Body, Button, Card, Chip, Divider, Field, H2, Label, Muted, Row, Screen } from "../../components/ui";
 import { useCached } from "../../lib/hooks";
 import {
   CATEGORY_META, clock, ESSENTIAL, PAID_LABEL, PAID_VIA, SOURCE_LABEL, SPEND_CATEGORIES, rupees, shortDate, spendsApi,
@@ -84,7 +84,7 @@ export default function SpendScreen() {
 
   if (!s) {
     return (
-      <Screen header={<Back />}>
+      <Screen header={<BackBar />}>
         <Muted>{error ?? (loading ? "Loading…" : "Not found.")}</Muted>
       </Screen>
     );
@@ -93,7 +93,7 @@ export default function SpendScreen() {
   const gone = !!s.deleted_at;
 
   return (
-    <Screen header={<Back />} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
+    <Screen header={<BackBar />} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
       <Row gap={12}>
         <CategoryIcon category={s.category} size={22} />
         <View style={{ flex: 1 }}>
@@ -101,7 +101,7 @@ export default function SpendScreen() {
           <Muted>{shortDate(s.spent_at)}{s.time_precision === "exact" ? ` · ${new Date(s.spent_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}{s.bank ? ` · ${s.bank}` : ""}{s.account ? ` ••${s.account}` : ""}{s.paid_via ? ` · ${PAID_LABEL[s.paid_via]}` : ""}</Muted>
         </View>
       </Row>
-      <Big color={s.direction === "credit" ? t.pillar.health : t.pillar.wealth} style={{ textDecorationLine: gone || s.status === "void" ? "line-through" : "none" }}>
+      <Big style={{ textDecorationLine: gone || s.status === "void" ? "line-through" : "none" }}>
         {s.direction === "credit" ? "+" : ""}{rupees(s.amount)}
       </Big>
       {s.my_share != null ? <Muted>Your share {rupees(s.my_share)}{s.split_with ? ` · split with ${s.split_with}` : ""}{s.settled_at ? " · settled" : ""}</Muted> : null}
@@ -110,7 +110,7 @@ export default function SpendScreen() {
       {s.status === "void" ? <Muted>Reversed by the bank. It no longer counts.</Muted> : null}
 
       {note ? (
-        <Card edge={t.pillar.wealth}>
+        <Card>
           <Body>{note.text}</Body>
           <Row gap={16}>
             {note.undo ? <LinkText label="Undo" onPress={() => { const u = note.undo!; setNote(null); void u().then(refresh).catch((e) => Alert.alert("Undo failed", String(e))); }} /> : null}
@@ -120,7 +120,7 @@ export default function SpendScreen() {
       ) : null}
 
       {s.status === "possible_duplicate" && data.duplicateOf ? (
-        <Card edge={t.pillar.wealth}>
+        <Card>
           <Body>Is this the same payment as {rupees(data.duplicateOf.amount)}{data.duplicateOf.merchant ? ` at ${data.duplicateOf.merchant}` : ""} on {shortDate(data.duplicateOf.spent_at)}?</Body>
           <Row gap={8}>
             <Button small title="Same, count once" busy={busy} onPress={() => void run("Joined. Counted once.", () => spendsApi.merge(s.id, data.duplicateOf!.id))} />
@@ -137,8 +137,8 @@ export default function SpendScreen() {
           onPick={pickCategory} onAlways={setAlwaysOn} />
         <Label>Is it a need?</Label>
         <Row style={{ flexWrap: "wrap" }}>
-          <Chip label="Need" selected={essential} onPress={() => save({ essential: true }, "Counted in what a month needs.")} />
-          <Chip label="Want" selected={!essential} onPress={() => save({ essential: false }, "Counted as a want.")} />
+          <Chip icon="anchor-simple" label="Need" selected={essential} onPress={() => save({ essential: true }, "Counted in what a month needs.")} />
+          <Chip icon="gift" label="Want" selected={!essential} onPress={() => save({ essential: false }, "Counted as a want.")} />
         </Row>
         <Label>Paid by</Label>
         <Row style={{ flexWrap: "wrap" }}>
@@ -174,17 +174,8 @@ export default function SpendScreen() {
 
       {gone
         ? <Button kind="secondary" title="Bring it back" busy={busy} onPress={() => void run("Back in your spends.", () => spendsApi.restore(s.id), () => spendsApi.remove(s.id))} />
-        : <Button kind="ghost" title="Not a spend, remove it" busy={busy} onPress={() => void run(`Removed ${rupees(s.amount)}.`, () => spendsApi.remove(s.id), () => spendsApi.restore(s.id))} />}
+        : <Button kind="ghost" icon="trash" title="Not a spend, remove it" busy={busy} onPress={() => void run(`Removed ${rupees(s.amount)}.`, () => spendsApi.remove(s.id), () => spendsApi.restore(s.id))} />}
     </Screen>
-  );
-}
-
-function Back() {
-  const t = useTheme();
-  return (
-    <Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
-      <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
-    </Row>
   );
 }
 
@@ -223,13 +214,13 @@ function CategoryPicker({ s, busy, always, onPick, onAlways }: {
   return (
     <View style={{ gap: 8 }}>
       <Row style={{ flexWrap: "wrap" }}>
-        {SPEND_CATEGORIES.map((c) => <Chip key={c} label={CATEGORY_META[c].label} selected={s.category === c}
+        {SPEND_CATEGORIES.map((c) => <Chip key={c} icon={CATEGORY_META[c].icon} label={CATEGORY_META[c].label} selected={s.category === c}
           onPress={() => { if (c !== s.category && !busy) onPick(c); }} />)}
       </Row>
       {always !== null && s.merchant ? (
-        <View style={{ gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: always ? t.action : t.line, backgroundColor: t.surface }}>
+        <View style={{ gap: 8, padding: 12, borderRadius: 12, backgroundColor: t.sunk }}>
           <Row gap={8} style={{ alignItems: "center" }}>
-            <Feather name={always ? "check-circle" : "circle"} size={18} color={always ? t.action : t.muted} />
+            <Icon name={always ? "check-circle" : "circle"} size={22} color={always ? t.ink : t.muted} />
             <Body style={{ flex: 1 }}>
               {always ? `Every spend at ${s.merchant} goes to ${CATEGORY_META[s.category].label}` : `Only this spend moved to ${CATEGORY_META[s.category].label}`}
             </Body>

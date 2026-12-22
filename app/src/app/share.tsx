@@ -1,16 +1,17 @@
-import Feather from "@expo/vector-icons/Feather";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Button, Chip, Label, Muted, Row } from "../components/ui";
+import { Icon } from "../components/Icon";
+import { Button, Chip, H2, Label, Muted, Row } from "../components/ui";
 import { api, type ShareListChip, type SharePreview } from "../lib/api";
 import { useDictation } from "../lib/dictation";
 import { knownLists } from "../lib/lists";
 import { takePendingShare, type PendingShare } from "../lib/pendingShare";
 import { capture } from "../lib/sync";
+import { listIcon } from "../lib/icons/pick";
 import { font, useTheme } from "../lib/theme";
 
 /** Offline or before the server answers: the lists this phone knows, in the order links usually go. */
@@ -23,8 +24,6 @@ function offlineChips(): ShareListChip[] {
     : OFFLINE_ORDER.map((slug) => ({ slug, name: slug[0]!.toUpperCase() + slug.slice(1), icon: null, count: 0 }));
   return chips.sort((a, b) => rank(a.slug) - rank(b.slug));
 }
-
-const chipLabel = (l: ShareListChip) => `${l.icon ? `${l.icon} ` : ""}${l.name}`;
 
 /**
  * Share to LifeOS: a link, text or photo from any app. The server reads what the link is (title,
@@ -103,13 +102,13 @@ export default function Share() {
 
   return (
     <View style={{ flex: 1, justifyContent: "flex-end" }}>
-      <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.35)" }} onPress={() => router.back()} accessibilityLabel="Close" />
+      <Pressable style={{ flex: 1, backgroundColor: t.scrim }} onPress={() => router.back()} accessibilityLabel="Close" />
       <View style={{ backgroundColor: t.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: "90%" }}>
         <KeyboardAwareScrollView bottomOffset={16} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, paddingBottom: insets.bottom + 20, gap: 14 }}>
-          <Label>Save to LifeOS</Label>
+          <H2>Save to LifeOS</H2>
 
           {/* What was shared */}
-          <View style={{ flexDirection: "row", gap: 12, backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.line, padding: 12 }}>
+          <View style={{ flexDirection: "row", gap: 12, backgroundColor: t.surface, borderRadius: 16, borderWidth: t.dark ? 0 : 1, borderColor: t.line, padding: 12 }}>
             {image ? <Image source={{ uri: image }} style={{ width: 64, height: 64, borderRadius: 10, backgroundColor: t.sunk }} contentFit="cover" /> : null}
             <View style={{ flex: 1, gap: 4 }}>
               {data === undefined ? (
@@ -120,7 +119,7 @@ export default function Share() {
               {preview?.caption && preview.caption !== preview.title ? (
                 <Text numberOfLines={2} style={{ fontFamily: font.body, fontSize: 13, color: t.muted }}>{preview.caption}</Text>
               ) : null}
-              <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 12, color: t.muted }}>
+              <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 13, color: t.muted }}>
                 {[preview?.site ?? share.app, preview?.author].filter(Boolean).join(" · ")}
               </Text>
             </View>
@@ -134,12 +133,12 @@ export default function Share() {
           ) : null}
 
           {/* Where it goes */}
-          <Muted>Add to</Muted>
+          <Label>Add to</Label>
           <Row style={{ flexWrap: "wrap" }}>
-            {chips.top.map((l) => <Chip key={l.slug} label={chipLabel(l)} selected={list === l.slug} onPress={() => pick(l.slug)} />)}
-            {more ? chips.rest.map((l) => <Chip key={l.slug} label={chipLabel(l)} selected={list === l.slug} onPress={() => pick(l.slug)} />) : null}
+            {chips.top.map((l) => <Chip key={l.slug} icon={listIcon(l.slug, l.name, l.icon)} label={l.name} selected={list === l.slug} onPress={() => pick(l.slug)} />)}
+            {more ? chips.rest.map((l) => <Chip key={l.slug} icon={listIcon(l.slug, l.name, l.icon)} label={l.name} selected={list === l.slug} onPress={() => pick(l.slug)} />) : null}
             {!more && chips.rest.length ? <Chip label="More…" onPress={() => setMore(true)} /> : null}
-            <Chip label="✨ Magnus decides" selected={list === null} onPress={() => { setTouched(true); setList(null); }} />
+            <Chip icon="magnus" label="Magnus decides" selected={list === null} onPress={() => { setTouched(true); setList(null); }} />
           </Row>
           {data?.guess && list === data.guess && !touched ? <Muted>Best guess from the link. Tap another list to change it.</Muted> : null}
 
@@ -164,10 +163,10 @@ export default function Share() {
                 backgroundColor: dict.listening ? t.critical : t.action, opacity: pressed ? 0.8 : 1,
               })}
             >
-              <Feather name={dict.listening ? "square" : "mic"} size={22} color={dict.listening ? "#FFFFFF" : t.actionInk} />
+              <Icon name={dict.listening ? "stop" : "microphone"} size={22} color={dict.listening ? t.onCritical : t.actionInk} />
             </Pressable>
           </View>
-          {dict.listening ? <Muted>Listening… tap ■ when you're done.</Muted> : null}
+          {dict.listening ? <Muted>Listening… tap stop when you're done.</Muted> : null}
           {dict.error ? <Muted>{dict.error.message}</Muted> : null}
 
           {error ? <Muted color={t.critical}>{error}</Muted> : null}

@@ -1,17 +1,19 @@
-import Feather from "@expo/vector-icons/Feather";
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
+import Svg, { Circle } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Body, Button, Chip, H2, Label, Muted, PillarDot, Row } from "../components/ui";
+import { Icon } from "../components/Icon";
+import { itemIcon } from "../components/ItemRow";
+import { Body, Button, Chip, H2, IconButton, Label, Muted, Row } from "../components/ui";
 import { emit } from "../lib/bus";
 import { cachedItem, cachedItems, getKv, setKv } from "../lib/db";
 import { useNow } from "../lib/hooks";
 import { mmss, nextRound, POMODORO, type RoundKind } from "../lib/logic";
 import { cancelFocusBell, scheduleFocusBell } from "../lib/notify";
 import { call, newId } from "../lib/sync";
-import { font, useTheme, type Pillar } from "../lib/theme";
+import { font, tabular, useTheme, type Pillar } from "../lib/theme";
 
 interface Round { clientId: string; kind: RoundKind; minutes: number; startedAt: string; itemId: string | null; title: string | null; pillar: Pillar | null; focusDone: number }
 const KEY = "pomodoro";
@@ -23,6 +25,22 @@ async function logRound(r: Round, completed: boolean) {
     plannedMinutes: r.minutes, actualMinutes: Math.round(actual * 10) / 10, completed,
   } });
   emit("week");
+}
+
+const DIAL = 280;
+const BAND = 22;
+
+/** The time left, as a band of the task's dye that shortens towards the top. */
+function Dial({ left, color, track }: { left: number; color: string; track: string }) {
+  const r = (DIAL - BAND) / 2;
+  const around = 2 * Math.PI * r;
+  const c = DIAL / 2;
+  return (
+    <Svg width={DIAL} height={DIAL} style={{ position: "absolute" }}>
+      <Circle cx={c} cy={c} r={r} stroke={track} strokeWidth={BAND} fill="none" />
+      {left > 0 ? <Circle cx={c} cy={c} r={r} stroke={color} strokeWidth={BAND} fill="none" strokeDasharray={`${around * left} ${around}`} transform={`rotate(-90 ${c} ${c})`} /> : null}
+    </Svg>
+  );
 }
 
 /** Pomodoro: 25 focus / 5 break, a long 15 after every 4th round. Survives closing the app; the bell is a notification. */
@@ -65,26 +83,37 @@ export default function Focus() {
   }
 
   const isBreak = round?.kind !== "focus" && !!round;
-  const color = isBreak ? t.pillar.joy : picked?.pillar ? t.pillar[picked.pillar] : t.ink;
+  const color = isBreak ? t.dye.joy : picked?.pillar ? t.dye[picked.pillar] : t.ink;
   const progress = round ? 1 - left / (round.minutes * 60) : 0;
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top + 8, paddingBottom: insets.bottom + 16, paddingHorizontal: 20, gap: 16 }}>
       <Row style={{ justifyContent: "space-between" }}>
-        <Label>{round ? (round.kind === "focus" ? `Round ${round.focusDone + 1}` : round.kind === "long_break" ? "Long break" : "Short break") : "Pomodoro"}</Label>
-        <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Close"><Feather name="x" size={24} color={t.ink} /></Pressable>
+        <Row gap={10}><Icon name={isBreak ? "coffee" : "timer"} size={24} /><H2>{round ? (round.kind === "focus" ? `Round ${round.focusDone + 1}` : round.kind === "long_break" ? "Long break" : "Short break") : "Pomodoro"}</H2></Row>
+        <IconButton icon="x" label="Close" size={24} onPress={() => router.back()} style={{ marginRight: -10 }} />
       </Row>
 
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 16 }}>
-        <View style={{ width: 260, height: 260, borderRadius: 130, borderWidth: 10, borderColor: t.sunk, alignItems: "center", justifyContent: "center" }}>
-          <View style={{ position: "absolute", bottom: -10, left: -10, right: -10, height: 280 * progress, borderBottomLeftRadius: 140, borderBottomRightRadius: 140, backgroundColor: color + "18" }} />
-          <Text style={{ fontFamily: font.mono, fontSize: 64, color: t.ink }}>{mmss(left)}</Text>
-          <Muted>{finished ? (round!.kind === "focus" ? "Round done" : "Break over") : isBreak ? "Stand up, water, look far" : round ? "Focus" : "25 minutes"}</Muted>
+        <View style={{ width: DIAL, height: DIAL, alignItems: "center", justifyContent: "center" }}>
+          <Dial left={round ? 1 - progress : 1} color={color} track={t.raised} />
+          {picked?.pillar && !isBreak ? <Icon name={picked.pillar} size={34} color={t.pillar[picked.pillar]} /> : <Icon name={isBreak ? "coffee" : "timer"} size={34} color={t.muted} />}
+          <Text style={{ fontFamily: font.headingBold, fontSize: 60, lineHeight: 72, letterSpacing: -1, color: t.ink, ...tabular }}>{mmss(left)}</Text>
+          <Muted style={{ fontSize: 16 }}>{finished ? (round!.kind === "focus" ? "Round done" : "Break over") : isBreak ? "Stand up, water, look far" : round ? "Focus" : "25 minutes"}</Muted>
         </View>
         {picked ? (
-          <Row><PillarDot pillar={picked.pillar} /><H2 numberOfLines={2} style={{ textAlign: "center" }}>{picked.title}</H2></Row>
+          <H2 numberOfLines={2} style={{ textAlign: "center" }}>{picked.title}</H2>
         ) : <Body style={{ color: t.muted }}>No task picked. Just focus.</Body>}
-        {round ? <Muted>{round.focusDone} round{round.focusDone === 1 ? "" : "s"} done · long break after {POMODORO.roundsBeforeLong}</Muted> : null}
+        {round ? (
+          <Row gap={8} style={{ marginTop: 4 }}>
+            <View accessible accessibilityLabel={`${round.focusDone} rounds done. Long break after ${POMODORO.roundsBeforeLong}`} style={{ flexDirection: "row", gap: 6 }}>
+              {Array.from({ length: POMODORO.roundsBeforeLong }, (_, i) => {
+                const filled = i < (round.focusDone && round.focusDone % POMODORO.roundsBeforeLong === 0 && isBreak ? POMODORO.roundsBeforeLong : round.focusDone % POMODORO.roundsBeforeLong);
+                return <Icon key={i} name={filled ? "check-circle" : "circle"} size={20} color={filled ? t.ink : t.muted} />;
+              })}
+            </View>
+            <Muted>then a long break</Muted>
+          </Row>
+        ) : null}
       </View>
 
       {!round ? (
@@ -94,11 +123,11 @@ export default function Focus() {
               <Label>Work on</Label>
               <Row style={{ flexWrap: "wrap" }}>
                 <Chip label="Nothing specific" selected={!pickedId} onPress={() => setPickedId(null)} />
-                {candidates.map((c) => <Chip key={c.id} label={c.title.length > 28 ? c.title.slice(0, 27) + "…" : c.title} selected={pickedId === c.id} onPress={() => setPickedId(c.id)} />)}
+                {candidates.map((c) => <Chip key={c.id} label={c.title.length > 28 ? c.title.slice(0, 27) + "…" : c.title} icon={itemIcon(c)} selected={pickedId === c.id} onPress={() => setPickedId(c.id)} />)}
               </Row>
             </>
           ) : null}
-          <Button title="Start 25 minutes" onPress={() => begin("focus", POMODORO.focus, 0)} />
+          <Button icon="play" title="Start 25 minutes" onPress={() => begin("focus", POMODORO.focus, 0)} />
         </View>
       ) : finished ? (
         <Row gap={8}>

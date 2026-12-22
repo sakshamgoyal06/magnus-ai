@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
+import { listIcon } from "../lib/icons/pick";
+import { Tile } from "./Icon";
 import { api } from "../lib/api";
 import { setKv } from "../lib/db";
 import { scheduleRhythm } from "../lib/notify";
 import { font, PILLAR_LABEL, PILLARS, useTheme, type Pillar } from "../lib/theme";
 import { LIST_META, LISTS, type DayTimes, type Goal, type ProfileTopic, type Season } from "../lib/types";
 import { AboutFields, draftsFrom, emptyNote, notesFrom, PillarFields, type NoteDraft } from "./ProfileFields";
-import { Body, Button, Card, Chip, Field, H1, H3, Label, Muted, PillarDot, Row } from "./ui";
+import { Body, Button, Card, Chip, Field, H1, H3, IconButton, Label, Muted, PillarMark, Row } from "./ui";
 
 type StepKey = "about" | "north" | "order" | Pillar | "nonneg" | "tank" | "day" | "check";
 const STEP_LABEL: Record<StepKey, string> = {
@@ -112,7 +114,7 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
   return (
     <View style={{ gap: 16 }}>
       <Row gap={4}>
-        {STEPS.map((_, i) => <View key={i} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= step ? t.ink : t.line }} />)}
+        {STEPS.map((_, i) => <View key={i} style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: i <= step ? t.ink : t.line }} />)}
       </Row>
       <Label>Step {step + 1} of {STEPS.length} · {STEP_LABEL[key]}</Label>
 
@@ -137,15 +139,16 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
           <H1>Which pillar leads?</H1>
           <Muted>Put the one that matters most this season on top. Ties go to the higher pillar.</Muted>
           {d.order.map((p, i) => (
-            <Card key={p} edge={t.pillar[p]}>
-              <Row>
-                <Text style={{ fontFamily: font.headingBold, fontSize: 22, color: t.muted, width: 28 }}>{i + 1}</Text>
+            <Card key={p}>
+              <Row gap={12}>
+                <Tile name={p} pillar={p} kind="solid" size={44} />
+                <Text style={{ fontFamily: font.headingBold, fontSize: 22, lineHeight: 28, color: t.muted, width: 20 }}>{i + 1}</Text>
                 <View style={{ flex: 1 }}>
                   <H3>{PILLAR_LABEL[p]}</H3>
                   <Muted>{PILLAR_HINT[p]}</Muted>
                 </View>
-                <Pressable onPress={() => move(i, -1)} hitSlop={8} accessibilityLabel={`Move ${p} up`} style={{ padding: 6 }}><Text style={{ fontSize: 18, color: i ? t.ink : t.line }}>▲</Text></Pressable>
-                <Pressable onPress={() => move(i, 1)} hitSlop={8} accessibilityLabel={`Move ${p} down`} style={{ padding: 6 }}><Text style={{ fontSize: 18, color: i < 3 ? t.ink : t.line }}>▼</Text></Pressable>
+                <IconButton icon="caret-up" label={`Move ${PILLAR_LABEL[p]} up`} disabled={!i} onPress={() => move(i, -1)} style={{ width: 38 }} />
+                <IconButton icon="caret-down" label={`Move ${PILLAR_LABEL[p]} down`} disabled={i >= 3} onPress={() => move(i, 1)} style={{ width: 38 }} />
               </Row>
             </Card>
           ))}
@@ -154,9 +157,9 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
 
       {PILLARS.includes(key as Pillar) ? ((p: Pillar) => (
         <>
-          <Row><PillarDot pillar={p} size={10} /><H1>{PILLAR_LABEL[p]}</H1></Row>
+          <Row gap={14}><Tile name={p} pillar={p} kind="solid" size={52} /><H1>{PILLAR_LABEL[p]}</H1></Row>
           <Muted>{PILLAR_HINT[p]} Your one goal here for this season, and what Magnus should know. Leave anything blank.</Muted>
-          <Card edge={t.pillar[p]}>
+          <Card>
             <Field label="Your goal" value={d.focus[p].title} placeholder="The one goal" onChangeText={(v) => set("focus", { ...d.focus, [p]: { ...d.focus[p], title: v } })} />
             <Field label="How you'll know (optional)" value={d.focus[p].measure} placeholder="e.g. 10k under 55 min" onChangeText={(v) => set("focus", { ...d.focus, [p]: { ...d.focus[p], measure: v } })} />
             {others(p).length ? (
@@ -193,7 +196,7 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
           <Muted>Pick the lists you'll actually use. Free time suggestions lean on these.</Muted>
           <Row style={{ flexWrap: "wrap" }}>
             {LISTS.map((l) => (
-              <Chip key={l} label={LIST_META[l].label} selected={d.joy.includes(l)} color={t.pillar.joy}
+              <Chip key={l} icon={listIcon(l)} label={LIST_META[l].label} selected={d.joy.includes(l)} pillar="joy"
                 onPress={() => set("joy", d.joy.includes(l) ? d.joy.filter((x) => x !== l) : [...d.joy, l])} />
             ))}
           </Row>
@@ -223,7 +226,7 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
           <Card>
             <Label>Focus, in order</Label>
             {d.order.map((p) => (
-              <Row key={p}><PillarDot pillar={p} /><Body style={{ flex: 1 }}>{d.focus[p].title || `No ${PILLAR_LABEL[p]} focus`}</Body></Row>
+              <Row key={p} gap={12} style={{ minHeight: 34 }}><PillarMark pillar={p} size={24} /><Body style={{ flex: 1 }}>{d.focus[p].title || `No ${PILLAR_LABEL[p]} focus`}</Body></Row>
             ))}
           </Card>
           {d.nonNeg.some((n) => n.title) ? (
@@ -231,7 +234,7 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
           ) : null}
           <Card><Label>Day</Label><Body>Brief {d.day.brief} · Shutdown {d.day.shutdown}</Body></Card>
           {d.notes.about.know.trim() || PILLARS.some((p) => d.notes[p].now_text.trim() || d.notes[p].matters.trim()) ? (
-            <Card><Label>What Magnus knows</Label><Body>Your notes on you and each pillar. Edit them any time in Profile → What Magnus knows about you.</Body></Card>
+            <Card><Label>What Magnus knows</Label><Body>Your notes on you and each pillar. Edit them any time in Profile, under What Magnus knows about you.</Body></Card>
           ) : null}
           <Muted>You can change all of this from Settings. It comes back for a check in three months.</Muted>
         </>

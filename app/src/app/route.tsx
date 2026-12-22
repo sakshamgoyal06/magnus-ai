@@ -1,9 +1,9 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, Text, View } from "react-native";
 import { Map } from "../components/Map";
-import { Button, Card, Chip, H1, Muted, Row, Screen } from "../components/ui";
+import { Icon, type IconName } from "../components/Icon";
+import { BackBar, Button, Card, Chip, Empty, H1, H3, Mono, Muted, Row, Screen } from "../components/ui";
 import { todaysEvents } from "../lib/calendar";
 import { getKv, setKv } from "../lib/db";
 import { fixNow, planRoute } from "../lib/places";
@@ -11,7 +11,9 @@ import { decodePolyline, distanceText, fitCamera, hhmm } from "../lib/placeText"
 import { font, useTheme } from "../lib/theme";
 import type { DayRoute, TravelMode } from "../lib/types";
 
-const MODES: { mode: TravelMode; label: string }[] = [{ mode: "two_wheeler", label: "Bike" }, { mode: "drive", label: "Car" }, { mode: "walk", label: "Walk" }];
+const MODES: { mode: TravelMode; label: string; icon: IconName }[] = [
+  { mode: "two_wheeler", label: "Bike", icon: "motorcycle" }, { mode: "drive", label: "Car", icon: "car" }, { mode: "walk", label: "Walk", icon: "person-simple-walk" },
+];
 
 /**
  * Today's route: today's things with a place, and calendar events with an address, in an order that keeps
@@ -51,9 +53,9 @@ export default function RouteScreen() {
   const camera = fitCamera([...(origin ? [origin] : []), ...(route?.stops ?? [])]);
 
   return (
-    <Screen header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}>
+    <Screen header={<BackBar />}>
       <H1>Today's route</H1>
-      <Row gap={6}>{MODES.map((m) => <Chip key={m.mode} label={m.label} selected={mode === m.mode} onPress={() => pickMode(m.mode)} />)}</Row>
+      <Row gap={6}>{MODES.map((m) => <Chip key={m.mode} icon={m.icon} label={m.label} selected={mode === m.mode} onPress={() => pickMode(m.mode)} />)}</Row>
 
       {route ? (
         <Map
@@ -73,29 +75,32 @@ export default function RouteScreen() {
       {route && !busy ? (
         <>
           <Card>
-            <Text style={{ fontFamily: font.bodySemi, fontSize: 16, color: t.ink }}>
+            <H3>
               {route.stops.length} stop{route.stops.length > 1 ? "s" : ""} · {route.totalMin} min on the road · {route.totalKm} km
-            </Text>
+            </H3>
             {route.leaveBy ? <Muted>Leave by {hhmm(route.leaveBy)} to make {route.stops.find((s) => s.at)?.title ?? "the first fixed time"}.</Muted> : null}
             {route.estimated ? <Muted>Travel times are rough guesses: the map service isn't set up.</Muted> : null}
-            <Button title="Navigate in Google Maps" onPress={() => void Linking.openURL(route.navigateUrl)} />
+            <Button icon="navigation-arrow" title="Navigate in Google Maps" onPress={() => void Linking.openURL(route.navigateUrl)} />
             {route.stops.length > 10 ? <Muted>Google Maps takes 10 stops at a time; the rest stay listed here.</Muted> : null}
           </Card>
           {route.stops.map((s) => (
-            <Card key={s.key} edge={s.late ? t.critical : undefined}>
+            <Card key={s.key}>
               <Row>
-                <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: t.sunk, alignItems: "center", justifyContent: "center" }}>
+                <View style={{ width: 32, height: 32, borderRadius: 10, backgroundColor: t.raised, alignItems: "center", justifyContent: "center" }}>
                   <Text style={{ fontFamily: font.bodySemi, color: t.ink }}>{s.order}</Text>
                 </View>
                 <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={{ fontFamily: font.bodySemi, fontSize: 15, color: t.ink }} numberOfLines={1}>{s.title}</Text>
+                  <Text style={{ fontFamily: font.bodySemi, fontSize: 16, color: t.ink }} numberOfLines={1}>{s.title}</Text>
                   <Muted numberOfLines={1}>{s.placeName}</Muted>
                 </View>
-                <Muted>{hhmm(s.arriveAt)}</Muted>
+                <Mono color={s.late ? t.critical : undefined}>{hhmm(s.arriveAt)}</Mono>
               </Row>
               <Row style={{ justifyContent: "space-between" }}>
-                <Muted>{[`${s.travelMin} min`, distanceText(s.distanceM), s.at ? `at ${hhmm(s.at)}` : null, s.late ? "you'll be late" : null].filter(Boolean).join(" · ")}</Muted>
-                <Pressable onPress={() => toggleSkip(s.key)} hitSlop={8}><Text style={{ fontFamily: font.bodySemi, color: t.ink }}>Skip</Text></Pressable>
+                <Row gap={6} style={{ flex: 1 }}>
+                  {s.late ? <Icon name="warning-circle" size={16} color={t.critical} /> : null}
+                  <Muted style={{ flex: 1 }} color={s.late ? t.critical : undefined}>{[s.late ? "You'll be late" : null, `${s.travelMin} min`, distanceText(s.distanceM), s.at ? `at ${hhmm(s.at)}` : null].filter(Boolean).join(" · ")}</Muted>
+                </Row>
+                <Button small kind="secondary" icon="x" title="Skip" onPress={() => toggleSkip(s.key)} />
               </Row>
             </Card>
           ))}
@@ -103,10 +108,8 @@ export default function RouteScreen() {
       ) : null}
 
       {!route && !busy && !error ? (
-        <Card>
-          <Muted>Nothing with a place today. Give a to-do a place (open it and tap Place, or ask Magnus “which service center?”), or add an address to a calendar event.</Muted>
-          <Button small kind="secondary" title="Find a place" onPress={() => router.push("/place-pick")} />
-        </Card>
+        <Empty icon="path" title="Nothing with a place today" line="Open a to-do and tap Add a place, ask Magnus “which service center?”, or add an address to a calendar event."
+          action={<Button small kind="secondary" icon="magnifying-glass" title="Find a place" onPress={() => router.push("/place-pick")} />} />
       ) : null}
 
       {skip.length ? <Pressable onPress={() => { setSkip([]); void plan(mode, []); }}><Muted>{skip.length} skipped · Bring them back</Muted></Pressable> : null}

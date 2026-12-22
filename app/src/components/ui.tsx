@@ -1,44 +1,62 @@
+import { router } from "expo-router";
 import React from "react";
 import {
-  ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
   type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { font, radius, useTheme, type Pillar } from "../lib/theme";
+import { font, radius, tabular, tint, useTheme, type Pillar } from "../lib/theme";
+import { Icon, Tile, type IconName } from "./Icon";
 
 type TP = TextProps & { color?: string; style?: StyleProp<TextStyle> };
 
 export function H1({ color, style, ...p }: TP) {
   const t = useTheme();
-  return <Text {...p} style={[{ fontFamily: font.heading, fontSize: 28, lineHeight: 34, color: color ?? t.ink, letterSpacing: -0.4 }, style]} />;
+  return <Text {...p} style={[{ fontFamily: font.heading, fontSize: 28, lineHeight: 36, color: color ?? t.ink, letterSpacing: -0.3 }, style]} />;
 }
 export function H2({ color, style, ...p }: TP) {
   const t = useTheme();
-  return <Text {...p} style={[{ fontFamily: font.heading, fontSize: 20, lineHeight: 26, color: color ?? t.ink }, style]} />;
+  return <Text {...p} style={[{ fontFamily: font.heading, fontSize: 19, lineHeight: 26, color: color ?? t.ink }, style]} />;
 }
 export function H3({ color, style, ...p }: TP) {
   const t = useTheme();
-  return <Text {...p} style={[{ fontFamily: font.bodySemi, fontSize: 16, lineHeight: 22, color: color ?? t.ink }, style]} />;
+  return <Text {...p} style={[{ fontFamily: font.bodySemi, fontSize: 17, lineHeight: 23, color: color ?? t.ink }, style]} />;
 }
 export function Body({ color, style, ...p }: TP) {
   const t = useTheme();
-  return <Text {...p} style={[{ fontFamily: font.body, fontSize: 15, lineHeight: 21, color: color ?? t.ink }, style]} />;
+  return <Text {...p} style={[{ fontFamily: font.body, fontSize: 16, lineHeight: 23, color: color ?? t.ink }, style]} />;
 }
 export function Muted({ color, style, ...p }: TP) {
   const t = useTheme();
-  return <Text {...p} style={[{ fontFamily: font.body, fontSize: 13, lineHeight: 18, color: color ?? t.muted }, style]} />;
+  return <Text {...p} style={[{ fontFamily: font.body, fontSize: 14, lineHeight: 19, color: color ?? t.muted }, style]} />;
 }
+/** A small heading over a group. Plain sentence case: tracked capitals are harder to read and shout. */
 export function Label({ color, style, ...p }: TP) {
   const t = useTheme();
-  return <Text {...p} style={[{ fontFamily: font.bodySemi, fontSize: 11, letterSpacing: 0.9, textTransform: "uppercase", color: color ?? t.muted }, style]} />;
+  return <Text {...p} style={[{ fontFamily: font.bodySemi, fontSize: 14, lineHeight: 19, color: color ?? t.muted }, style]} />;
 }
+/** A section title with the thing it is about in front, so a long page can be scanned by shape. */
+export function Section({ icon, title, right }: { icon: IconName; title: string; right?: React.ReactNode }) {
+  const t = useTheme();
+  return <Row gap={10} style={{ marginTop: 8 }}><Icon name={icon} size={20} color={t.muted} /><H2 style={{ flex: 1 }}>{title}</H2>{right}</Row>;
+}
+/** A person, by the first letter of the name you use for them. */
+export function Initial({ name, size = 40 }: { name: string; size?: number }) {
+  const t = useTheme();
+  return (
+    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: t.raised, alignItems: "center", justifyContent: "center" }}>
+      <Text style={{ fontFamily: font.bodySemi, fontSize: size * 0.42, color: t.ink }}>{Array.from(name.trim())[0]?.toUpperCase() ?? "?"}</Text>
+    </View>
+  );
+}
+/** Times, counts and money: digits that line up. */
 export function Mono({ color, style, ...p }: TP) {
   const t = useTheme();
-  return <Text {...p} style={[{ fontFamily: font.mono, fontSize: 13, color: color ?? t.muted }, style]} />;
+  return <Text {...p} style={[{ fontFamily: font.mono, fontSize: 14, lineHeight: 19, color: color ?? t.muted, ...tabular }, style]} />;
 }
 export function Big({ color, style, ...p }: TP) {
   const t = useTheme();
-  return <Text {...p} style={[{ fontFamily: font.headingBold, fontSize: 44, lineHeight: 48, color: color ?? t.ink }, style]} />;
+  return <Text {...p} style={[{ fontFamily: font.headingBold, fontSize: 44, lineHeight: 52, color: color ?? t.ink, letterSpacing: -0.8, ...tabular }, style]} />;
 }
 
 export function Screen({ children, scroll = true, pad = true, header, footer, refreshControl, inTabs = false }: {
@@ -63,59 +81,153 @@ export function Screen({ children, scroll = true, pad = true, header, footer, re
   );
 }
 
-export function Card({ children, style, edge, onPress }: { children: React.ReactNode; style?: StyleProp<ViewStyle>; edge?: string; onPress?: () => void }) {
+/** The top of every screen you go into: back, and up to a couple of actions on the right. */
+export function BackBar({ right, onBack, label = "Back" }: { right?: React.ReactNode; onBack?: () => void; label?: string }) {
+  return (
+    <Row style={{ paddingHorizontal: 8, height: 48, justifyContent: "space-between" }}>
+      <IconButton icon="arrow-left" label={label} size={24} onPress={onBack ?? (() => router.back())} />
+      {right ? <Row gap={0}>{right}</Row> : null}
+    </Row>
+  );
+}
+
+/** A bare icon you can tap: 44px of target around it, always named for a screen reader. */
+export function IconButton({ icon, label, onPress, size = 22, color, disabled, style }: {
+  icon: IconName; label: string; onPress: () => void; size?: number; color?: string; disabled?: boolean; style?: StyleProp<ViewStyle>;
+}) {
   const t = useTheme();
-  const base: ViewStyle = {
-    backgroundColor: t.surface, borderRadius: radius, borderWidth: 1, borderColor: t.line, padding: 16, gap: 8,
-    ...(edge ? { borderLeftWidth: 3, borderLeftColor: edge } : null),
-  };
-  if (onPress) return <Pressable onPress={onPress} style={({ pressed }) => [base, pressed && { opacity: 0.85 }, style]}>{children}</Pressable>;
+  return (
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label}
+      style={({ pressed }) => [{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? t.sunk : "transparent", opacity: disabled ? 0.35 : 1 }, style]}>
+      <Icon name={icon} size={size} color={color ?? t.ink} />
+    </Pressable>
+  );
+}
+
+export function Card({ children, style, onPress }: { children: React.ReactNode; style?: StyleProp<ViewStyle>; onPress?: () => void }) {
+  const t = useTheme();
+  // On the dark ground the surface is enough to see a card; on white cotton it needs its hairline.
+  const base: ViewStyle = { backgroundColor: t.surface, borderRadius: radius, borderWidth: t.dark ? 0 : 1, borderColor: t.line, padding: 16, gap: 8 };
+  if (onPress) return <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => [base, pressed && { backgroundColor: t.sunk }, style]}>{children}</Pressable>;
   return <View style={[base, style]}>{children}</View>;
+}
+
+/** Something that wants you, once: an icon, what it is, and a caret when a tap goes somewhere. */
+export function Notice({ icon, pillar, title, line, onPress, right, alarm, children }: {
+  icon: IconName; pillar?: Pillar | null; title: string; line?: string | null; onPress?: () => void; right?: React.ReactNode; alarm?: boolean; children?: React.ReactNode;
+}) {
+  const t = useTheme();
+  return (
+    <Card onPress={onPress} style={{ paddingVertical: 14 }}>
+      <Row gap={14}>
+        <Tile name={icon} pillar={pillar} size={44} color={alarm ? t.critical : undefined} />
+        <View style={{ flex: 1 }}>
+          <H3>{title}</H3>
+          {line ? <Muted>{line}</Muted> : null}
+        </View>
+        {right ?? (onPress ? <Icon name="caret-right" size={18} color={t.muted} /> : null)}
+      </Row>
+      {children}
+    </Card>
+  );
+}
+
+/** One place you can go, in a card of them. */
+export function NavRow({ icon, pillar, label, line, onPress, right }: { icon: IconName; pillar?: Pillar | null; label: string; line?: string | null; onPress: () => void; right?: React.ReactNode }) {
+  const t = useTheme();
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 14, minHeight: 54, paddingVertical: 7, opacity: pressed ? 0.6 : 1 })}>
+      <Tile name={icon} pillar={pillar} size={38} />
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontFamily: font.bodyMedium, fontSize: 16, lineHeight: 22, color: t.ink }}>{label}</Text>
+        {line ? <Muted>{line}</Muted> : null}
+      </View>
+      {right ?? <Icon name="caret-right" size={16} color={t.muted} />}
+    </Pressable>
+  );
 }
 
 export function Row({ children, style, gap = 8 }: { children: React.ReactNode; style?: StyleProp<ViewStyle>; gap?: number }) {
   return <View style={[{ flexDirection: "row", alignItems: "center", gap }, style]}>{children}</View>;
 }
 
-export function PillarDot({ pillar, size = 8 }: { pillar: Pillar | null | undefined; size?: number }) {
+/** The pillar's printed stamp: leaf, coin, lamp or kite. Shape as well as colour, so it reads without the colour. */
+export function PillarMark({ pillar, size = 16 }: { pillar: Pillar | null | undefined; size?: number }) {
   const t = useTheme();
-  return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: pillar ? t.pillar[pillar] : t.line }} />;
+  if (!pillar) return <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}><View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: t.muted }} /></View>;
+  return <Icon name={pillar} size={size} color={t.pillar[pillar]} />;
 }
 
 export function Button({ title, onPress, kind = "primary", disabled, busy, small, icon, style }: {
   title: string; onPress?: PressableProps["onPress"]; kind?: "primary" | "secondary" | "ghost" | "danger";
-  disabled?: boolean; busy?: boolean; small?: boolean; icon?: string; style?: StyleProp<ViewStyle>;
+  disabled?: boolean; busy?: boolean; small?: boolean; icon?: IconName; style?: StyleProp<ViewStyle>;
 }) {
   const t = useTheme();
-  const bg = kind === "primary" ? t.action : kind === "secondary" ? t.sunk : kind === "danger" ? t.critical : "transparent";
-  const fg = kind === "primary" ? t.actionInk : kind === "danger" ? "#FFFFFF" : t.ink;
+  const bg = kind === "primary" ? t.action : kind === "secondary" ? t.raised : kind === "danger" ? t.critical : "transparent";
+  const fg = kind === "primary" ? t.actionInk : kind === "danger" ? t.onCritical : t.ink;
   return (
     <Pressable
       onPress={onPress} disabled={disabled || busy} accessibilityRole="button" accessibilityLabel={title}
       style={({ pressed }) => [{
-        backgroundColor: bg, borderRadius: small ? 12 : 14, paddingHorizontal: small ? 12 : 18,
-        minHeight: small ? 36 : 48, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6,
+        backgroundColor: bg, borderRadius: small ? 12 : 16, paddingHorizontal: small ? 14 : 20,
+        minHeight: small ? 38 : 52, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: small ? 6 : 10,
         opacity: disabled ? 0.45 : pressed ? 0.8 : 1, borderWidth: kind === "ghost" ? 1 : 0, borderColor: t.line,
       }, style]}
     >
       {busy ? <ActivityIndicator color={fg} /> : (
-        <Text style={{ fontFamily: font.bodySemi, fontSize: small ? 14 : 16, color: fg }}>{icon ? `${icon}  ` : ""}{title}</Text>
+        <>
+          {icon ? <Icon name={icon} size={small ? 16 : 20} color={fg} /> : null}
+          <Text style={{ fontFamily: font.bodySemi, fontSize: small ? 15 : 17, color: fg }}>{title}</Text>
+        </>
       )}
     </Pressable>
   );
 }
 
-export function Chip({ label, selected, onPress, color }: { label: string; selected?: boolean; onPress?: () => void; color?: string }) {
+/** A choice. With a pillar, the chosen one takes that dye; otherwise ink. */
+export function Chip({ label, selected, onPress, icon, pillar }: { label: string; selected?: boolean; onPress?: () => void; icon?: IconName; pillar?: Pillar }) {
   const t = useTheme();
+  const bg = selected ? (pillar ? t.dye[pillar] : t.action) : t.raised;
+  const fg = selected ? (pillar ? t.onDye : t.actionInk) : t.ink;
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected }}
-      style={{
-        paddingHorizontal: 12, minHeight: 34, borderRadius: 17, justifyContent: "center",
-        backgroundColor: selected ? (color ?? t.action) : t.surface, borderWidth: 1, borderColor: selected ? (color ?? t.action) : t.line,
-      }}>
-      <Text style={{ fontFamily: font.bodyMedium, fontSize: 14, color: selected ? (color ? "#FFFFFF" : t.actionInk) : t.ink }}>{label}</Text>
+      style={({ pressed }) => ({
+        paddingHorizontal: 14, minHeight: 38, borderRadius: 12, alignItems: "center", flexDirection: "row", gap: 7, backgroundColor: bg, opacity: pressed ? 0.8 : 1,
+      })}>
+      {icon ? <Icon name={icon} size={16} color={selected ? fg : pillar ? t.pillar[pillar] : t.muted} /> : null}
+      <Text style={{ fontFamily: font.bodyMedium, fontSize: 15, color: fg }}>{label}</Text>
     </Pressable>
   );
+}
+
+/** Equal taps side by side, icon over word: for a handful of answers to one thing. */
+export function TapRow({ taps, cols }: { taps: { icon: IconName; label: string; onPress: () => void; a11y?: string }[]; cols?: number }) {
+  const t = useTheme();
+  const n = cols ?? taps.length;
+  const rows = Array.from({ length: Math.ceil(taps.length / n) }, (_, r) => taps.slice(r * n, r * n + n));
+  return (
+    <View style={{ gap: 6 }}>
+      {rows.map((row, r) => (
+        <Row key={r} gap={6}>
+          {row.map((x) => (
+            <Pressable key={x.label} onPress={x.onPress} accessibilityRole="button" accessibilityLabel={x.a11y ?? x.label}
+              style={({ pressed }) => ({ flex: 1, minHeight: 56, borderRadius: 12, alignItems: "center", justifyContent: "center", gap: 3, backgroundColor: pressed ? t.raised : t.sunk })}>
+              <Icon name={x.icon} size={18} />
+              <Text numberOfLines={1} style={{ fontFamily: font.bodyMedium, fontSize: 13, color: t.ink }}>{x.label}</Text>
+            </Pressable>
+          ))}
+          {Array.from({ length: n - row.length }, (_, i) => <View key={i} style={{ flex: 1 }} />)}
+        </Row>
+      ))}
+    </View>
+  );
+}
+
+/** On is ink, off is cloth. Android's own switch comes in teal, which here would mean nothing. */
+export function Toggle(props: { value: boolean; onValueChange: (v: boolean) => void; label: string }) {
+  const t = useTheme();
+  return <Switch value={props.value} onValueChange={props.onValueChange} accessibilityLabel={props.label} trackColor={{ true: t.action, false: t.line }} thumbColor={props.value ? t.bg : t.muted} />;
 }
 
 export function Field(props: TextInputProps & { label?: string; hint?: string }) {
@@ -129,7 +241,7 @@ export function Field(props: TextInputProps & { label?: string; hint?: string })
         {...rest}
         style={[{
           fontFamily: font.body, fontSize: 16, color: t.ink, backgroundColor: t.surface, borderWidth: 1, borderColor: t.line,
-          borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, minHeight: 48,
+          borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, minHeight: 48,
         }, style]}
       />
       {hint ? <Muted>{hint}</Muted> : null}
@@ -147,7 +259,7 @@ export function Sheet({ visible, onClose, children, title }: { visible: boolean;
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.35)" }} onPress={onClose} accessibilityLabel="Close" />
+      <Pressable style={{ flex: 1, backgroundColor: t.scrim }} onPress={onClose} accessibilityLabel="Close" />
       <KeyboardAvoidingView behavior="padding" style={{ maxHeight: "88%" }}>
       <View style={{ backgroundColor: t.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: 16 + insets.bottom, gap: 12 }}>
         <View style={{ alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: t.line }} />
@@ -159,21 +271,24 @@ export function Sheet({ visible, onClose, children, title }: { visible: boolean;
   );
 }
 
-export function Empty({ title, line, action }: { title: string; line?: string; action?: React.ReactNode }) {
+export function Empty({ title, line, action, icon }: { title: string; line?: string; action?: React.ReactNode; icon?: IconName }) {
+  const t = useTheme();
   return (
-    <View style={{ alignItems: "center", paddingVertical: 32, gap: 6 }}>
-      <H3>{title}</H3>
+    <View style={{ alignItems: "center", paddingVertical: 36, paddingHorizontal: 16, gap: 8 }}>
+      {icon ? <Icon name={icon} size={44} color={t.line} style={{ marginBottom: 4 }} /> : null}
+      <H3 style={{ textAlign: "center" }}>{title}</H3>
       {line ? <Muted style={{ textAlign: "center" }}>{line}</Muted> : null}
       {action}
     </View>
   );
 }
 
-export function Pill({ text, color }: { text: string; color?: string }) {
+export function Pill({ text, color, icon }: { text: string; color?: string; icon?: IconName }) {
   const t = useTheme();
   return (
-    <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: color ? color + "22" : t.sunk }}>
-      <Text style={{ fontFamily: font.bodySemi, fontSize: 12, color: color ?? t.muted }}>{text}</Text>
+    <View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 8, backgroundColor: color ? tint(color) : t.raised, flexDirection: "row", alignItems: "center", gap: 5 }}>
+      {icon ? <Icon name={icon} size={13} color={color ?? t.muted} /> : null}
+      <Text style={{ fontFamily: font.bodySemi, fontSize: 13, color: color ?? t.muted }}>{text}</Text>
     </View>
   );
 }
@@ -181,8 +296,8 @@ export function Pill({ text, color }: { text: string; color?: string }) {
 export function ProgressBar({ value, color }: { value: number; color?: string }) {
   const t = useTheme();
   return (
-    <View style={{ height: 6, borderRadius: 3, backgroundColor: t.sunk, overflow: "hidden" }}>
-      <View style={{ width: `${Math.max(0, Math.min(1, value)) * 100}%`, height: 6, backgroundColor: color ?? t.ink }} />
+    <View style={{ height: 8, borderRadius: 4, backgroundColor: t.raised, overflow: "hidden" }}>
+      <View style={{ width: `${Math.max(0, Math.min(1, value)) * 100}%`, height: 8, borderRadius: 4, backgroundColor: color ?? t.ink }} />
     </View>
   );
 }

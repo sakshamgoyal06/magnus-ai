@@ -1,11 +1,10 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useState } from "react";
 import { Pressable, View } from "react-native";
 import { ItemRow } from "../components/ItemRow";
 import { JournalCandidates } from "../components/JournalCandidates";
 import { UnsortedTray } from "../components/UnsortedTray";
-import { Body, Button, Card, H1, H2, Muted, Row, Screen } from "../components/ui";
+import { BackBar, Body, Button, Card, H1, H2, Muted, Notice, Row, Screen } from "../components/ui";
 import { dropItem, editItem, markDone, moveToSomeday, reopenItem } from "../lib/actions";
 import { api } from "../lib/api";
 import { useCached } from "../lib/hooks";
@@ -97,7 +96,7 @@ export default function CloseTheDay() {
   ) : null;
 
   return (
-    <Screen header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}>
+    <Screen header={<BackBar />}>
       <H1>{evening ? "Close the day" : "Catch up"}</H1>
       <Muted>One tap each, and they're off your mind.</Muted>
       {last ? (
@@ -110,15 +109,7 @@ export default function CloseTheDay() {
       ) : null}
 
       {sunday ? (
-        <Card edge={t.action} onPress={() => router.push("/sweep")}>
-          <Row>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Body>Sunday sweep, 5 minutes</Body>
-              <Muted>The whole week: what's open, what's coming back, and anything else on your mind.</Muted>
-            </View>
-            <Feather name="chevron-right" size={18} color={t.ink} />
-          </Row>
-        </Card>
+        <Notice icon="broom" title="Sunday sweep, 5 minutes" line="The whole week: what's open, what's coming back, and anything else on your mind." onPress={() => router.push("/sweep")} />
       ) : null}
       {section("Slipped", slipped, ["done", "tomorrow", "next_week", "drop"])}
       {section("Still open today", stillOpen, ["done", "tomorrow", "someday"])}

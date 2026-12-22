@@ -1,17 +1,17 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl } from "react-native";
+import type { IconName } from "../components/Icon";
 import { LinkText, SpendRow } from "../components/SpendBits";
-import { Body, Button, Card, Chip, Field, H1, Label, Muted, Row, Screen } from "../components/ui";
+import { BackBar, Body, Button, Card, Chip, Field, H1, Label, Muted, Row, Screen } from "../components/ui";
 import { cachedGoogle, googleStatus } from "../lib/google";
 import { checkGmail, followSync, runningSync, syncLabel } from "../lib/spendUndo";
 import { useCached } from "../lib/hooks";
 import { ago, shortDate, spendsApi, type ActivityFilter, type ActivityRow, type GmailMode, type SyncJob } from "../lib/spends";
 import { useTheme } from "../lib/theme";
 
-const FILTERS: { key: ActivityFilter; label: string }[] = [
-  { key: "all", label: "All" }, { key: "review", label: "Needs a look" }, { key: "gmail", label: "From Gmail" }, { key: "chat", label: "From chat" },
+const FILTERS: { key: ActivityFilter; label: string; icon: IconName }[] = [
+  { key: "all", label: "All", icon: "receipt" }, { key: "review", label: "Needs a look", icon: "eye" }, { key: "gmail", label: "From Gmail", icon: "envelope-simple" }, { key: "chat", label: "From chat", icon: "chat-circle" },
 ];
 
 /** Activity: every spend, from chat, the + button and Gmail, newest first. Tap one to read, fix or explain it. */
@@ -70,12 +70,8 @@ export default function Activity() {
   let lastDay = "";
   return (
     <Screen
-      header={
-        <Row style={{ paddingHorizontal: 16, paddingVertical: 8, justifyContent: "space-between" }}>
-          <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable>
-          {gmailOn || cachedGoogle()?.configured ? <Button small kind="secondary" title={gmailOn ? "Check Gmail now" : "Allow Gmail"} busy={syncing} onPress={() => void sync()} /> : null}
-        </Row>
-      }
+      header={<BackBar right={gmailOn || cachedGoogle()?.configured
+        ? <Button small kind="secondary" icon="arrow-clockwise" title={gmailOn ? "Check Gmail now" : "Allow Gmail"} busy={syncing} onPress={() => void sync()} style={{ marginRight: 8 }} /> : null} />}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
       <H1>Activity</H1>
@@ -86,7 +82,7 @@ export default function Activity() {
       {note ? <Card><Row style={{ justifyContent: "space-between" }}><Body style={{ flex: 1 }}>{note}</Body><LinkText label="OK" onPress={() => setNote(null)} /></Row></Card> : null}
       {progress ? <Muted>{progress} It keeps going if you leave the app.</Muted> : null}
       <Row style={{ flexWrap: "wrap" }}>
-        {FILTERS.map((f) => <Chip key={f.key} label={f.label} selected={filter === f.key} onPress={() => setFilter(f.key)} />)}
+        {FILTERS.map((f) => <Chip key={f.key} icon={f.icon} label={f.label} selected={filter === f.key} onPress={() => setFilter(f.key)} />)}
       </Row>
       <Field value={q} onChangeText={setQ} placeholder="Search place, why or note" returnKeyType="search" />
       {error ? <Muted>{error}</Muted> : null}
@@ -100,13 +96,13 @@ export default function Activity() {
             <SpendRow s={r} sources={r.sources} onPress={() => router.push(`/spend/${r.id}`)} right={r.needs_look ? (
               r.status === "possible_duplicate" ? (
                 <Row gap={16} style={{ marginTop: 4 }}>
-                  <Muted style={{ color: t.pillar.wealth }}>Same as an earlier one?</Muted>
+                  <Muted style={{ color: t.ink }}>Same as an earlier one?</Muted>
                   <LinkText label="Same" onPress={() => void answer(r, "same")} />
                   <LinkText label="Different" onPress={() => void answer(r, "different")} />
                 </Row>
               ) : (
                 <Row gap={16} style={{ marginTop: 4 }}>
-                  <Muted style={{ color: t.pillar.wealth }}>What was this?</Muted>
+                  <Muted style={{ color: t.ink }}>What was this?</Muted>
                   <LinkText label="Add why" onPress={() => router.push(`/spend/${r.id}`)} />
                   <LinkText label="It's fine" onPress={() => void answer(r, "fine")} />
                 </Row>

@@ -1,40 +1,37 @@
-import Feather from "@expo/vector-icons/Feather";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import React from "react";
 import { Alert, Linking, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Icon, Print } from "./Icon";
 import { pictureSource, type BoardCard } from "../lib/board";
 import { PICKER_OPTS, preparePhoto } from "../lib/photos";
 import { font, useTheme } from "../lib/theme";
 
-/** A card's picture, or a calm tint in its pillar colour while there is none (or it hasn't loaded). */
+/** A card's picture, or its pillar's block print while there is none (or it hasn't loaded). */
 export function CardPicture({ card, style, rounded = 14, children }: {
   card: Pick<BoardCard, "imageUrl" | "image_path" | "pillar">; style?: StyleProp<ViewStyle>; rounded?: number; children?: React.ReactNode;
 }) {
   const t = useTheme();
   const src = pictureSource(card);
   return (
-    <View style={[{ borderRadius: rounded, overflow: "hidden", backgroundColor: t.pillar[card.pillar] + "33" }, style]}>
+    <View style={[{ borderRadius: rounded, overflow: "hidden", backgroundColor: t.dye[card.pillar] }, style]}>
       {src ? (
         <Image source={src} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} contentFit="cover" transition={150} accessibilityIgnoresInvertColors />
       ) : (
-        <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-          <Feather name="image" size={22} color={t.pillar[card.pillar]} />
-        </View>
+        <Print name={card.pillar} color={t.onDye} />
       )}
       {children}
     </View>
   );
 }
 
-/** "CAME TRUE" / "CLOSE ENOUGH" on a picture. */
+/** "Came true" or "Close enough" on a picture. */
 export function Stamp({ kind }: { kind: BoardCard["came_true_kind"] }) {
   const t = useTheme();
   return (
-    <View style={{ position: "absolute", top: 8, left: 8, backgroundColor: t.bg + "E6", borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 }}>
-      <Text style={{ fontFamily: font.bodySemi, fontSize: 11, letterSpacing: 0.8, color: t.action }}>
-        {kind === "close_enough" ? "CLOSE ENOUGH" : "CAME TRUE"}
-      </Text>
+    <View style={{ position: "absolute", top: 8, left: 8, backgroundColor: t.bg, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5, flexDirection: "row", alignItems: "center", gap: 5 }}>
+      <Icon name="check-circle" size={15} color={t.ink} />
+      <Text style={{ fontFamily: font.bodySemi, fontSize: 13, color: t.ink }}>{kind === "close_enough" ? "Close enough" : "Came true"}</Text>
     </View>
   );
 }

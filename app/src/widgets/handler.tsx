@@ -37,7 +37,7 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
   if (widgetAction === "WIDGET_CLICK") {
     const q = props.clickAction === "QUICK_CAPTURE" ? parseQuick(props.clickActionData) : null;
     if (!q) return;
-    draw({ state: "sending", said: q.text ?? "📷 Photo", reply: null });
+    draw({ state: "sending", said: q.text ?? "Photo", reply: null });
     let flash: Flash;
     try { flash = await sendQuick(q); } catch (e) { flash = { state: "failed", said: q.text ?? null, reply: e instanceof Error ? e.message : "Something went wrong" }; }
     draw(flash);

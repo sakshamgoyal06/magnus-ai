@@ -1,12 +1,13 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
+import { Icon, Tile } from "./Icon";
 import { useTopic } from "../lib/bus";
 import { chatRow } from "../lib/db";
 import { undoCapture } from "../lib/sync";
 import { font, useTheme } from "../lib/theme";
 import { headline } from "./ActionCard";
+import { itemIcon } from "./ItemRow";
 import { Muted, Row } from "./ui";
 
 /** How long a finished receipt stays up. A reply to read stays a little longer. */
@@ -55,15 +56,15 @@ export function CaptureReceipt({ clientId, onClose }: { clientId: string; onClos
 
   const action = (label: string, run: () => void) => (
     <Pressable onPress={run} hitSlop={8} accessibilityRole="button" disabled={busy}>
-      <Text style={{ fontFamily: font.bodySemi, fontSize: 14, color: t.action }}>{label}</Text>
+      <Text style={{ fontFamily: font.bodySemi, fontSize: 15, color: t.ink }}>{label}</Text>
     </Pressable>
   );
 
   return (
     <Pressable onPress={openChat} accessibilityRole="button" accessibilityLabel={`${line}. Open Chat`}
-      style={{ marginHorizontal: 12, marginBottom: 6, backgroundColor: t.surface, borderRadius: 14, borderWidth: 1, borderColor: t.line, paddingVertical: 10, paddingHorizontal: 12 }}>
+      style={{ marginHorizontal: 12, marginBottom: 6, backgroundColor: t.raised, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14 }}>
       <Row gap={10}>
-        <Feather name={failed ? "alert-circle" : sent ? "check-circle" : "loader"} size={16} color={failed ? t.critical : sent ? t.ink : t.muted} />
+        {failed ? <Icon name="warning-circle" size={22} color={t.critical} /> : item && !answer?.undone ? <Tile name={itemIcon(item)} pillar={item.pillar} size={32} /> : <Icon name={sent ? "check-circle" : "circle-notch"} size={22} color={sent ? t.ink : t.muted} />}
         <View style={{ flex: 1 }}>
           <Text numberOfLines={2} style={{ fontFamily: font.bodyMedium, fontSize: 14, color: t.ink }}>{line}</Text>
           {sent && !cards.length && answer?.reply ? <Muted>Tap to read the rest in Chat</Muted> : null}
@@ -71,7 +72,7 @@ export function CaptureReceipt({ clientId, onClose }: { clientId: string; onClos
         {sent && item && !answer?.undone ? action("Edit", () => { onClose(); router.push(`/item/${item.id}`); }) : null}
         {sent && cards.length > 1 ? action("See", openChat) : null}
         {sent && cards.length && answer?.captureId && !answer.undone ? action(busy ? "Undoing…" : "Undo", () => void undo()) : null}
-        <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close"><Feather name="x" size={16} color={t.muted} /></Pressable>
+        <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close"><Icon name="x" size={18} color={t.muted} /></Pressable>
       </Row>
     </Pressable>
   );

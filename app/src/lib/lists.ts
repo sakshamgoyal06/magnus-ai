@@ -1,4 +1,6 @@
 import { getKv, setKv } from "./db";
+import type { IconName } from "./icons/glyphs";
+import { listIcon } from "./icons/pick";
 import { LIST_META, type List, type ListSummary, type Pillar, type StarterList } from "./types";
 
 /** Your lists as last fetched, so any screen can name a list by its slug, offline too. */
@@ -13,10 +15,8 @@ export function rememberLists(lists: (List | ListSummary)[]) {
 
 export function knownLists(): List[] { return loaded(); }
 
-const STARTER_ICON: Record<StarterList, string> = { watch: "🎬", songs: "🎵", read: "📚", ideas: "💡", poetry: "🪶", stories: "📖", travel: "🧭", food: "🍜", wishlist: "🎁" };
-
 /** Name, pillar, verb and icon for any list slug: a starter list, one you made, or one not fetched yet. */
-export function listMeta(slug: string): { label: string; pillar: Pillar; verb: string; icon: string; unit?: string; template: List["template"] } {
+export function listMeta(slug: string): { label: string; pillar: Pillar; verb: string; icon: IconName; unit?: string; template: List["template"] } {
   const starter = (LIST_META as Record<string, (typeof LIST_META)[StarterList] | undefined>)[slug];
   const mine = loaded().find((l) => l.slug === slug);
   return {
@@ -24,7 +24,7 @@ export function listMeta(slug: string): { label: string; pillar: Pillar; verb: s
     pillar: mine?.pillar ?? starter?.pillar ?? "joy",
     verb: starter?.verb ?? "Doing",
     unit: starter?.unit,
-    icon: mine?.icon ?? STARTER_ICON[slug as StarterList] ?? "🗂️",
+    icon: listIcon(slug, mine?.name, mine?.icon, mine?.template),
     template: mine?.template ?? (slug === "watch" || slug === "songs" || slug === "read" ? "media" : "notes"),
   };
 }

@@ -17,7 +17,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  */
 export async function sendQuick(q: QuickCapture): Promise<Flash> {
   if (!getConnection()) setConnection(await loadConnection());
-  const said = q.text ?? (q.imageUri ? "📷 Photo" : null);
+  const said = q.text ?? (q.imageUri ? "Photo" : null);
   if (!getConnection()) return { state: "failed", said, reply: "Open LifeOS and sign in first." };
 
   // "journal: …" / "diary: …" goes to the journal, as in the app.

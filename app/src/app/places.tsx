@@ -1,19 +1,19 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, Text, View } from "react-native";
+import { Alert, View } from "react-native";
 import { Map, type MapRef } from "../components/Map";
-import { Body, Button, Card, Chip, Field, H1, H2, Muted, Row, Screen, Sheet } from "../components/ui";
+import { Tile, type IconName } from "../components/Icon";
+import { BackBar, Body, Button, Card, Chip, Empty, Field, H1, H3, Muted, Row, Screen, Section, Sheet } from "../components/ui";
 import { useTopic } from "../lib/bus";
 import { hereNow } from "../lib/here";
 import {
   addPlaceHere, askLocation, directionsTo, editPlace, itemsForPlace, openInMaps, removePlace, restorePlace, savedPlaces, syncGeofences, syncPlaces,
 } from "../lib/places";
 import { distanceText, fitCamera, metres } from "../lib/placeText";
-import { font, useTheme } from "../lib/theme";
 import type { Place } from "../lib/types";
 
 const KIND_LABEL: Record<Place["kind"], string> = { pin: "Pin", place: "Place", home: "Home", work: "Work" };
+const KIND_ICON: Record<Place["kind"], IconName> = { pin: "map-pin", place: "flag", home: "house", work: "briefcase" };
 const RADII = [100, 150, 300, 500];
 
 /**
@@ -21,7 +21,6 @@ const RADII = [100, 150, 300, 500];
  * when you arrive (place reminders). Rename, change how close counts as arrived, or remove.
  */
 export default function Places() {
-  const t = useTheme();
   const { focus } = useLocalSearchParams<{ focus?: string }>();
   useTopic("places", "items");
   const places = savedPlaces();
@@ -56,7 +55,7 @@ export default function Places() {
   }
 
   return (
-    <Screen header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}>
+    <Screen header={<BackBar />}>
       <H1>Places</H1>
       <Muted>Pins and places you picked. Say “this is where I parked” in chat to pin a spot, or ask Magnus where something is.</Muted>
 
@@ -71,27 +70,28 @@ export default function Places() {
       />
 
       <Row gap={8}>
-        <Button small title="Find a place" onPress={() => router.push("/place-pick")} />
-        <Button small kind="secondary" title="Today's route" onPress={() => router.push("/route")} />
+        <Button small icon="magnifying-glass" title="Find a place" onPress={() => router.push("/place-pick")} />
+        <Button small kind="secondary" icon="path" title="Today's route" onPress={() => router.push("/route")} />
       </Row>
 
-      <H2>Saved</H2>
-      {!places.length ? <Muted>Nothing yet.</Muted> : null}
+      {places.length ? <Section icon="map-pin" title="Saved" /> : <Empty icon="map-pin" title="No places yet" line="Pin where you are, or find a place on the map." />}
       {sorted.map((p) => {
         const waiting = itemsForPlace(p).length;
         return (
           <Card key={p.id} onPress={() => setOpen(p)}>
-            <Row>
-              <Feather name={p.kind === "pin" ? "map-pin" : p.kind === "home" ? "home" : p.kind === "work" ? "briefcase" : "flag"} size={16} color={t.muted} />
-              <Text style={{ flex: 1, fontFamily: font.bodySemi, fontSize: 16, color: t.ink }} numberOfLines={1}>{p.name}</Text>
+            <Row gap={14}>
+              <Tile name={KIND_ICON[p.kind]} size={42} />
+              <View style={{ flex: 1 }}>
+                <H3 numberOfLines={1}>{p.name}</H3>
+                <Muted numberOfLines={2}>{[KIND_LABEL[p.kind], p.note ? `“${p.note}”` : null, p.address, waiting ? `${waiting} thing${waiting > 1 ? "s" : ""} to do here` : null].filter(Boolean).join(" · ")}</Muted>
+              </View>
               {here ? <Muted>{distanceText(metres(here, p))}</Muted> : null}
             </Row>
-            <Muted numberOfLines={2}>{[KIND_LABEL[p.kind], p.note ? `“${p.note}”` : null, p.address, waiting ? `${waiting} thing${waiting > 1 ? "s" : ""} to do here` : null].filter(Boolean).join(" · ")}</Muted>
           </Card>
         );
       })}
 
-      <H2>Name where you are</H2>
+      <Section icon="flag" title="Name where you are" />
       <Card>
         <Muted>Stand at a place and name it. Anything you plan there nudges you when you arrive.</Muted>
         <Row gap={8}>
@@ -138,8 +138,8 @@ function PlaceSheet({ place, onClose }: { place: Place; onClose: () => void }) {
       <View style={{ gap: 10 }}>
         {place.address ? <Muted>{place.address}</Muted> : null}
         <Row gap={8} style={{ flexWrap: "wrap" }}>
-          <Button small title="Take me there" onPress={() => directionsTo(place)} />
-          <Button small kind="secondary" title="Open in Maps" onPress={() => openInMaps(place)} />
+          <Button small icon="navigation-arrow" title="Take me there" onPress={() => directionsTo(place)} />
+          <Button small kind="secondary" icon="arrow-square-out" title="Open in Maps" onPress={() => openInMaps(place)} />
         </Row>
         <Field label="Name" value={name} onChangeText={setName} />
         <Field label="Note" value={note} onChangeText={setNote} placeholder="B2 near pillar 14" />
@@ -148,7 +148,7 @@ function PlaceSheet({ place, onClose }: { place: Place; onClose: () => void }) {
         {items.length ? <Body>To do here: {items.slice(0, 5).map((i) => i.title).join(", ")}{items.length > 5 ? ` and ${items.length - 5} more` : ""}</Body> : null}
         <Row gap={8}>
           <Button title="Save" disabled={!changed} busy={busy === "save"} onPress={() => void save()} style={{ flex: 1 }} />
-          <Button kind="ghost" title="Remove" busy={busy === "remove"} onPress={() => void remove()} />
+          <Button kind="ghost" icon="trash" title="Remove" busy={busy === "remove"} onPress={() => void remove()} />
         </Row>
       </View>
     </Sheet>

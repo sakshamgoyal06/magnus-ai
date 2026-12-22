@@ -1,8 +1,8 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { Alert, Pressable, Switch, View } from "react-native";
-import { Body, Button, Card, H1, H2, Muted, Row, Screen } from "../components/ui";
+import { Alert, Pressable, View } from "react-native";
+import { Icon } from "../components/Icon";
+import { BackBar, Body, Button, Card, H1, Muted, Row, Screen, Section, Toggle } from "../components/ui";
 import { api } from "../lib/api";
 import { getKv, setKv } from "../lib/db";
 import { forgetPlaceSamples, setSignalSettings, signalSettings, type SignalSettings } from "../lib/situation";
@@ -39,11 +39,11 @@ export default function Knows() {
   }
 
   return (
-    <Screen header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}>
+    <Screen header={<BackBar />}>
       <H1>What LifeOS knows about me</H1>
       <Muted>What now never asks you anything. It learns from what you start, skip and finish, and from the facts you correct.</Muted>
 
-      <H2>What your taps show</H2>
+      <Section icon="thumbs-up" title="What your taps show" />
       <Card>
         {p?.summary.length ? p.summary.map((line, i) => <Body key={i}>{line}</Body>)
           : <Body>Still learning. After a week of using What now, a short summary shows up here on Sunday evening.</Body>}
@@ -52,10 +52,10 @@ export default function Knows() {
 
       {p?.leanings.length ? (
         <>
-          <H2>Leanings so far</H2>
+          <Section icon="scales" title="Leanings so far" />
           <Card>
             {p.leanings.map((l, i) => (
-              <Row key={i}><Feather name={l.likes ? "thumbs-up" : "thumbs-down"} size={14} color={t.muted} /><Body style={{ flex: 1 }}>{l.text}</Body></Row>
+              <Row key={i}><Icon name={l.likes ? "thumbs-up" : "thumbs-down"} size={14} color={t.muted} /><Body style={{ flex: 1 }}>{l.text}</Body></Row>
             ))}
           </Card>
         </>
@@ -65,21 +65,21 @@ export default function Knows() {
         <Muted>Last 90 days: {p.stats.shown} picks shown, {p.stats.taken} started, {p.stats.skipped} Not now, {p.stats.finished} Pomodoros finished, {p.stats.flips} facts corrected.</Muted>
       ) : null}
 
-      <H2>What it reads from your phone</H2>
+      <Section icon="device-mobile" title="What it reads from your phone" />
       <Card>
         <Row style={{ justifyContent: "space-between" }}>
           <View style={{ flex: 1 }}>
             <Body>Where you are</Body>
             <Muted>Only "home", "work" or "out" leaves the phone, never where. Home and work are learned from where you open What now.</Muted>
           </View>
-          <Switch value={sig.place} onValueChange={toggle("place")} />
+          <Toggle label="Use where you are" value={sig.place} onValueChange={toggle("place")} />
         </Row>
         <Row style={{ justifyContent: "space-between" }}>
           <View style={{ flex: 1 }}>
             <Body>Battery</Body>
             <Muted>Low battery means shorter phone tasks.</Muted>
           </View>
-          <Switch value={sig.battery} onValueChange={toggle("battery")} />
+          <Toggle label="Use battery level" value={sig.battery} onValueChange={toggle("battery")} />
         </Row>
         <Muted>Also used, already in LifeOS: your calendar (free time), health score and tough-day mode (energy), today's plans (who you're with), and your lists and goals.</Muted>
       </Card>

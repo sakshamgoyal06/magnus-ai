@@ -37,7 +37,7 @@ export function PeopleCard({ item }: { item: Item }) {
   const others = links.filter((l) => !(media && (l.role === "seen" || l.role === "wants")));
 
   if (!links.length && !close.length && !adding) {
-    return <Button small kind="ghost" title="Link a person" onPress={() => setAdding(true)} />;
+    return <Button small kind="ghost" icon="user" title="Link a person" onPress={() => setAdding(true)} />;
   }
 
   return (
@@ -46,8 +46,8 @@ export function PeopleCard({ item }: { item: Item }) {
       {media && close.length ? close.map((p) => (
         <Row key={p.id} gap={8} style={{ flexWrap: "wrap" }}>
           <Body style={{ minWidth: 80 }} onPress={() => router.push(`/person/${p.id}`)}>{p.name}</Body>
-          <Chip label="Has seen" selected={has(p.id, "seen")} onPress={() => void set({ personId: p.id, role: "seen", remove: has(p.id, "seen") })} />
-          <Chip label="Wants it" selected={has(p.id, "wants")} onPress={() => void set({ personId: p.id, role: "wants", remove: has(p.id, "wants") })} />
+          <Chip icon="eye" label="Has seen" selected={has(p.id, "seen")} onPress={() => void set({ personId: p.id, role: "seen", remove: has(p.id, "seen") })} />
+          <Chip icon="gift" label="Wants it" selected={has(p.id, "wants")} onPress={() => void set({ personId: p.id, role: "wants", remove: has(p.id, "wants") })} />
         </Row>
       )) : null}
       {others.map((l) => (
@@ -66,7 +66,7 @@ export function PeopleCard({ item }: { item: Item }) {
           </Row>
           <Muted>Pick how they're linked.</Muted>
         </View>
-      ) : <Button small kind="ghost" title="Link a person" onPress={() => setAdding(true)} />}
+      ) : <Button small kind="ghost" icon="user" title="Link a person" onPress={() => setAdding(true)} />}
     </Card>
   );
 }

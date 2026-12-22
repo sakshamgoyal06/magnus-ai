@@ -18,7 +18,7 @@ export function OfflineBanner() {
       <Text style={{ fontFamily: font.bodyMedium, fontSize: 13, color: t.muted }}>
         {n} waiting to send · saved on this phone · tap to retry
       </Text>
-      {why ? <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 12, color: t.muted }}>{why}</Text> : null}
+      {why ? <Text numberOfLines={1} style={{ fontFamily: font.body, fontSize: 13, color: t.muted }}>{why}</Text> : null}
     </Pressable>
   );
 }

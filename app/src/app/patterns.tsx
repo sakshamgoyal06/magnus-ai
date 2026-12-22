@@ -1,11 +1,10 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
 import { MoodStrip } from "../components/Journal";
-import { Body, Card, Empty, H1, H2, Label, Muted, Pill, Row, Screen } from "../components/ui";
+import { BackBar, Body, Card, Empty, H1, H2, Label, Muted, Pill, Row, Screen } from "../components/ui";
 import { useCached } from "../lib/hooks";
-import { journalApi, moodColor, moodLabel, type Patterns as P } from "../lib/journal";
+import { journalApi, moodIcon, moodLabel, type Patterns as P } from "../lib/journal";
 import { font, useTheme } from "../lib/theme";
 
 const DOW = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -17,7 +16,7 @@ export default function Patterns() {
 
   return (
     <Screen
-      header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12}><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}
+      header={<BackBar />}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
       <H1>Patterns</H1>
@@ -28,7 +27,7 @@ export default function Patterns() {
           <Card><Label>Last 14 days</Label><MoodStrip days={data.days} /></Card>
 
           {data.weekly ? (
-            <Card edge={t.pillar.joy}><Label>This week</Label><Body>{data.weekly.text}</Body></Card>
+            <Card><Label>This week</Label><Body>{data.weekly.text}</Body></Card>
           ) : null}
 
           {data.weekdays.length >= 3 ? (
@@ -41,8 +40,8 @@ export default function Patterns() {
                     const h = w ? 12 + ((w.mood + 2) / 4) * 80 : 4;
                     return (
                       <View key={d} style={{ alignItems: "center", gap: 4, flex: 1 }}>
-                        <View style={{ width: 18, height: h, borderRadius: 6, backgroundColor: w ? moodColor(w.mood, t.line) : t.line }} />
-                        <Text style={{ fontFamily: font.body, fontSize: 11, color: t.muted }}>{DOW[d]}</Text>
+                        <View style={{ width: 18, height: h, borderRadius: 6, backgroundColor: w ? t.ink : t.line }} />
+                        <Text style={{ fontFamily: font.body, fontSize: 13, color: t.muted }}>{DOW[d]}</Text>
                       </View>
                     );
                   })}
@@ -56,13 +55,13 @@ export default function Patterns() {
           {data.best.length ? (
             <Card>
               <Label>On good days</Label>
-              {data.best.map((x) => <Row key={x.theme} style={{ justifyContent: "space-between" }}><Body>{x.theme}</Body><Pill text={`${moodLabel(Math.round(x.mood))} · ${x.days} days`} color={moodColor(x.mood, t.line)} /></Row>)}
+              {data.best.map((x) => <Row key={x.theme} style={{ justifyContent: "space-between" }}><Body>{x.theme}</Body><Pill text={`${moodLabel(Math.round(x.mood))} · ${x.days} days`} icon={moodIcon(x.mood)} /></Row>)}
             </Card>
           ) : null}
           {data.low.length ? (
             <Card>
               <Label>On low days</Label>
-              {data.low.map((x) => <Row key={x.theme} style={{ justifyContent: "space-between" }}><Body>{x.theme}</Body><Pill text={`${moodLabel(Math.round(x.mood))} · ${x.days} days`} color={moodColor(x.mood, t.line)} /></Row>)}
+              {data.low.map((x) => <Row key={x.theme} style={{ justifyContent: "space-between" }}><Body>{x.theme}</Body><Pill text={`${moodLabel(Math.round(x.mood))} · ${x.days} days`} icon={moodIcon(x.mood)} /></Row>)}
             </Card>
           ) : null}
 

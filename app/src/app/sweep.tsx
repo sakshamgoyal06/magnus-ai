@@ -1,11 +1,10 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { CaptureBar, type CaptureBarHandle } from "../components/CaptureBar";
 import { CloseRow, NO_WAY_BACK, SLIPPED, UndoBar, useCloseActions } from "../components/CloseRow";
 import { ItemRow } from "../components/ItemRow";
-import { Body, Button, Card, Chip, H1, H2, Muted, Row, Screen } from "../components/ui";
+import { BackBar, Body, Button, Card, Chip, H1, H2, Muted, Row, Screen } from "../components/ui";
 import { api } from "../lib/api";
 import { backLabel, MIND_CLEAR, weekLine } from "../lib/close";
 import { useCached } from "../lib/hooks";
@@ -41,14 +40,14 @@ export default function SundaySweep() {
 
   return (
     <Screen
-      header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}
+      header={<BackBar />}
       footer={<CaptureBar ref={bar} placeholder="Anything else on your mind?" onSent={() => setAdded((n) => n + 1)} />}>
       <H1>Sunday sweep</H1>
       <Muted>{data ? weekLine(data.week) : offline ? "Offline. The sweep will load when you're back online." : "Loading your week…"}</Muted>
       {data ? (
         <View accessible accessibilityLabel={`Captured on ${data.week.daysCaptured} of 7 days`} style={{ flexDirection: "row", gap: 4 }}>
           {Array.from({ length: 7 }, (_, i) => (
-            <View key={i} style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: i < data.week.daysCaptured ? t.action : t.line }} />
+            <View key={i} style={{ flex: 1, height: 8, borderRadius: 4, backgroundColor: i < data.week.daysCaptured ? t.ink : t.line }} />
           ))}
         </View>
       ) : null}
@@ -58,11 +57,11 @@ export default function SundaySweep() {
       {/* 1. Still open: slipped first, then things with no way back. */}
       {data ? (
         <View style={{ gap: 6 }}>
-          <H2>1. Still open</H2>
+          <H2>Still open</H2>
           {open.length ? (
             <>
               <Muted>One tap each. Letting go is allowed.</Muted>
-              <Card edge={t.action}>
+              <Card>
                 {open.map((i) => <CloseRow key={i.id} item={i} choices={i.group === "overdue" ? SLIPPED : NO_WAY_BACK} onDecide={(it, c) => void decide(it, c)} />)}
               </Card>
             </>
@@ -73,13 +72,13 @@ export default function SundaySweep() {
       {/* 2. A glance: what came in that sits further out, and what's coming back this week. */}
       {data?.cameIn.length ? (
         <View style={{ gap: 6 }}>
-          <H2>2. Came in this week</H2>
+          <H2>Came in this week</H2>
           <Card>{data.cameIn.map((i) => <ItemRow key={i.id} item={i} right={<Muted>{backLabel(i.back_on, today, i.back_with) ?? (i.someday ? "Someday" : "")}</Muted>} />)}</Card>
         </View>
       ) : null}
       {data?.coming.length ? (
         <View style={{ gap: 6 }}>
-          <H2>{data.cameIn.length ? "3." : "2."} Coming back this week</H2>
+          <H2>Coming back this week</H2>
           <Card>{data.coming.map((i) => <ItemRow key={i.id} item={i} right={<Muted>{backLabel(i.back_on, today)}</Muted>} />)}</Card>
         </View>
       ) : null}
@@ -90,8 +89,8 @@ export default function SundaySweep() {
           <H2>Anything else on your mind?</H2>
           <Muted>Say it or type it below. Each one gets filed with a time to come back.</Muted>
           <Row gap={8}>
-            <Button title="Talk" icon="🎙" style={{ flex: 1 }} onPress={() => bar.current?.startVoice()} />
-            <Button title="Type" kind="secondary" style={{ flex: 1 }} onPress={() => bar.current?.focusText()} />
+            <Button title="Talk" icon="microphone" style={{ flex: 1 }} onPress={() => bar.current?.startVoice()} />
+            <Button icon="pencil-simple" title="Type" kind="secondary" style={{ flex: 1 }} onPress={() => bar.current?.focusText()} />
           </Row>
           {added ? <Muted>{added} more off your mind. Keep going, or rate below.</Muted> : null}
         </Card>

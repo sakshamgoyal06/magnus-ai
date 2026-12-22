@@ -1,8 +1,9 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useState } from "react";
-import { Alert, Pressable } from "react-native";
-import { Body, Button, Card, Chip, Field, H1, H3, Muted, Row, Screen } from "../components/ui";
+import { Alert } from "react-native";
+import { BackBar, Body, Button, Chip, Field, H1, Muted, Notice, Row, Screen } from "../components/ui";
+import { Icon } from "../components/Icon";
+import { MODE_ICON } from "../lib/icons/pick";
 import { api } from "../lib/api";
 import { emit } from "../lib/bus";
 import { addDaysYmd, ymd } from "../lib/logic";
@@ -32,14 +33,12 @@ export default function Modes() {
   }
 
   return (
-    <Screen header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12}><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}>
+    <Screen header={<BackBar />}>
       <H1>Pick a mode</H1>
       <Muted>Life happens. A mode pauses what doesn't fit and brings it back when the mode ends. Nothing counts as missed.</Muted>
       {(Object.keys(MODE_META) as ModeKind[]).map((k) => (
-        <Card key={k} onPress={() => { setKind(k); setDays(MODE_META[k].days); }} edge={kind === k ? t.ink : undefined}>
-          <H3>{MODE_META[k].label}</H3>
-          <Muted>{MODE_META[k].blurb}</Muted>
-        </Card>
+        <Notice key={k} icon={MODE_ICON[k]} title={MODE_META[k].label} line={MODE_META[k].blurb} onPress={() => { setKind(k); setDays(MODE_META[k].days); }}
+          right={<Icon name={kind === k ? "check-circle" : "circle"} size={24} color={kind === k ? t.ink : t.line} />} />
       ))}
       {kind && kind !== "mvd" ? (
         <>

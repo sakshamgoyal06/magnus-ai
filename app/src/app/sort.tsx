@@ -1,15 +1,15 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
-import { LinkText } from "../components/SpendBits";
-import { Big, Body, Button, Card, Chip, Field, H1, Label, Muted, Row, Screen } from "../components/ui";
+import { Icon } from "../components/Icon";
+import { CategoryIcon, LinkText } from "../components/SpendBits";
+import { BackBar, Big, Body, Button, Card, Chip, Field, H1, Label, Muted, Row, Screen } from "../components/ui";
 import { useCached } from "../lib/hooks";
 import { rupees } from "../lib/money";
 import {
   CATEGORY_META, SPEND_CATEGORIES, spendsApi, whenLabel, type RuleUndo, type Spend, type SpendCategory, type UnknownGroup, type UnknownList,
 } from "../lib/spends";
-import { font, useTheme } from "../lib/theme";
+import { font, tabular, useTheme } from "../lib/theme";
 
 /** The categories a sorting answer can be (Transfers and Other have their own buttons). */
 const PICKS = SPEND_CATEGORIES.filter((c) => c !== "other" && c !== "transfers");
@@ -63,14 +63,14 @@ export default function SortUnknowns() {
 
   return (
     <Screen
-      header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back"><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}
+      header={<BackBar />}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
       <H1>Sort unknowns</H1>
       <Muted>{data ? (data.total ? `${data.total} spend${data.total > 1 ? "s" : ""} from ${groups.length} payee${groups.length > 1 ? "s" : ""}. Each answer is remembered, so the same payee files itself next time.` : "All sorted. Nothing unknown.") : "Loading…"}</Muted>
 
       {done ? (
-        <Card edge={t.pillar.wealth}>
+        <Card>
           <Body>{done.text}</Body>
           <Row gap={16}>
             <LinkText label="Undo" onPress={() => { const u = done.undo; setDone(null); void u().then(refresh).catch((e) => Alert.alert("Undo failed", String(e))); }} />
@@ -83,14 +83,14 @@ export default function SortUnknowns() {
         <Card>
           <Body>Don't want to do it by hand? Claude reads each bank email, files the ones it's sure about, and leaves its guess on the rest.</Body>
           {data.unread ? <Muted>{data.unread} bank email{data.unread > 1 ? "s" : ""} the code couldn't read will be read too.</Muted> : null}
-          <Button title={claude ? "Claude is reading…" : "Let Claude sort these"} busy={claude} disabled={claude} onPress={() => void askClaude()} />
+          <Button icon="broom" title={claude ? "Claude is reading…" : "Let Claude sort these"} busy={claude} disabled={claude} onPress={() => void askClaude()} />
         </Card>
       ) : null}
 
       {groups.length ? (
         <Row>
-          <Chip label="By payee" selected={mode === "payee"} onPress={() => setMode("payee")} />
-          <Chip label="One by one" selected={mode === "one"} onPress={() => setMode("one")} />
+          <Chip icon="storefront" label="By payee" selected={mode === "payee"} onPress={() => setMode("payee")} />
+          <Chip icon="cards-three" label="One by one" selected={mode === "one"} onPress={() => setMode("one")} />
         </Row>
       ) : null}
 
@@ -100,9 +100,10 @@ export default function SortUnknowns() {
           <GroupSorter key={id} g={g} onCancel={() => setOpen(null)} onFile={file} />
         ) : (
           <Card key={id} onPress={() => setOpen(id)}>
-            <Row style={{ justifyContent: "space-between" }}>
+            <Row gap={12}>
+              <CategoryIcon category={g.suggestion?.category ?? "other"} />
               <Body numberOfLines={1} style={{ flex: 1 }}>{g.merchant ?? "No payee name"}</Body>
-              <Text style={{ fontFamily: font.mono, color: t.ink }}>{rupees(g.amount)}</Text>
+              <Text style={{ fontFamily: font.mono, ...tabular, color: t.ink }}>{rupees(g.amount)}</Text>
             </Row>
             <Muted>{g.count > 1 ? `${g.count} spends · last ${whenLabel(g.spends[0]!)}` : whenLabel(g.spends[0]!)}{g.suggestion ? ` · Claude thinks ${label(g.suggestion.category)}` : ""}</Muted>
           </Card>
@@ -120,9 +121,9 @@ type FileFn = (ids: string[], a: Answer, extra: { essential?: boolean | null; re
 function AlwaysBox({ merchant, on, onChange }: { merchant: string; on: boolean; onChange: (on: boolean) => void }) {
   const t = useTheme();
   return (
-    <View style={{ gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: on ? t.action : t.line }}>
+    <View style={{ gap: 8, padding: 12, borderRadius: 12, backgroundColor: t.sunk }}>
       <Row gap={8}>
-        <Feather name={on ? "check-circle" : "circle"} size={18} color={on ? t.action : t.muted} />
+        <Icon name={on ? "check-circle" : "circle"} size={18} color={on ? t.action : t.muted} />
         <Body style={{ flex: 1 }}>{on ? `Every spend at ${merchant} files here from now on` : "Only these spends"}</Body>
       </Row>
       <Row style={{ flexWrap: "wrap" }}>
@@ -137,7 +138,7 @@ function CategoryChips({ value, suggestion, onPick }: { value: SpendCategory | n
   const order = suggestion && suggestion !== "transfers" ? [suggestion, ...PICKS.filter((c) => c !== suggestion)] : PICKS;
   return (
     <Row style={{ flexWrap: "wrap" }}>
-      {order.map((c) => <Chip key={c} label={`${c === suggestion ? "★ " : ""}${CATEGORY_META[c].label}`} selected={value === c} onPress={() => onPick(c)} />)}
+      {order.map((c) => <Chip key={c} icon={CATEGORY_META[c].icon} label={c === suggestion ? `${CATEGORY_META[c].label}, Claude's guess` : CATEGORY_META[c].label} selected={value === c} onPress={() => onPick(c)} />)}
     </Row>
   );
 }
@@ -159,7 +160,7 @@ function GroupSorter({ g, onCancel, onFile }: { g: UnknownGroup; onCancel: () =>
     try { await onFile(ids, a, { essential, reason: reason.trim() || null, always: always && !!g.merchant }, text); } finally { setBusy(false); }
   };
   return (
-    <Card edge={t.pillar.wealth}>
+    <Card>
       <Row style={{ justifyContent: "space-between" }}>
         <Body style={{ flex: 1 }} numberOfLines={1}>{who}</Body>
         <LinkText label="Close" onPress={onCancel} />
@@ -168,13 +169,13 @@ function GroupSorter({ g, onCancel, onFile }: { g: UnknownGroup; onCancel: () =>
       <Label>What was it</Label>
       <CategoryChips value={category} suggestion={sugg} onPick={setCategory} />
       <Row style={{ flexWrap: "wrap" }}>
-        <Chip label="Own account / card bill" onPress={() => void go({ notSpending: true }, `${ids.length} at ${who} marked as not spending.`)} />
-        <Chip label="Not a real payment" onPress={() => void go({ remove: true }, `${ids.length} removed.`)} />
+        <Chip icon="arrows-left-right" label="Own account / card bill" onPress={() => void go({ notSpending: true }, `${ids.length} at ${who} marked as not spending.`)} />
+        <Chip icon="x-circle" label="Not a real payment" onPress={() => void go({ remove: true }, `${ids.length} removed.`)} />
       </Row>
       <Label>Need or want</Label>
       <Row>
-        <Chip label="Need" selected={essential === true} onPress={() => setEssential(essential === true ? null : true)} />
-        <Chip label="Want" selected={essential === false} onPress={() => setEssential(essential === false ? null : false)} />
+        <Chip icon="anchor-simple" label="Need" selected={essential === true} onPress={() => setEssential(essential === true ? null : true)} />
+        <Chip icon="gift" label="Want" selected={essential === false} onPress={() => setEssential(essential === false ? null : false)} />
       </Row>
       <Field value={reason} onChangeText={setReason} placeholder="What was it for? (optional)" />
       {g.merchant ? <AlwaysBox merchant={g.merchant} on={always} onChange={setAlways} /> : null}
@@ -184,9 +185,9 @@ function GroupSorter({ g, onCancel, onFile }: { g: UnknownGroup; onCancel: () =>
           {g.spends.map((s) => (
             <Pressable key={s.id} onPress={() => { const n = new Set(ticked); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); setTicked(n); }}>
               <Row gap={8} style={{ paddingVertical: 4 }}>
-                <Feather name={ticked.has(s.id) ? "check-square" : "square"} size={18} color={ticked.has(s.id) ? t.action : t.muted} />
+                <Icon name={ticked.has(s.id) ? "list-checks" : "stop"} size={18} color={ticked.has(s.id) ? t.action : t.muted} />
                 <Muted style={{ flex: 1 }}>{whenLabel(s)}</Muted>
-                <Text style={{ fontFamily: font.mono, color: t.ink }}>{rupees(s.amount)}</Text>
+                <Text style={{ fontFamily: font.mono, ...tabular, color: t.ink }}>{rupees(s.amount)}</Text>
               </Row>
             </Pressable>
           ))}
@@ -235,8 +236,8 @@ function OneByOne({ groups, onFile }: { groups: UnknownGroup[]; onFile: FileFn }
       </Card>
       <CategoryChips value={null} suggestion={sugg} onPick={(c) => void go({ category: c }, `Filed as ${CATEGORY_META[c].label}.`)} />
       <Row style={{ flexWrap: "wrap" }}>
-        <Chip label="Own account / card bill" onPress={() => void go({ notSpending: true }, "Marked as not spending.")} />
-        <Chip label="Not a real payment" onPress={() => void go({ remove: true }, "Removed.")} />
+        <Chip icon="arrows-left-right" label="Own account / card bill" onPress={() => void go({ notSpending: true }, "Marked as not spending.")} />
+        <Chip icon="x-circle" label="Not a real payment" onPress={() => void go({ remove: true }, "Removed.")} />
         <Chip label="Skip" onPress={() => setSkipped(new Set(skipped).add(s.id))} />
       </Row>
       {s.merchant ? <AlwaysBox merchant={s.merchant} on={always} onChange={setAlways} /> : null}

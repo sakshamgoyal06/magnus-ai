@@ -1,10 +1,10 @@
-import Feather from "@expo/vector-icons/Feather";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
-import { ItemRow } from "../../components/ItemRow";
+import { Icon, type IconName } from "../../components/Icon";
+import { Check, itemIcon, ItemRow, itemSubtitle, TIME_COLUMN } from "../../components/ItemRow";
 import { BoardTodayCard } from "../../components/BoardTodayCard";
-import { Body, Button, Card, H1, H2, H3, Label, Mono, Muted, PillarDot, Row, Screen } from "../../components/ui";
+import { Body, Button, Card, H1, H2, IconButton, Label, Mono, Muted, Notice, PillarMark, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { NewYearPrompt } from "../../components/NewYearPrompt";
 import { journeyYear } from "../../lib/newYear";
@@ -15,9 +15,10 @@ import { eventsBetween, type CalEvent } from "../../lib/calendar";
 import { useCached, useNow } from "../../lib/hooks";
 import { addDaysYmd, conflicts, dayModeCopy, greeting, hhmm, minutesFree, ymd } from "../../lib/logic";
 import { call } from "../../lib/sync";
+import { MODE_ICON } from "../../lib/icons/pick";
+import { font, PILLAR_LABEL, PILLARS, radius, tabular, useTheme } from "../../lib/theme";
+import type { Goal, Item, Season, Today as TodayT, Week } from "../../lib/types";
 import { cachedItems } from "../../lib/db";
-import { font, PILLAR_LABEL, useTheme } from "../../lib/theme";
-import type { Item, Season, Today as TodayT, Week } from "../../lib/types";
 import { updateTodayWidget } from "../../widgets/update";
 
 /** After this hour the evening link reads "Close the day" instead of sitting quietly at the bottom. */
@@ -107,6 +108,9 @@ export default function Today() {
     return a.at.getTime() - b.at.getTime();
   });
   const next = todays.find((e) => !e.allDay && e.start > now);
+  // The first timed thing still ahead (or going on) leads the screen; the rest line up under it.
+  const lead = rows.find((r) => r.at && (r.event ? r.event.end > now : r.at.getTime() > now.getTime() - 15 * 60_000)) ?? null;
+  const rest = rows.filter((r) => r !== lead);
 
   // 4. Coming up: the next six days, folded to one line each.
   const itemDay = (i: Item) => (i.event_start ? ymd(new Date(i.event_start)) : i.remind_at ? ymd(new Date(i.remind_at)) : i.due_date);
@@ -131,7 +135,7 @@ export default function Today() {
 
   return (
     <Screen inTabs refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
-      <Row style={{ justifyContent: "space-between", marginTop: 8 }}>
+      <Row gap={4} style={{ justifyContent: "space-between", marginTop: 8, marginBottom: 4 }}>
         <View style={{ flex: 1 }}>
           <Muted>
             {now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}
@@ -140,53 +144,29 @@ export default function Today() {
           </Muted>
           <H1>{greeting(now)}</H1>
         </View>
-        <Pressable onPress={() => router.push("/ask")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Ask: search everything"
-          style={{ width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" }}>
-          <Feather name="search" size={22} color={t.ink} />
-        </Pressable>
+        <IconButton icon="magnifying-glass" label="Ask: search everything" size={24} onPress={() => router.push("/ask")} />
         <ProfileButton />
       </Row>
       <NewYearPrompt state={yearJ.data} />
       {yearJ.data?.year && journeyYear(today) && !["done", "skipped"].includes(yearJ.data.review?.status ?? "") ? (
-        <Card edge={t.action} onPress={() => router.push("/new-year")} style={{ backgroundColor: t.dark ? "#2A2414" : "#FFF6E0" }}>
-          <Row>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Label color={t.action === "#161A17" ? t.pillar.wealth : t.action}>✦ New year</Label>
-              <H3>Close out {yearJ.data.year - 1}, set up {yearJ.data.year}</H3>
-              <Muted>Look back, pick your goals, make them hold. About 8 min.</Muted>
-            </View>
-            <Feather name="arrow-right" size={22} color={t.ink} />
-          </Row>
-        </Card>
+        <Notice icon="confetti" title={`Close out ${yearJ.data.year - 1}, set up ${yearJ.data.year}`} line="Look back, pick your goals, make them hold. About 8 minutes."
+          onPress={() => router.push("/new-year")} />
       ) : null}
 
       {/* 1. Catch up: only when something needs you. */}
       {toClose || data.comingBack ? (
-        <Card edge={t.action} onPress={() => router.push("/catch-up")}>
-          <Row>
-            <View style={{ flex: 1, gap: 2 }}>
-              <H3>{data.comingBack ? `Welcome back` : slipped.length ? `${slipped.length === 1 ? "1 thing" : `${slipped.length} things`} slipped` : `${unsure} to sort`}</H3>
-              <Muted>{closeLine}</Muted>
-            </View>
-            <Feather name="chevron-right" size={18} color={t.ink} />
-          </Row>
-        </Card>
+        <Notice icon="tray" onPress={() => router.push("/catch-up")}
+          title={data.comingBack ? "Welcome back" : slipped.length ? `${slipped.length === 1 ? "1 thing" : `${slipped.length} things`} slipped` : `${unsure} to sort`} line={closeLine} />
       ) : null}
 
       {data.mode ? (
-        <Card edge={t.muted}>
-          <Row>
-            <View style={{ flex: 1 }}>
-              <H3>{data.mode.label}{data.mode.kind !== "mvd" ? ` until ${data.mode.ends_on}` : ""}</H3>
-              <Muted>{mvd ? `Just the non-negotiables and three things.${data.mvdStreak > 1 ? ` Day ${data.mvdStreak} of 28.` : ""}` : "Some things are paused. They come back on their own."}</Muted>
-            </View>
-            <Button small kind="secondary" title="End" onPress={() => void endMode()} />
-          </Row>
-        </Card>
+        <Notice icon={MODE_ICON[data.mode.kind]} title={`${data.mode.label}${data.mode.kind !== "mvd" ? ` until ${data.mode.ends_on}` : ""}`}
+          line={mvd ? `Just the non-negotiables and three things.${data.mvdStreak > 1 ? ` Day ${data.mvdStreak} of 28.` : ""}` : "Some things are paused. They come back on their own."}
+          right={<Button small kind="secondary" title="End" onPress={() => void endMode()} />} />
       ) : null}
 
       {/* 2. Now and next. */}
-      <View style={{ gap: 6 }}>
+      <View style={{ gap: 8 }}>
         <Row style={{ justifyContent: "space-between" }}>
           <H2>Now and next</H2>
           <Muted>
@@ -194,57 +174,44 @@ export default function Today() {
             {free > 0 ? `${free >= 120 ? `${Math.floor(free / 60)}h` : `${free} min`} free${next ? ` till ${hhmm(next.start)}` : ""}` : "In an event"}
           </Muted>
         </Row>
-        <Card>
-          {rows.length ? rows.map((r) => r.event ? (
-            <Row key={r.key} gap={12} style={{ paddingVertical: 6 }}>
-              <Mono style={{ width: 48 }}>{r.event.allDay ? "all day" : hhmm(r.event.start)}</Mono>
-              <View style={{ width: 3, alignSelf: "stretch", borderRadius: 2, backgroundColor: r.clash ? t.critical : r.event.color }} />
-              <View style={{ flex: 1 }}>
-                <Body numberOfLines={1}>{r.event.title}</Body>
-                {r.event.location || r.clash ? <Muted numberOfLines={1}>{[r.clash ? "Overlaps another event" : null, r.event.location].filter(Boolean).join(" · ")}</Muted> : null}
-              </View>
-            </Row>
-          ) : <ItemRow key={r.key} item={r.item!} onCheck={() => void markDone(r.item!)} />)
-            : <Muted>Nothing else today. Say anything into the bar below and it's handled.</Muted>}
-        </Card>
+        {lead ? <Lead row={lead} now={now} onCheck={(i) => void markDone(i)} /> : null}
+        {rest.length || !lead ? (
+          <Card style={{ paddingVertical: 8 }}>
+            {rest.length ? rest.map((r) => r.event
+              ? <EventRow key={r.key} event={r.event} clash={r.clash} />
+              : <ItemRow key={r.key} item={r.item!} time={r.at ? hhmm(r.at) : ""} onCheck={() => void markDone(r.item!)} />)
+              : <Muted style={{ paddingVertical: 8 }}>Nothing else today. Say anything into the bar below and it's handled.</Muted>}
+          </Card>
+        ) : null}
       </View>
 
       {/* 3. Focus (non-negotiables on a minimum viable day). */}
       {mvd && nonNeg.length ? (
         <Card>
           <Label>Non-negotiables</Label>
-          {nonNeg.map((n, i) => <Row key={i}><PillarDot pillar={n.pillar ?? null} /><Body>{n.title}</Body></Row>)}
+          {nonNeg.map((n, i) => <Row key={i} gap={12} style={{ minHeight: 34 }}><PillarMark pillar={n.pillar ?? null} size={22} /><Body style={{ flex: 1 }}>{n.title}</Body></Row>)}
         </Card>
       ) : data.focus.length ? (
         <View style={{ gap: 6 }}>
-          <Row style={{ justifyContent: "space-between" }}>
-            <H2>Focus</H2>
-            <Pressable onPress={() => router.push("/goals")} hitSlop={10}><Muted>Goals</Muted></Pressable>
-          </Row>
-          <Card>
-            {data.focus.map((g) => {
+          <Pressable onPress={() => router.push("/goals")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Goals">
+            <Row style={{ justifyContent: "space-between" }}>
+              <H2>Focus</H2>
+              <Row gap={4}><Muted>Goals</Muted><Icon name="caret-right" size={14} color={t.muted} /></Row>
+            </Row>
+          </Pressable>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {[...data.focus].sort((a, b) => PILLARS.indexOf(a.pillar) - PILLARS.indexOf(b.pillar)).map((g) => {
               const item = data.focusItems.find((i) => i.goal_id === g.id);
-              return item ? <ItemRow key={g.id} item={item} onCheck={() => void markDone(item)} right={<PillarDot pillar={g.pillar} />} /> : (
-                <Row key={g.id} gap={12} style={{ paddingVertical: 10 }}>
-                  <PillarDot pillar={g.pillar} />
-                  <View style={{ flex: 1 }}>
-                    <Body numberOfLines={1}>{g.title}</Body>
-                    <Muted>{PILLAR_LABEL[g.pillar]} · no next step yet</Muted>
-                  </View>
-                </Row>
-              );
+              return <FocusBlock key={g.id} goal={g} item={item} onCheck={item ? () => void markDone(item) : undefined} />;
             })}
-          </Card>
+          </View>
         </View>
       ) : null}
 
       {!mvd ? <BoardTodayCard /> : null}
 
       {!data.focus.length && !data.setupDone ? (
-        <Card onPress={() => router.push("/goals")}>
-          <H3>Set your season</H3>
-          <Muted>Seven quick steps: north star, pillar order, one focus each. Makes What now? much smarter.</Muted>
-        </Card>
+        <Notice icon="target" title="Set your season" line="Seven quick steps: north star, pillar order, one focus each. Makes What now? much smarter." onPress={() => router.push("/goals")} />
       ) : null}
 
       {/* 4. Coming up: the rest of the week, folded. */}
@@ -253,7 +220,7 @@ export default function Today() {
           <Pressable onPress={() => setShowWeek(!showWeek)} accessibilityRole="button" accessibilityState={{ expanded: showWeek }}>
             <Row style={{ justifyContent: "space-between" }}>
               <H2>Coming up</H2>
-              <Feather name={showWeek ? "chevron-up" : "chevron-down"} size={20} color={t.muted} />
+              <Icon name={showWeek ? "caret-up" : "caret-down"} size={18} color={t.muted} />
             </Row>
           </Pressable>
           <Card>
@@ -263,11 +230,7 @@ export default function Today() {
                   <View key={x.d} style={{ gap: 2, paddingVertical: 4 }}>
                     <Label>{dayName(x.d)}</Label>
                     {x.evs.map((e) => (
-                      <Row key={e.id} gap={12} style={{ paddingVertical: 2 }}>
-                        <Mono style={{ width: 48 }}>{e.allDay ? "all day" : hhmm(e.start)}</Mono>
-                        <View style={{ width: 3, height: 18, borderRadius: 2, backgroundColor: e.color }} />
-                        <Body style={{ flex: 1 }} numberOfLines={1}>{e.title}</Body>
-                      </Row>
+                      <EventRow key={e.id} event={e} />
                     ))}
                     {x.its.map((i) => <ItemRow key={i.id} item={i} onCheck={() => void markDone(i)} />)}
                   </View>
@@ -283,7 +246,7 @@ export default function Today() {
               <Pressable onPress={() => setShowWeek(true)}>
                 {busyDays.slice(0, 3).map((x) => (
                   <Row key={x.d} gap={12} style={{ paddingVertical: 3 }}>
-                    <Mono style={{ width: 92 }}>{dayName(x.d)}</Mono>
+                    <Mono style={{ width: 96 }}>{dayName(x.d)}</Mono>
                     <Body style={{ flex: 1 }} numberOfLines={1}>{[...x.evs.map((e) => e.title), ...x.its.map((i) => i.title)].join(" · ")}</Body>
                   </Row>
                 ))}
@@ -296,41 +259,113 @@ export default function Today() {
         </View>
       ) : null}
 
-      {/* 5. Tools: one short row. */}
-      <Row gap={8}>
-        <Tool icon="compass" label="What now?" primary onPress={() => router.push({ pathname: "/what-now", params: { free: String(free) } })} />
-        <Tool icon="clock" label="Pomodoro" onPress={() => router.push("/focus")} />
-      </Row>
-      <Row gap={8}>
-        <Tool icon="cloud-drizzle" label={data.mode ? "Change mode" : "Rough day?"} quiet onPress={() => router.push("/modes")} />
-        {now.getDay() === 0
-          ? <Tool icon="wind" label="Sunday sweep" quiet={!evening && now.getHours() < 17} onPress={() => router.push("/sweep")} />
-          : <Tool icon="moon" label="Close the day" quiet={!evening} onPress={() => router.push("/catch-up")} />}
-      </Row>
-      <Row gap={8}>
-        <Tool icon="layers" label="On my mind" quiet onPress={() => router.push("/mind")} />
-        {stopsToday ? <Tool icon="map" label={`Route · ${stopsToday}`} quiet onPress={() => router.push("/route")} /> : null}
-        {now.getDay() === 0 ? <Tool icon="moon" label="Close the day" quiet onPress={() => router.push("/catch-up")} /> : null}
-      </Row>
+      {/* 5. Tools: the two you reach for in the day, then the ones for its edges. */}
+      <View style={{ gap: 8 }}>
+        <Row gap={8}>
+          <Tool big icon="compass" label="What now?" onPress={() => router.push({ pathname: "/what-now", params: { free: String(free) } })} />
+          <Tool big icon="timer" label="Pomodoro" onPress={() => router.push("/focus")} />
+        </Row>
+        {stopsToday ? (
+          <Row gap={8}>
+            <Tool icon="path" label={`Today's route · ${stopsToday} stop${stopsToday > 1 ? "s" : ""}`} onPress={() => router.push("/route")} />
+          </Row>
+        ) : null}
+        <Row gap={8}>
+          <Tool icon="cloud-rain" label={data.mode ? "Change mode" : "Rough day?"} onPress={() => router.push("/modes")} />
+          <Tool icon="brain" label="On my mind" onPress={() => router.push("/mind")} />
+          {now.getDay() === 0 ? <Tool icon="broom" label="Sunday sweep" lit={evening || now.getHours() >= 17} onPress={() => router.push("/sweep")} /> : null}
+          <Tool icon="moon-stars" label="Close the day" lit={evening && now.getDay() !== 0} onPress={() => router.push("/catch-up")} />
+        </Row>
+      </View>
       {offline ? <Pressable onPress={() => Alert.alert("Offline", "Showing your last saved day. Captures are kept and sent when you're back online.")}><Muted>Showing saved copy</Muted></Pressable> : null}
     </Screen>
   );
 }
 
-/** A square-ish button with a clear icon over its name. */
-function Tool({ icon, label, onPress, primary, quiet }: {
-  icon: React.ComponentProps<typeof Feather>["name"]; label: string; onPress: () => void; primary?: boolean; quiet?: boolean;
-}) {
+/** "in 40 min", "in 2h 10m", "now". */
+function until(at: Date, now: Date): string {
+  const m = Math.round((at.getTime() - now.getTime()) / 60_000);
+  if (m <= 0) return "Now";
+  return m < 60 ? `In ${m} min` : `In ${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`;
+}
+
+/**
+ * The next thing, printed large. A thing of yours takes its pillar's dye; a calendar event has no pillar,
+ * so it is ink on plain cloth. It is the only block this size on the screen, so it is what you see first.
+ */
+function Lead({ row, now, onCheck }: { row: Row_; now: Date; onCheck: (i: Item) => void }) {
   const t = useTheme();
-  const fg = primary ? t.actionInk : quiet ? t.muted : t.ink;
+  const { event, item } = row;
+  const pillar = item?.pillar ?? null;
+  const bg = pillar ? t.dye[pillar] : t.action;
+  const fg = pillar ? t.onDye : t.actionInk;
+  const icon = item ? itemIcon(item) : "calendar-dots";
+  const line = event
+    ? [`${hhmm(event.start)} to ${hhmm(event.end)}`, event.location].filter(Boolean).join(" · ")
+    : [hhmm(row.at!), itemSubtitle(item!, now, { when: false })].filter(Boolean).join(" · ");
+  return (
+    <Pressable onPress={item ? () => router.push(`/item/${item.id}`) : undefined} accessibilityRole={item ? "button" : undefined}
+      style={({ pressed }) => ({ backgroundColor: bg, borderRadius: 24, padding: 18, paddingBottom: 16, overflow: "hidden", opacity: pressed && item ? 0.88 : 1 })}>
+      {/* The same icon again, oversized and faint: the block's own pattern. The words keep clear of it. */}
+      <View pointerEvents="none" style={{ position: "absolute", right: -22, bottom: -30, opacity: 0.07 }}><Icon name={icon} size={168} color={fg} /></View>
+      <Row gap={8}>
+        <Icon name={icon} size={20} color={fg} />
+        <Text style={{ flex: 1, fontFamily: font.bodySemi, fontSize: 15, color: fg, ...tabular }}>{until(row.at!, now)}</Text>
+        {item ? <Check item={item} onCheck={() => onCheck(item)} size={32} color={fg} /> : null}
+      </Row>
+      <Text numberOfLines={3} style={{ fontFamily: font.headingBold, fontSize: 25, lineHeight: 32, letterSpacing: -0.4, color: fg, marginTop: 14, marginRight: 84 }}>{event ? event.title : item!.title}</Text>
+      <Text numberOfLines={2} style={{ fontFamily: font.bodyMedium, fontSize: 15, lineHeight: 21, color: fg, marginTop: 4, marginRight: 84, ...tabular }}>{line}</Text>
+      {row.clash ? <Row gap={6} style={{ marginTop: 6 }}><Icon name="warning-circle" size={16} color={fg} /><Text style={{ fontFamily: font.bodySemi, fontSize: 15, color: fg }}>Overlaps another event</Text></Row> : null}
+    </Pressable>
+  );
+}
+
+function EventRow({ event, clash }: { event: CalEvent; clash?: boolean }) {
+  const t = useTheme();
+  return (
+    <Row gap={12} style={{ minHeight: 52, paddingVertical: 7 }}>
+      <Mono style={{ width: TIME_COLUMN }}>{event.allDay ? "All day" : hhmm(event.start)}</Mono>
+      <View style={{ width: 34, alignItems: "center" }}><Icon name={clash ? "warning-circle" : "calendar-dots"} size={24} color={clash ? t.critical : t.muted} /></View>
+      <View style={{ flex: 1 }}>
+        <Text numberOfLines={2} style={{ fontFamily: font.bodyMedium, fontSize: 16, lineHeight: 22, color: t.ink }}>{event.title}</Text>
+        {event.location || clash ? <Muted numberOfLines={1}>{[clash ? "Overlaps another event" : null, event.location].filter(Boolean).join(" · ")}</Muted> : null}
+      </View>
+    </Row>
+  );
+}
+
+/** One pillar's focus this season, on its own dye: the next step you can finish from here, or the goal while there is none. */
+function FocusBlock({ goal, item, onCheck }: { goal: Goal; item?: Item; onCheck?: () => void }) {
+  const t = useTheme();
+  return (
+    <Pressable onPress={() => router.push(item ? `/item/${item.id}` : "/goals")} accessibilityRole="button"
+      accessibilityLabel={`${PILLAR_LABEL[goal.pillar]}: ${goal.title}. ${item ? `Next: ${item.title}` : "No next step yet"}`}
+      style={({ pressed }) => ({ flexGrow: 1, flexBasis: "46%", minHeight: 136, borderRadius: radius, padding: 14, justifyContent: "space-between", backgroundColor: t.dye[goal.pillar], opacity: pressed ? 0.85 : 1 })}>
+      <Row style={{ justifyContent: "space-between" }}>
+        <Icon name={goal.pillar} size={34} color={t.onDye} />
+        {item && onCheck ? <Check item={item} onCheck={onCheck} color={t.onDye} /> : null}
+      </Row>
+      <View>
+        <Text numberOfLines={2} style={{ fontFamily: font.bodySemi, fontSize: 17, lineHeight: 22, color: t.onDye }}>{item?.title ?? goal.title}</Text>
+        <Text numberOfLines={1} style={{ fontFamily: font.bodyMedium, fontSize: 14, lineHeight: 19, color: t.onDye }}>{item ? goal.title : "No next step yet"}</Text>
+      </View>
+    </Pressable>
+  );
+}
+
+/** A way into something, by its icon. `lit` when it is the hour for it. */
+function Tool({ icon, label, onPress, big, lit }: { icon: IconName; label: string; onPress: () => void; big?: boolean; lit?: boolean }) {
+  const t = useTheme();
+  const bg = lit ? t.action : big ? t.raised : t.surface;
+  const fg = lit ? t.actionInk : t.ink;
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
       style={({ pressed }) => ({
-        flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: quiet ? 40 : 52, borderRadius: 14,
-        backgroundColor: primary ? t.action : quiet ? "transparent" : t.sunk, borderWidth: quiet ? 1 : 0, borderColor: t.line, opacity: pressed ? 0.8 : 1,
+        flex: 1, flexDirection: big ? "row" : "column", alignItems: "center", justifyContent: "center", gap: big ? 10 : 6, minHeight: big ? 60 : 76,
+        borderRadius: 18, paddingHorizontal: 6, backgroundColor: bg, borderWidth: t.dark || big || lit ? 0 : 1, borderColor: t.line, opacity: pressed ? 0.75 : 1,
       })}>
-      <Feather name={icon} size={quiet ? 16 : 20} color={fg} />
-      <Text style={{ fontFamily: font.bodySemi, fontSize: quiet ? 14 : 15, color: fg }}>{label}</Text>
+      <Icon name={icon} size={big ? 26 : 24} color={fg} />
+      <Text style={{ fontFamily: font.bodySemi, fontSize: big ? 17 : 14, textAlign: "center", color: fg }}>{label}</Text>
     </Pressable>
   );
 }

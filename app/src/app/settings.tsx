@@ -1,9 +1,9 @@
-import Feather from "@expo/vector-icons/Feather";
 import Constants from "expo-constants";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { Alert, AppState, Linking, Pressable, Share, Switch, View } from "react-native";
-import { Body, Button, Card, Chip, Field, H1, H2, Label, Muted, Row, Screen, Sheet } from "../components/ui";
+import { Alert, AppState, Linking, Pressable, Share, View } from "react-native";
+import { Icon } from "../components/Icon";
+import { BackBar, Body, Button, Card, Chip, Field, H1, Label, Muted, Row, Screen, Section, Toggle } from "../components/ui";
 import { api, getConnection } from "../lib/api";
 import { calendarAllowed, chosenCalendars, listCalendars, setChosenCalendars, askCalendar, type CalInfo } from "../lib/calendar";
 import { getKv, outboxCount, outboxRetryNow } from "../lib/db";
@@ -51,10 +51,10 @@ export default function Settings() {
   }
 
   return (
-    <Screen header={<Row style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Pressable onPress={() => router.back()} hitSlop={12}><Feather name="arrow-left" size={24} color={t.ink} /></Pressable></Row>}>
+    <Screen header={<BackBar />}>
       <H1>Settings</H1>
 
-      <H2>Sync</H2>
+      <Section icon="arrow-clockwise" title="Sync" />
       <Card>
         {serverOverride() ? <Muted numberOfLines={1}>Testing server: {conn?.serverUrl}</Muted> : null}
         {status ? <Muted>{status.items} items · {status.goals} goals · {status.timeZone}</Muted> : <Muted>Checking…</Muted>}
@@ -64,17 +64,17 @@ export default function Settings() {
         </Row>
       </Card>
 
-      <H2>Morning brief and Close the day</H2>
-      <Muted>Times come from your season (You → Goals and season).</Muted>
+      <Section icon="moon-stars" title="Morning brief and Close the day" />
+      <Muted>Times come from your season. Change them in your profile, under Goals and season.</Muted>
       <Button small kind="secondary" title="Reschedule brief and Close the day" onPress={() => void scheduleRhythm(getKv<Season>("season")).then(() => Alert.alert("Done", "Morning brief and Close the day are set."))} />
 
-      <H2>Calendars</H2>
+      <Section icon="calendar-dots" title="Calendars" />
       <Card>
         {cals.length ? cals.map((c) => (
           <Row key={c.id}>
             <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: c.color }} />
             <View style={{ flex: 1 }}><Body>{c.title}</Body><Muted>{c.account}</Muted></View>
-            <Switch value={chosen ? chosen.includes(c.id) : true} onValueChange={() => toggleCal(c.id)} />
+            <Toggle label={c.title} value={chosen ? chosen.includes(c.id) : true} onValueChange={() => toggleCal(c.id)} />
           </Row>
         )) : (
           <>
@@ -84,12 +84,12 @@ export default function Settings() {
         )}
       </Card>
 
-      <H2>Places</H2>
+      <Section icon="map-pin" title="Places" />
       <Card onPress={() => router.push("/places")}>
-        <Row><Feather name="map-pin" size={16} color={t.muted} /><Body style={{ flex: 1 }}>{places.length ? `${places.length} saved place${places.length > 1 ? "s" : ""}` : "Pins, places and place reminders"}</Body><Feather name="chevron-right" size={18} color={t.muted} /></Row>
+        <Row><Body style={{ flex: 1 }}>{places.length ? `${places.length} saved place${places.length > 1 ? "s" : ""}` : "Pins, places and place reminders"}</Body><Icon name="caret-right" size={18} color={t.muted} /></Row>
       </Card>
 
-      <H2>Google</H2>
+      <Section icon="google-logo" title="Google" />
       <Card>
         {!google ? <Muted>Checking…</Muted> : !google.configured ? (
           <Muted>Google isn't set up on the server yet.</Muted>
@@ -102,7 +102,7 @@ export default function Settings() {
               </View>
             ) : null}
             {google.features.gmail && google.gmailReadAt ? <Muted>Gmail last read for spends {shortDate(google.gmailReadAt)}, {clock(google.gmailReadAt)}.</Muted> : null}
-            <Muted>{google.connected ? `Using ${google.email ?? "your Google account"}. ` : ""}Each permission is asked for on its own, only when you want that feature. Google may say the app isn't verified: tap Advanced → Go to LifeOS.</Muted>
+            <Muted>{google.connected ? `Using ${google.email ?? "your Google account"}. ` : ""}Each permission is asked for on its own, only when you want that feature. Google may say the app isn't verified: tap Advanced, then Go to LifeOS.</Muted>
             {(Object.keys(FEATURE_LABEL) as GoogleFeature[]).map((f) => (
               <Row key={f}>
                 <View style={{ flex: 1, gap: 2 }}><Body>{FEATURE_LABEL[f]}</Body><Muted>{FEATURE_WHY[f]}</Muted></View>
@@ -118,7 +118,7 @@ export default function Settings() {
         )}
       </Card>
 
-      <H2>Journal</H2>
+      <Section icon="notebook" title="Journal" />
       <Card>
         <Muted>Your journal lives only on your LifeOS server and this phone. It is never in the code or the health app.</Muted>
         <Row gap={8} style={{ flexWrap: "wrap" }}>
@@ -136,17 +136,17 @@ export default function Settings() {
         </Row>
       </Card>
 
-      <H2>Health app</H2>
+      <Section icon="health" title="Health app" />
       <Card>
         <Muted>The health score comes in from the health app. Until it's linked, Today asks with one tap.</Muted>
       </Card>
 
-      <H2>About</H2>
+      <Section icon="magnus" title="About" />
       <Card>
         <Body>LifeOS {Constants.expoConfig?.version ?? ""}</Body>
         <Pressable onPress={() => void Linking.openSettings()}><Muted style={{ textDecorationLine: "underline" }}>Android app settings and permissions</Muted></Pressable>
         <Label>Widgets</Label>
-        <Muted>Long-press the home screen → Widgets → LifeOS: a capture bar, a Talk to Magnus button and a Today card. Talking, typing or a photo from a widget goes straight to Magnus without opening the app.</Muted>
+        <Muted>Long-press the home screen, tap Widgets, then LifeOS: a capture bar, a Talk to Magnus button and a Today card. Talking, typing or a photo from a widget goes straight to Magnus without opening the app.</Muted>
       </Card>
     </Screen>
   );

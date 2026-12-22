@@ -4,6 +4,7 @@ import { RoutedBrain } from "./ai/router.js";
 import { ElevenLabsTranscriber } from "./ai/transcribe.js";
 import { ClaudeTidier } from "./ai/tidy.js";
 import { createApp } from "./app.js";
+import { GoogleMaps } from "./google/maps.js";
 import { cachedPreview } from "./domain/linkPreview.js";
 import { createPgDb } from "./db/db.js";
 import { loadEnv } from "./env.js";
@@ -49,6 +50,8 @@ const whatNow = new RoutedWhatNow({
 });
 const app = createApp({
   preview: (url) => cachedPreview(url),
+  // Places: map search and day routes. Without the key, pins still work and search says it isn't set up.
+  maps: env.GOOGLE_MAPS_SERVER_KEY ? new GoogleMaps(env.GOOGLE_MAPS_SERVER_KEY) : null,
   photos,
   boardCoach,
   yearCoach,

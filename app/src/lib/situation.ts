@@ -29,7 +29,8 @@ async function placeNow(now: Date): Promise<string | null> {
   const here = { lat: pos.coords.latitude, lng: pos.coords.longitude };
   const samples = [...(getKv<Sample[]>(SAMPLES) ?? []), { ...here, hour: now.getHours(), weekday: now.getDay() }].slice(-MAX_SAMPLES);
   setKv(SAMPLES, samples);
-  const named = savedPlaces();
+  // Pins ("Car parking") aren't where you are for What now; named places and home/work are.
+  const named = savedPlaces().filter((p) => p.kind !== "pin");
   const learned = learnedPlaces(samples).filter((l) => !named.some((p) => placeLabel(p.name) === l.name));
   return labelFor(here, [...named, ...learned]);
 }

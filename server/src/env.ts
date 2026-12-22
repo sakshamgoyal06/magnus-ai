@@ -32,6 +32,8 @@ const schema = z.object({
   // The Board's pictures: the LifeOS Supabase project's URL and service role key (Storage, private "board" bucket).
   LIFEOS_SUPABASE_URL: z.string().url().optional(),
   LIFEOS_SUPABASE_SERVICE_KEY: z.string().optional(),
+  // Places: Google Maps Platform key for Places API (New) and Routes API, restricted to those two APIs.
+  GOOGLE_MAPS_SERVER_KEY: z.string().optional(),
   PORT: z.coerce.number().default(8080),
 });
 

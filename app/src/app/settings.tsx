@@ -8,7 +8,7 @@ import { api, getConnection } from "../lib/api";
 import { calendarAllowed, chosenCalendars, listCalendars, setChosenCalendars, askCalendar, type CalInfo } from "../lib/calendar";
 import { getKv, outboxCount, outboxRetryNow } from "../lib/db";
 import { scheduleRhythm } from "../lib/notify";
-import { addPlaceHere, askLocation, removePlace, savedPlaces, syncGeofences } from "../lib/places";
+import { savedPlaces } from "../lib/places";
 import { serverOverride } from "../lib/auth";
 import { emit } from "../lib/bus";
 import { clearLocalJournal, journalApi } from "../lib/journal";
@@ -24,8 +24,7 @@ export default function Settings() {
   const [status, setStatus] = useState<Status_ | null>(null);
   const [cals, setCals] = useState<CalInfo[]>([]);
   const [chosen, setChosen] = useState<string[] | null>(chosenCalendars());
-  const [places, setPlaces] = useState(savedPlaces());
-  const [placeName, setPlaceName] = useState("");
+  const places = savedPlaces();
   const [busy, setBusy] = useState<string | null>(null);
   const [google, setGoogle] = useState<GoogleStatus | null>(cachedGoogle());
   useEffect(() => {
@@ -43,17 +42,6 @@ export default function Settings() {
     const nextIds = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
     const value = nextIds.length === all.length ? null : nextIds;
     setChosen(value); setChosenCalendars(value);
-  }
-
-  async function addPlace() {
-    if (!placeName.trim()) return;
-    setBusy("place");
-    try {
-      if (!(await askLocation(true))) { Alert.alert("Location is off", "Allow location “all the time” for place reminders."); return; }
-      await addPlaceHere(placeName);
-      setPlaces(savedPlaces()); setPlaceName("");
-    } catch (e) { Alert.alert("Couldn't get your location", e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(null); }
   }
 
   async function allow(f: GoogleFeature) {
@@ -97,17 +85,8 @@ export default function Settings() {
       </Card>
 
       <H2>Places</H2>
-      <Card>
-        <Muted>Stand at a place and name it. Items with that place nudge you when you arrive.</Muted>
-        {places.map((p) => (
-          <Row key={p.name}><Feather name="map-pin" size={14} color={t.muted} /><Body style={{ flex: 1 }}>{p.name}</Body>
-            <Button small kind="ghost" title="Remove" onPress={() => void removePlace(p.name).then(() => setPlaces(savedPlaces()))} /></Row>
-        ))}
-        <Row gap={8}>
-          <View style={{ flex: 1 }}><Field value={placeName} onChangeText={setPlaceName} placeholder="e.g. Home, Office, DMart" /></View>
-          <Button small title="Here" busy={busy === "place"} onPress={() => void addPlace()} />
-        </Row>
-        <Button small kind="ghost" title="Re-check place reminders" onPress={() => void syncGeofences()} />
+      <Card onPress={() => router.push("/places")}>
+        <Row><Feather name="map-pin" size={16} color={t.muted} /><Body style={{ flex: 1 }}>{places.length ? `${places.length} saved place${places.length > 1 ? "s" : ""}` : "Pins, places and place reminders"}</Body><Feather name="chevron-right" size={18} color={t.muted} /></Row>
       </Card>
 
       <H2>Google</H2>

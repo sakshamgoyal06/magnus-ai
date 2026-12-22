@@ -163,6 +163,9 @@ function App() {
         <Stack.Screen name="board/add" />
         <Stack.Screen name="board/[id]" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="places" />
+        <Stack.Screen name="place-pick" />
+        <Stack.Screen name="route" />
         <Stack.Screen name="entry/[id]" />
         <Stack.Screen name="thread/[id]" />
         <Stack.Screen name="threads" />

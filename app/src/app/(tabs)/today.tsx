@@ -15,6 +15,7 @@ import { eventsBetween, type CalEvent } from "../../lib/calendar";
 import { useCached, useNow } from "../../lib/hooks";
 import { addDaysYmd, conflicts, dayModeCopy, greeting, hhmm, minutesFree, ymd } from "../../lib/logic";
 import { call } from "../../lib/sync";
+import { cachedItems } from "../../lib/db";
 import { font, PILLAR_LABEL, useTheme } from "../../lib/theme";
 import type { Item, Season, Today as TodayT, Week } from "../../lib/types";
 import { updateTodayWidget } from "../../widgets/update";
@@ -54,6 +55,12 @@ export default function Today() {
     void eventsBetween(s, e).then(setEvents).catch(() => setEvents([]));
   }, [now.getHours(), data?.today]);
   useEffect(() => { if (data) void updateTodayWidget(data); }, [data]);
+
+  // Today's things with a place, plus calendar events with an address still ahead: the Route button shows when there are any.
+  const todayYmd = ymd(now);
+  const stopsToday = cachedItems().filter((i) => i.place_id && (i.status === "active" || i.status === "doing")
+    && ((i.due_date && i.due_date <= todayYmd && i.type !== "event") || [i.remind_at, i.event_start].some((s) => s && ymd(new Date(s)) === todayYmd))).length
+    + events.filter((e) => !e.allDay && e.location && e.end > now && ymd(e.start) === todayYmd).length;
 
   if (!data) {
     return (
@@ -302,6 +309,7 @@ export default function Today() {
       </Row>
       <Row gap={8}>
         <Tool icon="layers" label="On my mind" quiet onPress={() => router.push("/mind")} />
+        {stopsToday ? <Tool icon="map" label={`Route · ${stopsToday}`} quiet onPress={() => router.push("/route")} /> : null}
         {now.getDay() === 0 ? <Tool icon="moon" label="Close the day" quiet onPress={() => router.push("/catch-up")} /> : null}
       </Row>
       {offline ? <Pressable onPress={() => Alert.alert("Offline", "Showing your last saved day. Captures are kept and sent when you're back online.")}><Muted>Showing saved copy</Muted></Pressable> : null}

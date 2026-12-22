@@ -36,8 +36,8 @@ const schema = z.object({
   LIFEOS_SUPABASE_SERVICE_KEY: z.string().optional(),
   // Places: Google Maps Platform key for Places API (New) and Routes API, restricted to those two APIs.
   GOOGLE_MAPS_SERVER_KEY: z.string().optional(),
-  // Magnus Health link: a read-only `lifeos` token from the health app (You › Health Connect › Link LifeOS).
-  // Set, LifeOS reads the owner's 7-day health summary every 30 minutes. Never the health database.
+  // Magnus Health link. Each person's read-only `lifeos` token lives on their health_summaries row;
+  // this one is only the owner's fallback. LifeOS never reads the health database.
   HEALTH_APP_TOKEN: z.string().startsWith("mgt_", "HEALTH_APP_TOKEN is the health app's LifeOS token (mgt_…)").optional(),
   HEALTH_APP_URL: z.string().url().default("https://crewai-production-c221.up.railway.app"),
   PORT: z.coerce.number().default(8080),

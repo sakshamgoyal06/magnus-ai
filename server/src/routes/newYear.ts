@@ -7,6 +7,7 @@ import { finishJourney, journeyState, snoozeJourney } from "../domain/newYear.js
 import { listProfile } from "../domain/profile.js";
 import { Pillar } from "../domain/types.js";
 import { recordUsage } from "../domain/usage.js";
+import { fallbackQueries, stockPictures, type StockPicture } from "../domain/stockPictures.js";
 
 type Handler = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) => void;
 
@@ -14,6 +15,8 @@ export interface YearRouteDeps {
   db: Db; coach: YearCoach | null; today: () => string; timeZone: () => string; now: () => Date;
   /** 429 when this user or LifeOS is at today's AI limit. */
   limit: () => Promise<void>;
+  /** Stock pictures for some searches (Openverse by default; tests pass their own). */
+  pictures?: (queries: string[]) => Promise<StockPicture[]>;
 }
 
 const line = z.string().max(300);
@@ -64,6 +67,13 @@ export function yearRoutes(r: Router, h: Handler, deps: YearRouteDeps) {
       console.error("year breakdown failed", e);
       res.json({ breakdown: null });
     }
+  }));
+
+  // Pictures picked for a goal: Magnus's searches when the app has them, else the goal's own words.
+  r.post("/year/pictures", h(async (req, res) => {
+    const b = z.object({ pillar: Pillar, title: z.string().trim().min(1).max(200), queries: z.array(z.string().max(60)).max(3).nullish() }).parse(req.body);
+    const queries = [...(b.queries ?? []).filter((q) => q.trim()), ...fallbackQueries(b.title, b.pillar)];
+    res.json({ pictures: await (deps.pictures ?? ((q) => stockPictures(q)))(queries) });
   }));
 
   r.post("/year/finish", h(async (req, res) => {

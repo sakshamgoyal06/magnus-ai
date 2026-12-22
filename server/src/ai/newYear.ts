@@ -18,6 +18,8 @@ export interface Breakdown {
   habit: { action: string; every: "day" | "weekday" | "week"; on: string[] | null };
   minimum: string;
   failSafe: { if: string; then: string };
+  /** 2-3 short English photo searches for what reaching this goal looks like. */
+  pictureQueries?: string[];
 }
 
 export interface BreakdownOutput { breakdown: Breakdown | null; model: string | null; usage: { input: number; output: number } | null }
@@ -32,6 +34,7 @@ Break the goal down into:
 - habit: the one steady action that moves it most. action under 7 words, starts with a verb. every is "day", "weekday" or "week"; for "week" give on as 1-4 of sun mon tue wed thu fri sat.
 - minimum: the 2-minute version of that action that still counts on a bad day. Under 9 words, starts with a verb.
 - failSafe: if = the most likely way this slips (under 8 words, no leading "if"); then = what they'll do (under 12 words, starts with a verb, no "I will").
+- pictureQueries: 3 short English stock-photo searches (2-4 words each) showing what having reached this goal looks like: the place, the scene, the feeling. Concrete nouns, no people's names, always in English even if the goal is not.
 Build every part from the goal and its why exactly as written now; if a measure is given, aim the milestones at it. Use only what you're told. Never invent names or facts. If the goal is in Hindi or Hinglish, answer the same way. No emoji, no affirmations, no cliches.`;
 
 const TOOL = {
@@ -51,8 +54,9 @@ const TOOL = {
       },
       minimum: { type: "string" },
       failSafe: { type: "object", additionalProperties: false, properties: { if: { type: "string" }, then: { type: "string" } }, required: ["if", "then"] },
+      pictureQueries: { type: "array", items: { type: "string" } },
     },
-    required: ["measure", "milestones", "habit", "minimum", "failSafe"],
+    required: ["measure", "milestones", "habit", "minimum", "failSafe", "pictureQueries"],
   },
 };
 
@@ -63,6 +67,7 @@ const Output = z.object({
   habit: z.object({ action: short, every: z.enum(["day", "weekday", "week"]), on: z.array(z.enum(["sun", "mon", "tue", "wed", "thu", "fri", "sat"])).nullish() }),
   minimum: short,
   failSafe: z.object({ if: short, then: short }),
+  pictureQueries: z.array(z.string().trim().max(60)).nullish(),
 });
 
 export function describeBreakdown(i: BreakdownInput): string {
@@ -84,6 +89,7 @@ export function cleanBreakdown(b: z.infer<typeof Output>): Breakdown {
     habit: { action: strip(b.habit.action), every: b.habit.every === "week" && !on?.length ? "day" : b.habit.every, on: on?.length ? on : null },
     minimum: strip(b.minimum),
     failSafe: { if: strip(b.failSafe.if).replace(/^if\s+/i, ""), then: strip(b.failSafe.then).replace(/^(then\s+)?(i'?ll|i will)\s+/i, "") },
+    pictureQueries: (b.pictureQueries ?? []).map(strip).filter((q, i, all) => q && all.findIndex((x) => x.toLowerCase() === q.toLowerCase()) === i).slice(0, 3),
   };
 }
 

@@ -15,7 +15,7 @@ import {
   applyBreakdown, blankGoal, markEdited, ownMeasure, replanGoal, type PlanField, builtInBreakdown, DAY_SHORT, finishBody, goalReady, habitWhen, journeyYear, LEAVE_CHIPS, LESSON_CHIPS,
   MAX_GOALS, seedGoals, toggleDay, WEEK, WORDS, yearHeadline, type Draft, type GoalChoice, type PlanGoal, type YPillar,
 } from "../lib/newYear";
-import { yearApi, type JourneyState } from "../lib/newYearApi";
+import { yearApi, type JourneyState, type StockPicture } from "../lib/newYearApi";
 import { newId } from "../lib/sync";
 import { font, PILLAR_LABEL, PILLARS } from "../lib/theme";
 
@@ -54,6 +54,8 @@ export default function NewYear() {
   const [saved, setSaved] = useState<{ pictures: number; failed: number } | null>(null);
   const [burst, setBurst] = useState(0);
   const [sharpening, setSharpening] = useState<string | null>(null);
+  // Pictures picked for each goal, by goal key: first from the goal's words, then from Magnus's searches.
+  const [suggested, setSuggested] = useState<Record<string, StockPicture[]>>({});
   const scroll = useRef<ScrollViewInstance>(null);
 
   useEffect(() => {
@@ -117,9 +119,11 @@ export default function NewYear() {
     const measure = ownMeasure(g);
     updateGoal(key, applyBreakdown(g, builtInBreakdown(g.pillar, g.title, measure)));
     setSharpening(key);
+    const want = (pics: StockPicture[]) => { if (pics.length) setSuggested((cur) => ({ ...cur, [`${key}|${g.title}`]: pics })); };
     void yearApi.breakdown({ pillar: g.pillar, title: g.title, why: g.why || null, measure: measure || null, year: d.year }).then((b) => {
       setSharpening((s) => (s === key ? null : s));
       if (!b) return;
+      if (b.pictureQueries?.length) void yearApi.pictures({ pillar: g.pillar, title: g.title, queries: b.pictureQueries }).then(want);
       // Only if it's still the same goal: a rename since then plans it again.
       setD((cur) => cur ? {
         ...cur,
@@ -127,6 +131,21 @@ export default function NewYear() {
           ? applyBreakdown(x, { ...b, habit: { ...b.habit, on: b.habit.on ?? null } })
           : x),
       } : cur);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
+
+  // Pictures for the goal on screen: from its own words straight away (also when coming back to a draft).
+  useEffect(() => {
+    if (!d || !step.startsWith("plan:")) return;
+    const key = step.slice(5);
+    const g = d.goals.find((x) => x.key === key);
+    if (!g) return;
+    // Keyed by the goal's words too, so a renamed goal gets fresh pictures.
+    const k = `${key}|${g.title}`;
+    if (suggested[k]?.length) return;
+    void yearApi.pictures({ pillar: g.pillar, title: g.title }).then((pics) => {
+      if (pics.length) setSuggested((cur) => (cur[k]?.length ? cur : { ...cur, [k]: pics }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
@@ -227,7 +246,7 @@ export default function NewYear() {
             {step === "goals" ? <OpenGoals d={d} open={open} update={update} /> : null}
             {step === "word" ? <Word d={d} update={update} year={year} /> : null}
             {step === "pick" ? <PickGoals d={d} year={year} update={update} updateGoal={updateGoal} /> : null}
-            {planGoal ? <PlanStep g={planGoal} sharpening={sharpening === planGoal.key} updateGoal={updateGoal} index={named.indexOf(planGoal)} total={named.length} /> : null}
+            {planGoal ? <PlanStep g={planGoal} suggested={suggested[`${planGoal.key}|${planGoal.title}`] ?? []} sharpening={sharpening === planGoal.key} updateGoal={updateGoal} index={named.indexOf(planGoal)} total={named.length} /> : null}
             {step === "letter" ? <Letter d={d} update={update} year={year} /> : null}
             {step === "finale" ? <Finale d={d} year={year} saved={saved} /> : null}
           </Animated.View>
@@ -518,8 +537,8 @@ function placeholderFor(p: YPillar): string {
   return { health: "e.g. Run a 10k under 55 min", wealth: "e.g. Launch the app to 100 paying users", wisdom: "e.g. Read 24 books", joy: "e.g. Ladakh road trip with family" }[p];
 }
 
-function PlanStep({ g, sharpening, updateGoal, index, total }: {
-  g: PlanGoal; sharpening: boolean; updateGoal: (key: string, p: Partial<PlanGoal> | ((g: PlanGoal) => PlanGoal)) => void; index: number; total: number;
+function PlanStep({ g, suggested, sharpening, updateGoal, index, total }: {
+  g: PlanGoal; suggested: StockPicture[]; sharpening: boolean; updateGoal: (key: string, p: Partial<PlanGoal> | ((g: PlanGoal) => PlanGoal)) => void; index: number; total: number;
 }) {
   const c = PILLAR_COLOR[g.pillar];
   // Typing in a field makes it theirs: Magnus's breakdown and a rename leave it alone.
@@ -533,13 +552,16 @@ function PlanStep({ g, sharpening, updateGoal, index, total }: {
       <YTitle size={30}>{g.title}</YTitle>
 
       {/* Picture: the goal's card on the Board. */}
-      <Pressable onPress={() => void pickPicture().then((uri) => uri && set({ picture: uri }))} accessibilityLabel="Add a picture"
+      <Pressable onPress={() => void pickPicture().then((uri) => uri && set({ picture: uri, pictureCredit: null }))} accessibilityLabel="Add a picture"
         style={{ height: g.picture ? 180 : 92, borderRadius: 20, overflow: "hidden", borderWidth: 1, borderColor: g.picture ? c : Y.cardLine, borderStyle: g.picture ? "solid" : "dashed", alignItems: "center", justifyContent: "center", backgroundColor: Y.field }}>
         {g.picture ? <Image source={{ uri: g.picture }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
         {g.picture
           ? <View style={{ position: "absolute", right: 10, bottom: 10, backgroundColor: Y.bg, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 }}><Text style={{ fontFamily: font.bodySemi, color: Y.ink, fontSize: 14 }}>Change picture</Text></View>
           : <><Icon name="images" size={22} color={c} /><Text style={{ fontFamily: font.bodySemi, color: Y.ink, marginTop: 4 }}>Add a picture of where this leads</Text><Text style={{ fontFamily: font.body, color: Y.muted, fontSize: 14 }}>It goes on your Board with the plan below</Text></>}
       </Pressable>
+
+      {g.picture && g.pictureCredit ? <YBody color={Y.muted} style={{ fontSize: 12, marginTop: -6 }}>Photo: {g.pictureCredit}</YBody> : null}
+      <PicturePicks g={g} pictures={suggested} color={c} onPick={(uri, credit) => set({ picture: uri, pictureCredit: credit })} />
 
       <YCard>
         <YLabel color={c}>How you'll know on 31 Dec</YLabel>
@@ -661,5 +683,43 @@ function Finale({ d, year, saved }: { d: Draft; year: number; saved: { pictures:
         <YBody color={Y.muted} style={{ textAlign: "center" }}>Lock it in: goals, repeating actions, a fresh season and your Board, all at once.</YBody>
       )}
     </View>
+  );
+}
+
+/** "Picked for this goal": a row of openly licensed pictures matched to the goal. One tap puts it on the goal. */
+function PicturePicks({ g, pictures, color, onPick }: { g: PlanGoal; pictures: StockPicture[]; color: string; onPick: (uri: string, credit: string) => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
+  if (!pictures.length) return null;
+  async function pick(p: StockPicture) {
+    setBusy(p.id);
+    try {
+      const uri = await yearApi.downloadPicture(p);
+      void Haptics.selectionAsync();
+      setChosen(p.id);
+      onPick(uri, [p.credit, p.license].filter(Boolean).join(" · "));
+    } catch {
+      Alert.alert("Couldn't get that picture", "Try another one, or add your own.");
+    } finally {
+      setBusy(null);
+    }
+  }
+  return (
+    <Animated.View entering={FadeIn} style={{ gap: 8 }}>
+      <YLabel color={color}>Magnus picked these for “{g.title.length > 28 ? `${g.title.slice(0, 28)}…` : g.title}”</YLabel>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+        {pictures.map((p) => {
+          const on = chosen === p.id && !!g.picture;
+          return (
+            <Pressable key={p.id} onPress={() => void pick(p)} disabled={!!busy} accessibilityRole="button" accessibilityLabel={p.title ?? "Picture"}
+              style={({ pressed }) => ({ width: 132, height: 88, borderRadius: 14, overflow: "hidden", borderWidth: on ? 3 : 1, borderColor: on ? color : Y.cardLine, opacity: busy && busy !== p.id ? 0.5 : pressed ? 0.85 : 1 })}>
+              <Image source={{ uri: p.thumb }} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} />
+              {busy === p.id ? <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center" }]}><Text style={{ fontFamily: font.bodySemi, color: "#FFFFFF" }}>…</Text></View> : null}
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      <YBody color={Y.muted} style={{ fontSize: 12 }}>Openly licensed photos. Tap one to put it on this goal, or add your own above.</YBody>
+    </Animated.View>
   );
 }

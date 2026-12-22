@@ -1,4 +1,6 @@
+import { Directory, File, Paths } from "expo-file-system";
 import { request } from "./api";
+import { preparePhoto } from "./photos";
 import { emit } from "./bus";
 import type { Breakdown, YPillar } from "./newYear";
 import type { Goal } from "./types";
@@ -17,6 +19,9 @@ export interface JourneyState {
   letter: { text: string; written: string; year: number } | null;
   northStar: string | null;
 }
+
+/** An openly licensed picture suggested for a goal, with its credit. */
+export interface StockPicture { id: string; thumb: string; url: string; title: string | null; credit: string | null; license: string; landing: string | null }
 
 export interface FinishResult { goals: { id: string; title: string; pillar: YPillar; habitItemId: string | null }[]; closed: string[]; seasonId: string | null }
 
@@ -37,6 +42,32 @@ export const yearApi = {
       return null;
     }
   },
+  /** Pictures picked for a goal: Magnus's searches if there are any, else the goal's own words. Empty when offline. */
+  async pictures(b: { pillar: YPillar; title: string; queries?: string[] | null }): Promise<StockPicture[]> {
+    try {
+      return (await request<{ pictures: StockPicture[] }>(`/v1/year/pictures`, { method: "POST", json: b, timeoutMs: 12_000 })).pictures;
+    } catch {
+      return [];
+    }
+  },
+
+  /** Download a picked stock picture to the phone and shrink it, so it uploads to the Board like a photo. */
+  async downloadPicture(p: StockPicture): Promise<string> {
+    const dir = new Directory(Paths.cache, "goal-pictures");
+    if (!dir.exists) dir.create({ intermediates: true });
+    const dest = new File(dir, `${p.id.replace(/[^a-zA-Z0-9-]/g, "")}.jpg`);
+    if (dest.exists) dest.delete();
+    try {
+      const file = await File.downloadFileAsync(p.url, dest);
+      return await preparePhoto(file.uri);
+    } catch {
+      // The full-size original can be slow or gone; the preview is enough for a card.
+      if (dest.exists) dest.delete();
+      const file = await File.downloadFileAsync(p.thumb, dest);
+      return file.uri;
+    }
+  },
+
   async finish(body: unknown): Promise<FinishResult> {
     const out = await request<FinishResult>(`/v1/year/finish`, { method: "POST", json: body, timeoutMs: 45_000 });
     emit("year", "today", "items", "board");

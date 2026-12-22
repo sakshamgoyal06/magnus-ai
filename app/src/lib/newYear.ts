@@ -11,7 +11,7 @@ const DAY_NAME: Record<Weekday, string> = { mon: "Mon", tue: "Tue", wed: "Wed", 
 
 export interface Habit { action: string; every: "day" | "weekday" | "week"; on: Weekday[] | null; time?: string | null }
 export interface FailSafe { if: string; then: string }
-export interface Breakdown { measure: string; milestones: string[]; habit: Habit; minimum: string; failSafe: FailSafe }
+export interface Breakdown { measure: string; milestones: string[]; habit: Habit; minimum: string; failSafe: FailSafe; pictureQueries?: string[] }
 
 /** What they decided about a goal that was open when the year ended. */
 export type GoalChoice = "keep" | "level_up" | "done" | "let_go";
@@ -30,6 +30,8 @@ export interface PlanGoal {
   minimum: string;
   failSafe: FailSafe;
   picture: string | null;
+  /** Who took a stock picture they picked, and its licence: "Ana · CC BY 4.0". */
+  pictureCredit?: string | null;
   /** The breakdown has been filled in (by Magnus or the built-in one), so don't overwrite their edits. */
   planned: boolean;
   /** Plan fields they typed themselves. Everything else was filled in and follows the goal when it's rewritten. */

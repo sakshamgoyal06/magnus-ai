@@ -107,7 +107,7 @@ export type JournalCandidate = z.infer<typeof JournalCandidate>;
 
 export const UpdateItem = z.object({
   item_id: z.string(),
-  action: z.enum(["start", "done", "pause", "resume", "drop", "progress"]),
+  action: z.enum(["start", "done", "pause", "resume", "drop", "progress", "reschedule"]),
   rating: z.enum(["loved", "fine", "not_for_me"]).nullable(),
   note: z.string().nullable(),
   pause_reason: z.enum(PAUSE_REASONS).nullable(),
@@ -116,6 +116,10 @@ export const UpdateItem = z.object({
   progress_add: z.number().nullable(),
   progress_set: z.number().nullable(),
   progress_stage: z.string().nullable(),
+  /** reschedule: the new due day. Missing on older calls. */
+  due_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+  /** reschedule of a reminder: the new time. */
+  remind_at: z.string().datetime({ offset: true }).nullish(),
 });
 export type UpdateItem = z.infer<typeof UpdateItem>;
 
@@ -209,6 +213,17 @@ export interface BrainInput {
   recall?: string[] | null;
   /** Live reply text for the app's streaming chat. Leave out for a plain request. */
   stream?: BrainStream | null;
+  /**
+   * Coaching through a task dump: "start" when this message is the dump (ask everything first, save
+   * nothing), "continue" while they're answering (ask what's left, then give the plan and save it).
+   */
+  coach?: "start" | "continue" | "quick" | null;
+  /** Coaching start: open with "take a breath" (their first couple of dumps, or a very long one). */
+  calm?: boolean | null;
+  /** How much is already open, and whether to point it out once today (they're over the limit). */
+  load?: { open: number; today: number; slipped: number; nudge: boolean } | null;
+  /** While coaching: what's already on their plate today (open items due or slipped, today's events), one line each. */
+  plate?: string[] | null;
 }
 
 export interface OrganizeContext {

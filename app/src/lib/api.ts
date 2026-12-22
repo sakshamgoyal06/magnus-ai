@@ -229,12 +229,14 @@ async function captureStream(
   touch();
   try {
     let res: Awaited<ReturnType<typeof streamingFetch>>;
+    // Today's phone calendar, so a task-dump plan can fit around it. Never blocks sending.
+    const calendar = await todaysCalendar();
     try {
       res = await streamingFetch(c.serverUrl + "/v1/captures/stream", {
         method: "POST",
         signal: ctrl.signal,
         headers: { authorization: `Bearer ${c.token}`, "content-type": "application/json", accept: "text/event-stream", ...FEATURES },
-        body: JSON.stringify({ clientId: u.clientId, kind: u.kind, text: u.text, capturedAt: u.capturedAt }),
+        body: JSON.stringify({ clientId: u.clientId, kind: u.kind, text: u.text, capturedAt: u.capturedAt, ...(calendar.length ? { calendar } : {}) }),
       });
     } catch (e) {
       if (on.signal.aborted) throw new StoppedError();
@@ -423,4 +425,15 @@ export interface HistoryRow {
   id: string; client_id: string; kind: string; text: string | null; transcript: string | null; shared_url: string | null;
   status: string; reply: string | null; cards: import("./types").Card[] | null; undone_at: string | null; captured_at: string;
   feedback?: "up" | "down" | null;
+}
+
+/** Today's events from the phone's calendar for the chat, or none if calendar access is off or fails. */
+async function todaysCalendar(): Promise<{ title: string; start: string; end: string; allDay: boolean }[]> {
+  try {
+    const { todaysEvents } = await import("./calendar");
+    const events = await Promise.race([todaysEvents(), new Promise<never[]>((r) => setTimeout(() => r([]), 1500))]);
+    return events.slice(0, 40).map((e) => ({ title: e.title.slice(0, 200), start: e.start.toISOString(), end: e.end.toISOString(), allDay: !!e.allDay }));
+  } catch {
+    return [];
+  }
 }

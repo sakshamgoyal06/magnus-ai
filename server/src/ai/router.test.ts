@@ -105,3 +105,13 @@ describe("task dumps get talked through", () => {
     expect(isTaskDump({ text: dump, sharedUrl: "https://example.com" })).toBe(false);
   });
 });
+
+describe("fast path leaves two-in-one adds to the model", () => {
+  it("never files only the first of two titles", () => {
+    for (const s of [
+      "add no smoking and being Cyrus to my watch list", "add Jiyein Kyun to songs and Sapiens to my reading list",
+      "watch: Dune, Past Lives", "add Kesariya aur Tum Hi Ho to songs", "add Dune & Arrival to watch",
+    ]) expect(fastPath(at(s)), s).toBeNull();
+    expect(fastPath(at("add Past Lives to watch"))).not.toBeNull();
+  });
+});

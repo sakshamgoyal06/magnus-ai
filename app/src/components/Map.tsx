@@ -29,7 +29,7 @@ export const Map = forwardRef<MapRef, Omit<MapProps, "ref"> & { style?: StylePro
     return (
       <View style={[{ alignItems: "center", justifyContent: "center", backgroundColor: t.sunk, borderRadius: 16, padding: 16, gap: 8 }, props.style]}>
         <Icon name="map-trifold" size={36} color={t.muted} />
-        <Muted style={{ textAlign: "center" }}>The map shows in the next app build. Search, pins and routes work below.</Muted>
+        <Muted style={{ textAlign: "center" }}>The map isn't switched on in this build yet. Saved places and routes still work.</Muted>
       </View>
     );
   }

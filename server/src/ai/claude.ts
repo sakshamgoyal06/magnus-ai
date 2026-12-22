@@ -122,6 +122,7 @@ const SAVE_ITEM = {
         },
       }),
       bring_up: nullable({ ...str, description: "Only for \"next time I see / talk to / meet <person>\" (\"agli baar Maa se baat ho\"): that person's name. The thing then comes back whenever they do; leave remind_at null." }),
+      place_id: nullable({ ...str, description: "Only when Saved places are listed: the id of the saved place this happens at (\"buy atta at DMart\" when DMart is saved). Never invent ids." }),
     },
   },
 } as const;
@@ -303,6 +304,59 @@ const JOURNAL_CANDIDATE = {
     },
   },
 } as const;
+
+const FIND_PLACE = {
+  name: "find_place",
+  description:
+    "Look a place up on the map when they need one and it isn't in their saved places: \"where's the nearest Honda service center?\", " +
+    "\"get the car serviced\" (which service center?), \"dinner at Toit tonight\", \"a good dentist near office\". The app shows up to three matches " +
+    "under your reply and they tap the right one. Call it at most once per place, and never for a place already in Saved places (use its place_id).",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["query", "near", "for_item"],
+    properties: {
+      query: { ...str, description: "What to search, the way you'd type it into Google Maps: \"Honda service center\", \"Toit Indiranagar\", \"dentist\"." },
+      near: nullable({ ...str, description: "An area they named (\"Koramangala\", \"near office\" with office's area if known). Null searches near where they are." }),
+      for_item: nullable({ ...str, description: "What the place is for: the exact title of a save_item in this same message, or an id from the open items or related things. Null when they only asked where something is." }),
+    },
+  },
+} as const;
+
+const PIN_PLACE = {
+  name: "pin_place",
+  description:
+    "Save where they are right now under a name, when they say so: \"this is where I parked\", \"car is here\", \"this is the service center\", " +
+    "\"remember this chai stall\", \"yahan wali dukaan save karo\". The phone's position is attached by the app. Saying the same name again moves the pin " +
+    "(today's parking replaces yesterday's). Don't also save a memory item for the same thing.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["name", "note", "for_item"],
+    properties: {
+      name: { ...str, description: "Short name as they'd say it: \"Car parking\", \"Sharma service center\", \"Chai stall\"." },
+      note: nullable({ ...str, description: "Any detail they gave, in their words: \"B2 near pillar 14\"." }),
+      for_item: nullable({ ...str, description: "An item this spot belongs to: the title of a save_item in this message or an id from the open items. Usually null." }),
+    },
+  },
+} as const;
+
+/** How Magnus uses places, sent only to apps that show place cards. */
+export function describePlacesBlock(p: NonNullable<BrainInput["places"]>): string {
+  const out = [
+    "Places (this app shows maps):",
+    p.lines.length ? "Saved places (id | name | kind | address | note | distance | saved on):" : "No saved places yet.",
+    ...p.lines,
+    "- A thing that happens at a saved place gets that place_id on save_item. \"Where did I park?\" and \"that service center?\" are answered from Saved places (name, note, when saved); the app shows a Take me there button.",
+    p.here
+      ? "- \"This is where I parked\", \"car is here\", \"remember this place\": pin_place. The phone sent where it is."
+      : "- \"This is where I parked\": still call pin_place; the phone didn't send where it is, so the card asks them to tap Pin where I am. Say so in a few words.",
+    p.canSearch
+      ? "- When a to-do needs a place they haven't saved and the place matters (a service center, a restaurant, a doctor, a shop for something specific), or they ask where something is, call find_place. Say briefly that the matches are below to pick from; never name places, addresses, ratings or distances yourself, you don't know them. Don't search for everyday errands that need no particular place (\"buy milk\")."
+      : "- Map search is not set up yet: if they ask where a place is, say you can't look places up yet; they can pin a place by standing there.",
+  ];
+  return out.join("\n");
+}
 
 export const CAPTURE_TOOLS = [SAVE_ITEM, UPDATE_ITEM, SET_MODE, LOG_SPEND, EDIT_SPEND];
 /** With the organize context: moving, people and journal candidates too. */
@@ -499,8 +553,12 @@ export class ClaudeBrain implements Brain {
           : input.coach === "quick" ? [{ type: "text" as const, text: COACH_QUICK }] : []),
         ...(input.coach === "start" || input.coach === "continue" ? [{ type: "text" as const, text: describePlate(input.plate ?? []) }] : []),
         ...(input.load ? [{ type: "text" as const, text: describeLoad(input.load) }] : []),
+        ...(input.places ? [{ type: "text" as const, text: describePlacesBlock(input.places) }] : []),
       ],
-      tools: input.organize ? ORGANIZE_TOOLS : CAPTURE_TOOLS,
+      tools: [
+        ...(input.organize ? ORGANIZE_TOOLS : CAPTURE_TOOLS),
+        ...(input.places ? [PIN_PLACE, ...(input.places.canSearch ? [FIND_PLACE] : [])] : []),
+      ],
       tool_choice: { type: "auto" },
       messages: [
         // Earlier turns as a real conversation, so a follow-up ("and what about Friday?") makes sense.

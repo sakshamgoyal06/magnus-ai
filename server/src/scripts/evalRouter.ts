@@ -60,6 +60,8 @@ export function actionKind(a: BrainAction): { kind: string; list: string | null;
     case "remember_person": return { kind: "person", list: null };
     case "journal_candidate": return { kind: "journal", list: null };
     case "set_mode": return { kind: "mode", list: null };
+    case "find_place": return { kind: "find_place", list: null };
+    case "pin_place": return { kind: "pin", list: null };
   }
 }
 

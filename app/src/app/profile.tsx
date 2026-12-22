@@ -21,12 +21,13 @@ const APP_COMMIT = (process.env.EXPO_PUBLIC_COMMIT ?? "").slice(0, 7);
 const USAGE: [keyof Me["usage"]["today"], string][] = [["captures", "Captures"], ["journal", "Journal entries"], ["aiReads", "AI reads"], ["drafts", "Drafts"]];
 
 /** One menu for everything about you that isn't today: Magnus's picture of you, goals, people, money, settings. */
-const MENU: [React.ComponentProps<typeof Feather>["name"], string, string, "/about" | "/goals" | "/people" | "/spends" | "/settings" | "/lessons" | "/knows"][] = [
+const MENU: [React.ComponentProps<typeof Feather>["name"], string, string, "/about" | "/goals" | "/people" | "/spends" | "/places" | "/settings" | "/lessons" | "/knows"][] = [
   ["user", "What Magnus knows about you", "About you, and your goal and what matters for each pillar. Magnus reads this before every reply.", "/about"],
   ["target", "Goals and season", "North star, one focus per pillar, non-negotiables, day times.", "/goals"],
   ["users", "People", "Who Magnus knows about, birthdays, what they've seen and want.", "/people"],
   ["credit-card", "Money", "Spends from chat and bank emails, and what to check.", "/spends"],
-  ["settings", "Settings and connections", "Google, calendars, places, health app, sync, widgets.", "/settings"],
+  ["map-pin", "Places", "Pins and places you picked, place reminders, today's route.", "/places"],
+  ["settings", "Settings and connections", "Google, calendars, health app, sync, widgets.", "/settings"],
   ["book-open", "What Magnus learned", "Where things go, learned from your moves.", "/lessons"],
   ["compass", "What What now has learned", "What you tend to start and skip, what it reads from your phone, and a way to forget it.", "/knows"],
 ];

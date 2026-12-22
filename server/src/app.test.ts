@@ -203,3 +203,43 @@ describe("API", () => {
     expect(failed.body.entry.original_text).toBe("made up");
   });
 });
+
+describe("places API", () => {
+  it("saves a picked place onto an item, plans a day route offline, and deletes with restore", async () => {
+    const item = await call("/v1/items", { method: "POST", json: { type: "todo", title: "Car service", dueDate: "2026-12-03" } });
+    expect(item.status).toBe(201);
+    const saved = await call("/v1/places", { method: "POST", json: {
+      name: "Honda Indiranagar", lat: 12.978, lng: 77.64, source: "search", googlePlaceId: "g1", address: "100ft Rd", itemId: item.body.id,
+    } });
+    expect(saved.status).toBe(200);
+    expect(saved.body.item.place_id).toBe(saved.body.place.id);
+
+    const list = await call("/v1/places");
+    expect(list.body.search).toBe(false);
+    expect(list.body.places.length).toBe(1);
+
+    // No map key in tests: search says so, the route still works on straight-line guesses.
+    expect((await call("/v1/places/search?q=dentist")).status).toBe(503);
+    const route = await call("/v1/places/route", { method: "POST", json: { origin: { lat: 12.97, lng: 77.59 }, mode: "two_wheeler" } });
+    expect(route.status).toBe(200);
+    expect(route.body.route.estimated).toBe(true);
+    expect(route.body.route.stops.map((s: { title: string }) => s.title)).toEqual(["Car service"]);
+    expect(route.body.route.navigateUrl).toContain("destination_place_id=g1");
+
+    const del = await call(`/v1/places/${saved.body.place.id}`, { method: "DELETE" });
+    expect(del.body.itemIds).toEqual([item.body.id]);
+    const back = await call(`/v1/places/${saved.body.place.id}/restore`, { method: "POST", json: { itemIds: del.body.itemIds } });
+    expect(back.status).toBe(200);
+    const one = await call(`/v1/places/${saved.body.place.id}`);
+    expect(one.body.items.map((i: { id: string }) => i.id)).toEqual([item.body.id]);
+  });
+
+  it("imports place reminders from the phone once", async () => {
+    const body = { places: [{ name: "Home", lat: 12.9, lng: 77.6, radius: 200 }, { name: "Gym", lat: 12.95, lng: 77.62 }] };
+    const a = await call("/v1/places/import", { method: "POST", json: body });
+    expect(a.body.added.length).toBe(2);
+    const b = await call("/v1/places/import", { method: "POST", json: body });
+    expect(b.body.added.length).toBe(0);
+    expect(b.body.places.length).toBe(2);
+  });
+});

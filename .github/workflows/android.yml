@@ -73,6 +73,8 @@ jobs:
         run: npx expo prebuild --platform android --no-install --clean
         env:
           CI: 1
+          # Google map inside the app (Places, map picker, route). Empty secret: the app builds without the map.
+          GOOGLE_MAPS_ANDROID_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_KEY }}
 
       - name: Build release APK
         working-directory: app/android

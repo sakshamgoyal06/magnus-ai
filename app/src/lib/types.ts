@@ -23,6 +23,8 @@ export interface Item {
   progress: Progress | null; pause_reason: PauseReason | null; pause_note: string | null; resume_trigger: ResumeTrigger | null;
   paused_at: string | null; due_date: string | null; remind_at: string | null; event_start: string | null; event_end: string | null;
   person: string | null; place: string | null; source: string; source_detail: string | null; url: string | null;
+  /** The saved place this happens at, when there is one (see Places). */
+  place_id?: string | null;
   cover_url: string | null; fit: Fit | null; rating: Rating | null; done_note: string | null; group_id: string | null;
   parent_id: string | null; goal_id: string | null; moved_count: number; completed_at: string | null;
   deleted_at: string | null; created_at: string; updated_at: string;
@@ -71,7 +73,13 @@ export type Card =
   | {
       kind: "spend"; spend: Spend; outcome: "added" | "merged" | "possible_duplicate" | "edited" | "deleted";
       bankAmount?: number; saidAmount?: number; sender?: string | null; duplicateOf?: Spend | null;
-    };
+    }
+  /** A spot pinned where the phone was ("this is where I parked"). */
+  | { kind: "place"; place: Place; created: boolean; item?: Item }
+  /** "Pin this" when the phone didn't send where it is: tap Pin where I am. */
+  | { kind: "place_pin"; name: string; note: string | null; itemId: string | null }
+  /** Map matches to pick from. Nothing is saved until one is tapped. */
+  | { kind: "place_choices"; query: string; near: string | null; choices: PlaceHit[]; itemId: string | null; itemTitle: string | null; error?: string | null };
 
 export interface CaptureResult {
   captureId: string; status: "processed" | "failed"; transcript: string | null; reply: string | null; cards: Card[]; error?: string;
@@ -192,4 +200,24 @@ export interface AskResult {
   journal: { id: string; entry_date: string; text: string; summary: string | null }[];
   spends: { id: string; amount: number; direction: string; merchant: string | null; category: string; spent_at: string }[];
   chat: { id: string; captured_at: string; said: string; reply: string | null }[];
+}
+
+// ---------- places ----------
+export type PlaceKind = "pin" | "place" | "home" | "work";
+export interface Place {
+  id: string; name: string; kind: PlaceKind; source: string; lat: number; lng: number; address: string | null;
+  google_place_id: string | null; maps_url: string | null; radius: number; note: string | null; updated_at: string; created_at: string;
+}
+export interface PlaceHit {
+  googlePlaceId: string; name: string; address: string | null; type: string | null; lat: number; lng: number; mapsUrl: string | null; distanceM?: number | null;
+}
+export type TravelMode = "drive" | "two_wheeler" | "walk";
+export interface RouteStop {
+  key: string; title: string; placeName: string; lat: number; lng: number; at?: string | null; itemId?: string | null;
+  placeId?: string | null; googlePlaceId?: string | null; stayMin?: number | null;
+  order: number; arriveAt: string; leaveAt: string; travelMin: number; distanceM: number; late: boolean;
+}
+export interface DayRoute {
+  stops: RouteStop[]; polyline: string | null; totalMin: number; totalKm: number; leaveBy: string | null;
+  navigateUrl: string; mode: TravelMode; estimated: boolean;
 }

@@ -251,16 +251,18 @@ function onCaptured(u: CaptureUpload, captureId: string, transcript: string | nu
   }
   drop(u.audioUri);
   u.imageUris?.forEach(drop);
-  const items = cards.flatMap((c) => ("item" in c ? [c.item] : []));
+  const items = cards.flatMap((c) => ("item" in c && c.item ? [c.item] : []));
   if (items.length) cacheItems(items);
   for (const i of items) if (i.remind_at) void scheduleReminder(i);
+  // A pin from chat: pull places so the map, Take me there and place reminders know it.
+  if (cards.some((c) => c.kind === "place")) void import("./places").then((p) => p.syncPlaces()).catch(() => {});
   emit("chat", "items", "today");
 }
 
 export async function undoCapture(chatId: string, captureId: string, cards: Card[]) {
   await api.undo(captureId);
   updateChat(chatId, { undone: true });
-  for (const c of cards) if ("item" in c) void cancelReminder(c.item.id);
+  for (const c of cards) if ("item" in c && c.item) void cancelReminder(c.item.id);
   // A day write-up kept in the journal is gone from the server now: take the phone's copy too.
   if (cards.some((c) => c.kind === "journal")) {
     const { removeChatEntries } = await import("./journal");
@@ -280,6 +282,8 @@ export async function refreshItems(full = false) {
   emit("items");
   const { cachedItems } = await import("./db");
   void reconcileReminders(cachedItems());
+  // Places ride along: cheap, and keeps place reminders and the map current.
+  void import("./places").then((p) => p.syncPlaces()).catch(() => {});
 }
 
 /** Undo a capture's cards, and if the phone is offline, queue the undo for later. */
@@ -288,7 +292,7 @@ async function takeBack(chatId: string, captureId: string, cards: Card[]) {
     await undoCapture(chatId, captureId, cards);
   } catch {
     updateChat(chatId, { undone: true });
-    for (const c of cards) if ("item" in c) void cancelReminder(c.item.id);
+    for (const c of cards) if ("item" in c && c.item) void cancelReminder(c.item.id);
     void call({ method: "POST", path: `/v1/captures/${captureId}/undo` }).catch(() => {});
     emit("chat", "items", "today");
   }

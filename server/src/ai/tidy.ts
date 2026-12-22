@@ -68,7 +68,9 @@ export class ClaudeTidier implements VoiceTidier {
         model: this.opts.model,
         max_tokens: Math.min(4000, 200 + Math.ceil(input.text.length / 2)),
         output_config: { effort: "low" },
-        system: [{ type: "text", text: TIDY_SYSTEM, cache_control: { type: "ephemeral" } }],
+        // Copying a note with small fixes needs no thinking, and thinking is most of the wait.
+        thinking: { type: "disabled" },
+        system: [{ type: "text", text: TIDY_SYSTEM, cache_control: { type: "ephemeral", ttl: "1h" } }],
         messages: [{ role: "user", content: tidyPrompt(input) }],
       },
       // Filing waits for this, so it must be quick; on a timeout the original words are used.

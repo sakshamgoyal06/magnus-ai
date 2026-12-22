@@ -21,6 +21,8 @@ const schema = z.object({
   LIFEOS_MODEL_FAST: z.string().default("claude-haiku-5-5"),
   LIFEOS_MODEL_SMART: z.string().default("claude-sonnet-5-5"),
   LIFEOS_CAPTURE_EFFORT: z.enum(["low", "medium", "high"]).default("low"),
+  /** Haiku (the everyday chat tier) answers without thinking first: about 3x fewer tokens to wait for. "adaptive" turns it back on. */
+  LIFEOS_FAST_THINKING: z.enum(["off", "adaptive"]).default("off"),
   LIFEOS_TZ: z.string().default("Asia/Kolkata"),
   // Goal check: how many days between Magnus's reviews of goals vs. what actually happened. 0 turns it off.
   LIFEOS_REVIEW_EVERY_DAYS: z.coerce.number().int().min(0).max(30).default(3),

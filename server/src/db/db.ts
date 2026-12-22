@@ -62,8 +62,14 @@ export const OWNER_ID = "00000000-0000-4000-8000-000000000001";
  */
 export async function asUser<T>(root: Db, userId: string, fn: (tx: Db) => Promise<T>): Promise<T> {
   return root.transaction(async (tx) => {
-    await tx.query(`select set_config('role', 'lifeos_app', true), set_config('app.user_id', $1, true)`, [userId]);
-    return fn(tx);
+    // Not awaited on its own: the request's first query is sent right behind it on the same
+    // connection, saving a round trip on every request. Postgres runs them in order, so the role
+    // and user are set before anything reads; if it fails, the transaction fails with it.
+    const ready = tx.query(`select set_config('role', 'lifeos_app', true), set_config('app.user_id', $1, true)`, [userId]);
+    ready.catch(() => {});
+    const out = await fn(tx);
+    await ready;
+    return out;
   });
 }
 

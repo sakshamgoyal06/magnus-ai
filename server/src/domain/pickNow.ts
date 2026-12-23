@@ -1,3 +1,4 @@
+import { doneForToday } from "./comebacks.js";
 import type { Db } from "../db/db.js";
 import { activeMode } from "./modes.js";
 import { currentSeason, goalGap, listGoals } from "./goals.js";
@@ -98,7 +99,7 @@ async function gather(db: Db, today: string, now: Date, tz: string) {
   const mode = await activeMode(db, today);
   const season = await currentSeason(db);
   const goals = await listGoals(db);
-  const items = await listItems(db, { status: ["active", "doing"], someday: false, limit: 2000 });
+  const items = (await listItems(db, { status: ["active", "doing"], someday: false, limit: 2000 })).filter((i) => !doneForToday(i, now, tz));
   const mood = await todayMood(db, today).catch(() => null);
   const rows = await db.query<LogRow & { item_id: string | null; acted_at: string | null; shown_at: string; flips: Flip[] }>(
     `select item_id, kind, item_type, list, pillar, size, effort, part_of_day, situation, action, finished, flips, shown_at, acted_at

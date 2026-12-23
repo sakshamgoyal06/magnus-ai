@@ -1,4 +1,4 @@
-import { doneRecurring, stopRepeat } from "./comebacks.js";
+import { doneRecurring, reopenRecurring, stopRepeat } from "./comebacks.js";
 import type { Db } from "../db/db.js";
 import { nextStatus, type StatusAction } from "./status.js";
 import type { Fit, Item, ItemType, ListName, Pillar, Progress, Source } from "./types.js";
@@ -140,6 +140,10 @@ export async function changeStatus(db: Db, id: string, change: StatusAction): Pr
   if (change.action === "done") {
     const next = await doneRecurring(db, id);
     if (next) return next;
+  }
+  if (change.action === "reopen") {
+    const back = await reopenRecurring(db, id);
+    if (back) return back;
   }
   if (change.action === "drop") await stopRepeat(db, id);
   const item = await getItem(db, id);

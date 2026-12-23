@@ -1,16 +1,16 @@
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Icon } from "../components/Icon";
+import { Icon, type IconName } from "../components/Icon";
 import { itemIcon } from "../components/ItemRow";
-import { Body, Button, Chip, H2, IconButton, Label, Muted, Row } from "../components/ui";
+import { Body, Button, H2, IconButton, Label, Muted, Row } from "../components/ui";
 import { emit } from "../lib/bus";
 import { cachedItem, cachedItems, getKv, setKv } from "../lib/db";
 import { useNow } from "../lib/hooks";
-import { mmss, nextRound, POMODORO, type RoundKind } from "../lib/logic";
+import { doneForToday, mmss, nextRound, POMODORO, type RoundKind } from "../lib/logic";
 import { cancelFocusBell, scheduleFocusBell } from "../lib/notify";
 import { call, newId } from "../lib/sync";
 import { font, tabular, useTheme, type Pillar } from "../lib/theme";
@@ -27,19 +27,35 @@ async function logRound(r: Round, completed: boolean) {
   emit("week");
 }
 
+/** Smaller while you choose a task, so the list has room; full size once the round is running. */
 const DIAL = 280;
-const BAND = 22;
+const DIAL_SETUP = 200;
 
 /** The time left, as a band of the task's dye that shortens towards the top. */
-function Dial({ left, color, track }: { left: number; color: string; track: string }) {
-  const r = (DIAL - BAND) / 2;
+function Dial({ size, left, color, track }: { size: number; left: number; color: string; track: string }) {
+  const band = Math.round(size * 0.08);
+  const r = (size - band) / 2;
   const around = 2 * Math.PI * r;
-  const c = DIAL / 2;
+  const c = size / 2;
   return (
-    <Svg width={DIAL} height={DIAL} style={{ position: "absolute" }}>
-      <Circle cx={c} cy={c} r={r} stroke={track} strokeWidth={BAND} fill="none" />
-      {left > 0 ? <Circle cx={c} cy={c} r={r} stroke={color} strokeWidth={BAND} fill="none" strokeDasharray={`${around * left} ${around}`} transform={`rotate(-90 ${c} ${c})`} /> : null}
+    <Svg width={size} height={size} style={{ position: "absolute" }}>
+      <Circle cx={c} cy={c} r={r} stroke={track} strokeWidth={band} fill="none" />
+      {left > 0 ? <Circle cx={c} cy={c} r={r} stroke={color} strokeWidth={band} fill="none" strokeDasharray={`${around * left} ${around}`} transform={`rotate(-90 ${c} ${c})`} /> : null}
     </Svg>
+  );
+}
+
+/** One thing to work on: its icon, its words, and a tick when picked. */
+function TaskRow({ icon, label, selected, onPress }: { icon?: IconName; label: string; selected: boolean; onPress: () => void }) {
+  const t = useTheme();
+  const fg = selected ? t.actionInk : t.ink;
+  return (
+    <Pressable onPress={onPress} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={label}
+      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 14, backgroundColor: selected ? t.action : t.raised, opacity: pressed ? 0.8 : 1 })}>
+      <Icon name={icon ?? "timer"} size={18} color={selected ? fg : t.muted} />
+      <Text numberOfLines={2} style={{ flex: 1, fontFamily: font.bodyMedium, fontSize: 16, lineHeight: 22, color: fg }}>{label}</Text>
+      {selected ? <Icon name="check" size={18} color={fg} /> : null}
+    </Pressable>
   );
 }
 
@@ -52,7 +68,9 @@ export default function Focus() {
   const [round, setRound] = useState<Round | null>(() => getKv<Round>(KEY));
   const [pickedId, setPickedId] = useState<string | null>(itemId ?? round?.itemId ?? null);
   const picked = pickedId ? cachedItem(pickedId) : null;
-  const candidates = cachedItems().filter((i) => (i.status === "doing" || i.status === "active") && !i.someday && ["todo", "idea", "follow_up", "list_item"].includes(i.type)).slice(0, 8);
+  // The task you came here with leads the list, so it is in view and picked.
+  const candidates = cachedItems().filter((i) => !doneForToday(i, now) && (i.status === "doing" || i.status === "active") && !i.someday && ["todo", "idea", "follow_up", "list_item"].includes(i.type))
+    .sort((a, b) => Number(b.id === itemId) - Number(a.id === itemId)).slice(0, 8);
 
   const endsAt = round ? new Date(round.startedAt).getTime() + round.minutes * 60_000 : 0;
   const left = round ? Math.max(0, (endsAt - now.getTime()) / 1000) : POMODORO.focus * 60;
@@ -84,6 +102,7 @@ export default function Focus() {
 
   const isBreak = round?.kind !== "focus" && !!round;
   const color = isBreak ? t.dye.joy : picked?.pillar ? t.dye[picked.pillar] : t.ink;
+  const dial = round ? DIAL : DIAL_SETUP;
   const progress = round ? 1 - left / (round.minutes * 60) : 0;
 
   return (
@@ -93,14 +112,16 @@ export default function Focus() {
         <IconButton icon="x" label="Close" size={24} onPress={() => router.back()} style={{ marginRight: -10 }} />
       </Row>
 
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 16 }}>
-        <View style={{ width: DIAL, height: DIAL, alignItems: "center", justifyContent: "center" }}>
-          <Dial left={round ? 1 - progress : 1} color={color} track={t.raised} />
-          {picked?.pillar && !isBreak ? <Icon name={picked.pillar} size={34} color={t.pillar[picked.pillar]} /> : <Icon name={isBreak ? "coffee" : "timer"} size={34} color={t.muted} />}
-          <Text style={{ fontFamily: font.headingBold, fontSize: 60, lineHeight: 72, letterSpacing: -1, color: t.ink, ...tabular }}>{mmss(left)}</Text>
+      {/* Everything between the title and the button scrolls, so a long list or large text never runs into the dial. */}
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, justifyContent: round ? "center" : "flex-start", gap: 20 }} showsVerticalScrollIndicator={false}>
+      <View style={{ alignItems: "center", gap: 16 }}>
+        <View style={{ width: dial, height: dial, alignItems: "center", justifyContent: "center" }}>
+          <Dial size={dial} left={round ? 1 - progress : 1} color={color} track={t.raised} />
+          {picked?.pillar && !isBreak ? <Icon name={picked.pillar} size={round ? 34 : 26} color={t.pillar[picked.pillar]} /> : <Icon name={isBreak ? "coffee" : "timer"} size={round ? 34 : 26} color={t.muted} />}
+          <Text style={{ fontFamily: font.headingBold, fontSize: round ? 60 : 44, lineHeight: round ? 72 : 54, letterSpacing: -1, color: t.ink, ...tabular }}>{mmss(left)}</Text>
           <Muted style={{ fontSize: 16 }}>{finished ? (round!.kind === "focus" ? "Round done" : "Break over") : isBreak ? "Stand up, water, look far" : round ? "Focus" : "25 minutes"}</Muted>
         </View>
-        {picked ? (
+        {!round ? null : picked ? (
           <H2 numberOfLines={2} style={{ textAlign: "center" }}>{picked.title}</H2>
         ) : <Body style={{ color: t.muted }}>No task picked. Just focus.</Body>}
         {round ? (
@@ -116,19 +137,17 @@ export default function Focus() {
         ) : null}
       </View>
 
-      {!round ? (
-        <View style={{ gap: 10 }}>
-          {candidates.length ? (
-            <>
-              <Label>Work on</Label>
-              <Row style={{ flexWrap: "wrap" }}>
-                <Chip label="Nothing specific" selected={!pickedId} onPress={() => setPickedId(null)} />
-                {candidates.map((c) => <Chip key={c.id} label={c.title.length > 28 ? c.title.slice(0, 27) + "…" : c.title} icon={itemIcon(c)} selected={pickedId === c.id} onPress={() => setPickedId(c.id)} />)}
-              </Row>
-            </>
-          ) : null}
-          <Button icon="play" title="Start 25 minutes" onPress={() => begin("focus", POMODORO.focus, 0)} />
+      {!round && candidates.length ? (
+        <View style={{ gap: 8 }}>
+          <Label>Work on</Label>
+          <TaskRow label="Nothing specific" selected={!pickedId} onPress={() => setPickedId(null)} />
+          {candidates.map((c) => <TaskRow key={c.id} label={c.title} icon={itemIcon(c)} selected={pickedId === c.id} onPress={() => setPickedId(c.id)} />)}
         </View>
+      ) : null}
+      </ScrollView>
+
+      {!round ? (
+        <Button icon="play" title="Start 25 minutes" onPress={() => begin("focus", POMODORO.focus, 0)} />
       ) : finished ? (
         <Row gap={8}>
           <Button title="Stop" kind="secondary" style={{ flex: 1 }} onPress={() => void stop()} />

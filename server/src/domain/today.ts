@@ -76,8 +76,12 @@ export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata
   );
   const focusItems = await db.query<Item>(
     `select * from items where deleted_at is null and status in ('active','doing') and not someday
-       and goal_id = any($1) order by status desc, created_at limit 12`,
-    [focus.map((g) => g.id)],
+       and goal_id = any($1)
+       -- A repeat done today is still active, but it isn't the next step until its next time.
+       and not (completed_at is not null and (completed_at at time zone $3)::date = $2::date
+         and (remind_at is null or (remind_at at time zone $3)::date > $2::date))
+     order by status desc, created_at limit 12`,
+    [focus.map((g) => g.id), today, timeZone],
   );
   const resumedItems = resumed.length
     ? await db.query<Item>(`select * from items where id = any($1)`, [resumed])

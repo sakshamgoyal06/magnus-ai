@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pickIsStale, catchUpCount, widgetMinutesFree, backoffMs, blocksQueue, failCause, failMessage, multipartBody, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId, nextEvent, widgetData, widgetFlash, parseQuick, pushToDay, receiptLine } from "./logic.ts";
+import { doneForToday, pickIsStale, catchUpCount, widgetMinutesFree, backoffMs, blocksQueue, failCause, failMessage, multipartBody, conflicts, extractUrl, minutesFree, mmss, nextRound, sharedAppFromUrl, snoozeTime, whenLabel, addDaysYmd, journalPrefix, playUrl, youtubeId, nextEvent, widgetData, widgetFlash, parseQuick, pushToDay, receiptLine } from "./logic.ts";
 
 test("pomodoro: short breaks, long break after 4 focus rounds", () => {
   assert.deepEqual(nextRound("focus", 1), { kind: "short_break", minutes: 5 });
@@ -195,4 +195,14 @@ test("receipt line: when it comes back, and when Magnus picked the date", () => 
   assert.equal(receiptLine({ ...blank, due_date: "2026-12-11", type: "todo" }, now, { whenGuessed: true }), "Comes back tomorrow (picked for you)");
   assert.equal(receiptLine({ ...blank, person: "Aman", place: "Jaipur", type: "todo" }, now), "Aman · @ Jaipur");
   assert.equal(receiptLine({ ...blank, type: "list_item" }, now), null);
+});
+
+test("a repeat done today counts as done until its next day", () => {
+  const now = new Date(2026, 11, 23, 10, 0);
+  const i = { status: "active", completed_at: new Date(2026, 11, 23, 9, 30).toISOString(), remind_at: new Date(2026, 11, 24, 9, 0).toISOString() };
+  assert.equal(doneForToday(i, now), true);
+  assert.equal(doneForToday(i, new Date(2026, 11, 24, 8, 0)), false);
+  assert.equal(doneForToday({ ...i, remind_at: new Date(2026, 11, 23, 20, 0).toISOString() }, now), false);
+  assert.equal(doneForToday({ ...i, completed_at: null }, now), false);
+  assert.equal(doneForToday({ ...i, status: "done" }, now), false);
 });

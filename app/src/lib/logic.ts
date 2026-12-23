@@ -155,6 +155,16 @@ export function whenLabel(item: { due_date: string | null; remind_at: string | n
   return null;
 }
 
+/**
+ * A repeating thing already done today: it stays open with completed_at set and its reminder on a later
+ * day. Same rule as the server's doneForToday.
+ */
+export function doneForToday(item: { status: string; completed_at: string | null; remind_at: string | null }, now: Date): boolean {
+  if ((item.status !== "active" && item.status !== "doing") || !item.completed_at) return false;
+  const today = ymd(now);
+  return ymd(new Date(item.completed_at)) === today && (!item.remind_at || ymd(new Date(item.remind_at)) > today);
+}
+
 /** What each "check" reason on a receipt means, in a few words. */
 export const CHECK_LABEL: Record<string, string> = {
   close_call: "could go elsewhere", new_person: "new person", new_list: "new list", date: "date picked for you",

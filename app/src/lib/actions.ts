@@ -1,6 +1,6 @@
 import { emit } from "./bus";
 import { cachedItem, patchCachedItem } from "./db";
-import { cancelReminder } from "./notify";
+import { cancelReminder, scheduleReminder } from "./notify";
 import { syncGeofences } from "./places";
 import { call } from "./sync";
 import type { Item, PauseReason, Rating, ResumeTrigger } from "./types";
@@ -12,10 +12,17 @@ function optimistic(id: string, patch: Partial<Item>) {
   emit("items", "today");
 }
 
+/** Keep the server's answer: a repeating thing marked done comes back open, at its next time. */
+function settle(item: Item | null) {
+  if (!item?.id) return;
+  patchCachedItem(item);
+  if (item.status === "active" && item.remind_at) void scheduleReminder(item);
+}
+
 export async function markDone(item: Pick<Item, "id">, rating?: Rating, note?: string) {
   optimistic(item.id, { status: "done", completed_at: new Date().toISOString(), rating: rating ?? null });
   void cancelReminder(item.id);
-  await call({ method: "POST", path: `/v1/items/${item.id}/status`, json: { action: "done", rating, note } });
+  settle(await call<Item>({ method: "POST", path: `/v1/items/${item.id}/status`, json: { action: "done", rating, note } }));
   emit("today", "items");
   void syncGeofences();
 }
@@ -43,7 +50,7 @@ export async function dropItem(id: string, note?: string) {
 }
 export async function reopenItem(id: string) {
   optimistic(id, { status: "active", completed_at: null });
-  await call({ method: "POST", path: `/v1/items/${id}/status`, json: { action: "reopen" } });
+  settle(await call<Item>({ method: "POST", path: `/v1/items/${id}/status`, json: { action: "reopen" } }));
   emit("today", "items");
 }
 export async function logProgress(id: string, b: { add?: number; set?: number; stage?: string }) {

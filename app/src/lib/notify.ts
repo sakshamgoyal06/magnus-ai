@@ -47,16 +47,17 @@ export async function askNotificationPermission(): Promise<boolean> {
 
 const reminderId = (itemId: string) => `item:${itemId}`;
 
-export async function scheduleReminder(item: Pick<Item, "id" | "title" | "remind_at" | "pillar" | "original_text">, at?: Date) {
+export async function scheduleReminder(item: Pick<Item, "id" | "title" | "remind_at" | "pillar" | "original_text"> & Pick<Partial<Item>, "url" | "quiet">, at?: Date) {
   const when = at ?? (item.remind_at ? new Date(item.remind_at) : null);
   if (!when || when.getTime() < Date.now() + 5_000) return;
   await Notifications.cancelScheduledNotificationAsync(reminderId(item.id)).catch(() => {});
+  if (item.quiet) return;
   await Notifications.scheduleNotificationAsync({
     identifier: reminderId(item.id),
     content: {
       title: item.title,
       body: item.original_text && item.original_text !== item.title ? item.original_text : "Reminder",
-      data: { itemId: item.id, title: item.title, url: `lifeos://item/${item.id}` },
+      data: { itemId: item.id, title: item.title, at: when.toISOString(), url: item.url?.startsWith("lifeos://") ? item.url : `lifeos://item/${item.id}` },
       categoryIdentifier: CAT_REMINDER,
     },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: when, channelId: CH.reminders },
@@ -67,18 +68,21 @@ export async function cancelReminder(itemId: string) {
   await Notifications.cancelScheduledNotificationAsync(reminderId(itemId)).catch(() => {});
 }
 
-/** Make the phone's scheduled reminders match the server: add missing ones, drop ones for closed items. */
+/** Make the phone's scheduled reminders match the server: add missing ones, move ones whose time changed, drop ones for closed or quiet items. */
 export async function reconcileReminders(items: Item[]) {
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-  const have = new Set(scheduled.map((n) => n.identifier).filter((id) => id.startsWith("item:")));
+  const have = new Map(scheduled.filter((n) => n.identifier.startsWith("item:"))
+    .map((n) => [n.identifier, (n.content.data as Record<string, unknown> | undefined)?.at]));
   const want = new Set<string>();
   for (const i of items) {
-    if (i.deleted_at || !["active", "doing"].includes(i.status) || !i.remind_at) continue;
+    if (i.deleted_at || !["active", "doing"].includes(i.status) || !i.remind_at || i.quiet) continue;
     if (new Date(i.remind_at).getTime() < Date.now()) continue;
     want.add(reminderId(i.id));
-    if (!have.has(reminderId(i.id))) await scheduleReminder(i);
+    const at = have.get(reminderId(i.id));
+    // Same moment, however it's written. (A snooze is saved to the server too, so both agree.)
+    if (typeof at !== "string" || Date.parse(at) !== Date.parse(i.remind_at)) await scheduleReminder(i);
   }
-  for (const id of have) if (!want.has(id)) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+  for (const id of have.keys()) if (!want.has(id)) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
 }
 
 export async function snoozeReminder(itemId: string, title: string, choice: "hour" | "tonight" | "tomorrow", briefTime?: string) {

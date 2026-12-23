@@ -67,6 +67,7 @@ export default function Goals() {
         <Button small icon="images" title="Board" onPress={() => router.push("/board")} />
         <Button small kind="secondary" icon="arrow-counter-clockwise" title="Redo season" onPress={() => setEditing(true)} />
       </Row>
+      <Notice icon="repeat" title="Your normal week" line="Gym, reading, work hours: what your days are made of, and whether it fits." onPress={() => router.push("/routines")} />
       <Notice icon="confetti" title={`Plan ${planYear}`} line="Look back, choose your year's goals, and give each a bad-day minimum." onPress={() => router.push({ pathname: "/new-year", params: { force: "1" } })} />
       {order.map((p) => {
         const mine = goals.filter((g) => g.pillar === p && (g.status === "focus" || g.status === "waiting"));

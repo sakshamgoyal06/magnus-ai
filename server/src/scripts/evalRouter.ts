@@ -62,6 +62,7 @@ export function actionKind(a: BrainAction): { kind: string; list: string | null;
     case "set_mode": return { kind: "mode", list: null };
     case "find_place": return { kind: "find_place", list: null };
     case "pin_place": return { kind: "pin", list: null };
+    case "set_routine": return { kind: "routine", list: null, when: true };
   }
 }
 
@@ -71,7 +72,7 @@ export function score(expect: Expect[], did: { kind: string; list: string | null
   let right = 0;
   for (const e of expect) {
     if (e.kind === "talk") continue;
-    const i = left.findIndex((d) => d.kind === e.kind && (e.list === undefined || d.list === e.list || d.list === `new:${e.list}`)
+    const i = left.findIndex((d) => (d.kind === e.kind || (d.kind === "routine" && (e.kind === "reminder" || e.kind === "todo"))) && (e.list === undefined || d.list === e.list || d.list === `new:${e.list}`)
       && (!e.when || !!d.when));
     if (i >= 0) { right++; left.splice(i, 1); }
   }

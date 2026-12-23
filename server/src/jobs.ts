@@ -3,7 +3,7 @@ import type { Journaler } from "./ai/journal.js";
 import { scopedDb, type Db } from "./db/db.js";
 import { REVIEW_FROM_HOUR, REVIEW_UNTIL_HOUR, reviewDue, runGoalReview, type Reviewer } from "./domain/goalReview.js";
 import { weeklyReflection } from "./domain/journal.js";
-import { nightlySweep } from "./domain/comebacks.js";
+import { nightlySweep, rollOver } from "./domain/comebacks.js";
 import { runResumeTriggers } from "./domain/resume.js";
 import { checkGmail, checkNewSpends } from "./domain/moneyAlerts.js";
 import { syncGmailSpends, type SpendReader } from "./domain/spends.js";
@@ -73,6 +73,9 @@ export async function runUserJobs(root: Db, u: { id: string; time_zone: string; 
     if (weekday === "Sun" && hour >= 19 && (await claim("whatnow_profile"))) await weeklyTasteSummary(db, deps.whatNow, today);
   }
 
+  // Repeats from late last night that nobody ticked move on to their next time.
+  if (hour >= ROLL_OVER_HOUR && hour < COMEBACK_SWEEP_HOUR && (await claim("comeback_rollover"))) await rollOver(db, today, tz);
+
   // Comebacks: late evening, repeats that went by move on, untapped pings count as missed, and
   // tomorrow's pings and brief are planned (the phone picks them up on its next sync).
   if (hour >= COMEBACK_SWEEP_HOUR && (await claim("comeback_sweep"))) await nightlySweep(db, today, tz, now);
@@ -106,6 +109,8 @@ export async function runUserJobs(root: Db, u: { id: string; time_zone: string; 
 }
 
 export const COMEBACK_SWEEP_HOUR = 22;
+/** Before this, ticking last night's routine still counts for last night. */
+export const ROLL_OVER_HOUR = 4;
 
 /** 0–49: the latest a 10-minute tick can start inside the hour and still run. */
 export function minuteFor(userId: string) {

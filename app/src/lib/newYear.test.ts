@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyBreakdown, needsPlan, markEdited, ownMeasure, replanGoal, blankGoal, builtInBreakdown, finishBody, goalReady, habitWhen, journeyYear, seedGoals, toggleDay, type Draft } from "./newYear.ts";
+import { applyBreakdown, needsPlan, markEdited, ownMeasure, replanGoal, blankGoal, builtInBreakdown, finishBody, goalReady, habitPart, habitWhen, journeyYear, seedGoals, toggleDay, type Draft } from "./newYear.ts";
 
 test("offered from 15 Dec to 31 Jan for the year being planned", () => {
   assert.equal(journeyYear("2026-12-14"), null);
@@ -17,6 +17,12 @@ test("built-in breakdown fits the goal's shape", () => {
   assert.equal(builtInBreakdown("wisdom", "Read 24 books").minimum, "Read one page");
   assert.equal(builtInBreakdown("wealth", "Save 5 lakh").habit.action, "Move savings on payday");
   assert.equal(builtInBreakdown("joy", "Ladakh road trip").habit.every, "week");
+});
+
+test("a habit always has a part of the day: theirs, or the usual one", () => {
+  assert.equal(habitPart({ action: "Read 20 pages" }), "evening");
+  assert.equal(habitPart({ action: "Run 30 min" }), "morning");
+  assert.equal(habitPart({ action: "Run 30 min", part: "night" }), "night");
 });
 
 test("habit days read well and the last day stays", () => {

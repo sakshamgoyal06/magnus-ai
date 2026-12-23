@@ -2,13 +2,14 @@ import Anthropic from "@anthropic-ai/sdk";
 import { ITEM_TYPES, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.js";
 import { PERSON_ROLES } from "../domain/people.js";
 import { REPEAT_EVERY, WEEKDAYS } from "../domain/comebacks.js";
+import { PARTS, PRIORITIES } from "../domain/rhythm.js";
 import { describeContext } from "../domain/chatContext.js";
 import { parseToolCall, SPEND_CATEGORY_NAMES, type Brain, type BrainAction, type BrainInput, type BrainOutput, type OrganizeContext } from "./brain.js";
 
 const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
 const str = { type: "string" };
 const date = { type: "string", description: "YYYY-MM-DD" };
-const instant = { type: "string", description: "ISO 8601 with the +05:30 offset, e.g. 2026-12-04T09:00:00+05:30" };
+const instant = { type: "string", description: "ISO 8601 with the +05:30 offset, e.g. 2026-12-04T18:20:00+05:30" };
 
 const SAVE_ITEM = {
   name: "save_item",
@@ -358,7 +359,44 @@ export function describePlacesBlock(p: NonNullable<BrainInput["places"]>): strin
   return out.join("\n");
 }
 
-export const CAPTURE_TOOLS = [SAVE_ITEM, UPDATE_ITEM, SET_MODE, LOG_SPEND, EDIT_SPEND];
+const SET_ROUTINE = {
+  name: "set_routine",
+  description:
+    "Make, change or stop something that's part of their normal week: \"gym in the morning\", \"journal every night\", \"read in the evening, 3 times a week\" (kind routine: it rings and is ticked off), " +
+    "or time that's simply taken: \"I work 1 to 9 on weekdays\", \"college till 4\" (kind block: never rings). One call per thing. Leave out what they didn't say (null); the app finds a free time and the roomiest days itself.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["action", "routine", "title", "kind", "part", "at", "days", "times_per_week", "minutes", "priority", "remind", "pillar", "goal_id"],
+    properties: {
+      action: { type: "string", enum: ["create", "update", "stop"] },
+      routine: nullable({ ...str, description: "For update and stop: the id in brackets from their normal week." }),
+      title: nullable({ ...str, description: "Short, in their words: \"Gym\", \"Read\", \"Work\"." }),
+      kind: nullable({ type: "string", enum: ["routine", "block"] }),
+      part: nullable({ type: "string", enum: [...PARTS], description: "The part of the day they said. Null if they didn't say." }),
+      at: nullable({ ...str, description: "Start time HH:MM, 24h, ONLY if they said a clock time." }),
+      days: nullable({ type: "array", items: { type: "string", enum: [...WEEKDAYS] }, description: "Only the days they named; weekdays is mon to fri. Null means every day (or the app picks, with times_per_week)." }),
+      times_per_week: nullable({ type: "integer", description: "\"3 times a week\" with no days named: 3. The app picks the days." }),
+      minutes: nullable({ type: "integer", description: "How long, if said or clear from start and end. A block needs it (1 to 9 is 480)." }),
+      priority: nullable({ type: "string", enum: [...PRIORITIES], description: "must: happens even on a bad day. should: the usual. nice: can slip. Only when they say or it's plain." }),
+      remind: nullable({ type: "boolean", description: "False only if they don't want a ping." }),
+      pillar: nullable({ type: "string", enum: [...PILLARS] }),
+      goal_id: nullable({ ...str, description: "The goal it serves, from the Goals list. Never invent ids." }),
+    },
+  },
+} as const;
+
+/** Routines and the honest look at their week. Fixed text, so it's cached with the rest. */
+export const ROUTINES = `Their normal week (routines, habits, working hours):
+- Things they do regularly, or time that's always taken, are set_routine, never save_item with repeat. save_item repeat stays for plain recurring reminders that aren't part of a day ("pay rent on the 1st", "water the plants every Sunday").
+- When they describe their day ("gym in the morning, creative work, then work in the afternoon, read at night"), make each one, then say in two or three lines how the day looks, with times only if they gave them.
+- Never put things at 9:00 because nothing was said. For a one-off reminder without a time, use a free moment that suits it, around their routines and work, and set when_guessed.
+- You oversee the whole week. You're given how much room each day has left. When they ask if it's realistic, or keep adding to a full day, answer straight, with those numbers: what doesn't fit and one or two concrete ways out: fewer days ("gym 3 times a week, not 7"), splitting across days, shorter, or parking the least important. Lean on what they actually do ("done 3 of the last 12"). Ask which matters most when you can't tell, then set priority.
+- Weekends are for fun and rest. If they're filling up with work and chores, say so and offer to keep those to weekdays. Letting a "nice" routine slip on a weekend or a bad day is fine; don't guilt them.
+- Don't change or stop a routine they didn't ask you to change. Suggest it, and do it when they agree ("yes, do that").
+- If work hours are marked as a guess and it matters, ask for the real ones once.`;
+
+export const CAPTURE_TOOLS = [SAVE_ITEM, UPDATE_ITEM, SET_ROUTINE, SET_MODE, LOG_SPEND, EDIT_SPEND];
 /** With the organize context: moving, people and journal candidates too. */
 export const ORGANIZE_TOOLS = [...CAPTURE_TOOLS, MOVE_ITEM, TAG_PEOPLE, REMEMBER_PERSON, JOURNAL_CANDIDATE];
 
@@ -465,7 +503,7 @@ export const COACH_CONTINUE = `You are coaching them through a task dump: their 
   3. **No deadline, still matters**: the rest, a line each, saying which moves a goal forward.
   4. **Your day**: one comprehensive numbered order from now to tonight with rough times, covering the new tasks AND what was already on their plate (calendar events as fixed blocks), errands bunched by place, deep work while fresh. Only what fits; say plainly what moves to another day.
   5. Last line: what you saved, e.g. "Saved 7 todos and 2 reminders."
-  Then save each real task once with save_item: a clear finished-state title, original_text from their own words, due_date from the plan, a reminder with remind_at where a time matters (leave for the bike pickup at 6:30), an event for fixed times, goal_id when it serves a goal. Don't save routine steps (getting ready, commute). Vague ones get vague true and a first_step. If something is already in the open items, use update_item (reschedule with due_on for a new day) instead of saving it again.
+  Fit it around their normal week (routines and work hours above). Then save each real task once with save_item: a clear finished-state title, original_text from their own words, due_date from the plan, a reminder with remind_at where a time matters (leave for the bike pickup at 6:30), an event for fixed times, goal_id when it serves a goal. Don't save routine steps (getting ready, commute). Vague ones get vague true and a first_step. If something is already in the open items, use update_item (reschedule with due_on for a new day) instead of saving it again.
 - If they add more tasks while answering, fold them into the plan.
 - If this message isn't about the plan at all, answer it normally and leave the plan open; they'll come back to it.
 Never invent deadlines, dates or facts.`;
@@ -503,6 +541,7 @@ export class ClaudeBrain implements Brain {
       input.activeMode ? `Active life mode: ${input.activeMode}.` : "No life mode is on.",
       input.mood ? `From their journal, today feels ${input.mood}. Match your tone to that.` : "",
       input.context ? describeContext(input.context) : "",
+      input.rhythm ?? "",
       input.money ?? "",
       `Known poem seeds: ${input.poemSeeds.length ? input.poemSeeds.join("; ") : "none yet"}.`,
       ...(input.organize ? describeOrganize(input.organize) : []),
@@ -538,6 +577,7 @@ export class ClaudeBrain implements Brain {
     const fixed: Anthropic.Beta.Messages.BetaTextBlockParam[] = [
       { type: "text" as const, text: noThinking ? `${SYSTEM}\n\n${NO_THINKING_NOTE}` : SYSTEM },
       ...(input.organize ? [{ type: "text" as const, text: ORGANIZE }] : []),
+      { type: "text" as const, text: ROUTINES },
     ];
     fixed[fixed.length - 1] = { ...fixed[fixed.length - 1]!, cache_control: cache };
     const params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming = {

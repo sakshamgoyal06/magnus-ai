@@ -21,9 +21,10 @@ const APP_COMMIT = (process.env.EXPO_PUBLIC_COMMIT ?? "").slice(0, 7);
 const USAGE: [keyof Me["usage"]["today"], string][] = [["captures", "Captures"], ["journal", "Journal entries"], ["aiReads", "AI reads"], ["drafts", "Drafts"]];
 
 /** One menu for everything about you that isn't today: Magnus's picture of you, goals, people, money, settings. */
-const MENU: [IconName, string, string, "/about" | "/goals" | "/people" | "/spends" | "/places" | "/settings" | "/lessons" | "/knows"][] = [
+const MENU: [IconName, string, string, "/about" | "/goals" | "/people" | "/spends" | "/places" | "/settings" | "/lessons" | "/knows" | "/routines"][] = [
   ["identification-card", "What Magnus knows about you", "About you, and your goal and what matters for each pillar. Magnus reads this before every reply.", "/about"],
   ["target", "Goals and season", "North star, one focus per pillar, non-negotiables, day times.", "/goals"],
+  ["repeat", "Routines and your week", "What you do on most days, work hours, and whether it all fits.", "/routines"],
   ["users", "People", "Who Magnus knows about, birthdays, what they've seen and want.", "/people"],
   ["wallet", "Money", "Spends from chat and bank emails, and what to check.", "/spends"],
   ["map-pin", "Places", "Pins and places you picked, place reminders, today's route.", "/places"],

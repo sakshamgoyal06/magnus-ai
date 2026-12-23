@@ -1,6 +1,7 @@
 import type { Db } from "../db/db.js";
 import { changeStatus, getItem } from "./items.js";
 import { resolvePerson } from "./people.js";
+import { logRoutineItem, overfullLine, tickDay } from "./routines.js";
 import { addDays, localDate } from "./time.js";
 import type { Item } from "./types.js";
 
@@ -233,7 +234,10 @@ export async function advanceRecurring(db: Db, c: Comeback, tz: string, now: Dat
 export async function doneRecurring(db: Db, itemId: string, now = new Date()): Promise<Item | null> {
   const c = await recurringFor(db, itemId);
   if (!c) return null;
-  return advanceRecurring(db, c, await userTimeZone(db), now, true);
+  const tz = await userTimeZone(db);
+  const item = await getItem(db, itemId);
+  await logRoutineItem(db, itemId, tickDay(item?.remind_at ?? null, now, tz), "done");
+  return advanceRecurring(db, c, tz, now, true);
 }
 
 // ---------------------------------------------------------------- person and someday
@@ -292,7 +296,7 @@ const dayBounds = (day: string, tz: string) => [zonedInstant(day, "00:00", tz).t
 async function askedFor(db: Db, day: string, tz: string): Promise<Item[]> {
   const [from, to] = dayBounds(day, tz);
   return db.query<Item>(
-    `select * from items where deleted_at is null and status in ('active','doing') and remind_at >= $1 and remind_at < $2 order by remind_at`,
+    `select * from items where deleted_at is null and status in ('active','doing') and remind_at >= $1 and remind_at < $2 and not quiet order by remind_at`,
     [from, to],
   );
 }
@@ -401,6 +405,8 @@ export async function buildBrief(db: Db, day: string, tz: string, opts: { folded
   more += Math.max(0, events.length - 2);
   due.slice(0, 2).forEach((i) => push(i.remind_at ? `${i.title} (${localTime(new Date(i.remind_at), tz)})` : i.title));
   more += Math.max(0, due.length - 2);
+  const tooFull = await overfullLine(db, day, tz).catch(() => null);
+  if (tooFull) push(tooFull);
   for (const f of (opts.folded ?? []).slice(0, 1)) push(f.kind === "before_event" && f.body?.includes("Bring up:") ? `${f.title}: ${f.body.split("\n").pop()}` : f.title);
   if (slipped?.n) push(`${slipped.n} slipped. Catch up takes a minute.`);
   // Someday only when there's room: it's the gentlest line.
@@ -525,6 +531,21 @@ export async function actOnPing(db: Db, id: string, action: PingAction, now = ne
 // ---------------------------------------------------------------- the night sweep
 
 /**
+ * Early each morning: a repeat whose time went by yesterday after the evening sweep (reading at 22:30)
+ * moves to its next time, so it rings again tonight instead of sitting in Catch up.
+ */
+export async function rollOver(db: Db, today: string, tz: string): Promise<number> {
+  const rows = await db.query<Comeback>(
+    `select c.* from comebacks c join items i on i.id = c.item_id
+     where c.kind = 'recurring' and c.status = 'active' and i.deleted_at is null and i.status in ('active','doing')
+       and (i.remind_at at time zone $2)::date < $1::date`, [today, tz],
+  );
+  const dayStart = new Date(zonedInstant(today, "00:00", tz).getTime() - 1000);
+  for (const c of rows) await advanceRecurring(db, c, tz, dayStart, false);
+  return rows.length;
+}
+
+/**
  * Once a night: repeats that went by move on to their next time, pings nobody tapped count as
  * missed, comebacks whose item is closed are settled, and tomorrow is planned.
  */
@@ -537,6 +558,7 @@ export async function nightlySweep(db: Db, today: string, tz: string, now = new 
       await db.query(`update comebacks set status = 'done', updated_at = now() where id = $1`, [c.id]);
       continue;
     }
+    if (item.status === "paused") continue;
     if (!item.remind_at || Date.parse(item.remind_at) <= now.getTime() || item.status === "done") {
       await advanceRecurring(db, c, tz, now, false);
       advanced++;

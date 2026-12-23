@@ -3,6 +3,7 @@ import type { ChatContext } from "../domain/chatContext.js";
 import { ITEM_TYPES, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.js";
 import { PERSON_ROLES } from "../domain/people.js";
 import { REPEAT_EVERY, WEEKDAYS } from "../domain/comebacks.js";
+import { PARTS, PRIORITIES } from "../domain/rhythm.js";
 
 /**
  * What Magnus can do with one capture. Claude returns these as tool calls; they are validated
@@ -190,10 +191,30 @@ export const EditSpend = z.object({
 });
 export type EditSpend = z.infer<typeof EditSpend>;
 
+/** "Gym every morning", "I work 1 to 9", "make reading 3 times a week", "stop the evening walk". */
+export const SetRoutine = z.object({
+  action: z.enum(["create", "update", "stop"]),
+  /** update and stop: the id from their normal week, or its name. */
+  routine: z.string().max(200).nullable(),
+  title: z.string().min(1).max(200).nullable(),
+  kind: z.enum(["routine", "block"]).nullable(),
+  part: z.enum(PARTS).nullable(),
+  at: z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).nullable(),
+  days: z.array(z.enum(WEEKDAYS)).max(7).nullable(),
+  times_per_week: z.number().int().min(1).max(7).nullable(),
+  minutes: z.number().int().min(1).max(1080).nullable(),
+  priority: z.enum(PRIORITIES).nullable(),
+  remind: z.boolean().nullable(),
+  pillar: z.enum(PILLARS).nullable(),
+  goal_id: z.string().nullable(),
+});
+export type SetRoutine = z.infer<typeof SetRoutine>;
+
 export type BrainAction =
   | { tool: "save_item"; input: SaveItem }
   | { tool: "update_item"; input: UpdateItem }
   | { tool: "set_mode"; input: SetMode }
+  | { tool: "set_routine"; input: SetRoutine }
   | { tool: "log_spend"; input: LogSpend }
   | { tool: "edit_spend"; input: EditSpend }
   | { tool: "move_item"; input: MoveItem }
@@ -243,6 +264,8 @@ export interface BrainInput {
    * nothing), "continue" while they're answering (ask what's left, then give the plan and save it).
    */
   coach?: "start" | "continue" | "quick" | null;
+  /** Their normal week: routines, taken time, room left per day, and today when it matters. */
+  rhythm?: string | null;
   /** Coaching start: open with "take a breath" (their first couple of dumps, or a very long one). */
   calm?: boolean | null;
   /** How much is already open, and whether to point it out once today (they're over the limit). */
@@ -299,13 +322,13 @@ export function parseToolCall(name: string, input: unknown): BrainAction | null 
   const schemas: Record<string, z.ZodTypeAny> = {
     save_item: SaveItem, update_item: UpdateItem, set_mode: SetMode, log_spend: LogSpend, edit_spend: EditSpend,
     move_item: MoveItem, tag_people: TagPeople, remember_person: RememberPerson, journal_candidate: JournalCandidate,
-    find_place: FindPlace, pin_place: PinPlace,
+    find_place: FindPlace, pin_place: PinPlace, set_routine: SetRoutine,
   };
   const schema = schemas[name];
   if (!schema) return null;
   const parsed = schema.safeParse(
     name === "save_item" ? fillNulls(input, SAVE_ITEM_NESTED)
-      : name === "log_spend" || name === "edit_spend" || name === "move_item" || name === "remember_person" || name === "find_place" || name === "pin_place" ? fillShape(input, (schema as z.ZodObject<z.ZodRawShape>).shape) : input,
+      : name === "log_spend" || name === "edit_spend" || name === "move_item" || name === "remember_person" || name === "find_place" || name === "pin_place" || name === "set_routine" ? fillShape(input, (schema as z.ZodObject<z.ZodRawShape>).shape) : input,
   );
   if (!parsed.success) return null;
   return { tool: name, input: parsed.data } as BrainAction;

@@ -12,6 +12,7 @@ import { font, radius, useTheme } from "../lib/theme";
 import type { Card, Item } from "../lib/types";
 import { ROLE_LABEL, TYPE_LABEL as KIND_LABEL } from "../lib/types";
 import { listLabel } from "../lib/lists";
+import { describe } from "../lib/rhythm";
 import { MoveSheet } from "./MoveSheet";
 import { CATEGORY_META, rupees, shortDate, spendsApi } from "../lib/spends";
 import { Icon, Tile, type IconName } from "./Icon";
@@ -42,6 +43,7 @@ export function headline(c: Card): string {
     case "mode": return `${c.mode.label} until ${c.mode.ends_on}`;
     case "moment_fallback": return "Kept as a moment";
     case "journal": return "Kept in your journal";
+    case "routine": return { created: c.routine.kind === "block" ? "Blocked in your week" : "In your week", updated: "Routine changed", stopped: "Routine stopped" }[c.action];
     case "spend": return SPEND_HEADLINE[c.outcome];
     case "place": case "place_pin": case "place_choices": return placeHeadline(c);
   }
@@ -104,7 +106,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
   return (
     <View style={{ backgroundColor: t.surface, borderRadius: radius, borderWidth: t.dark ? 0 : 1, borderColor: t.line, padding: 14, gap: 8, opacity: undone ? 0.5 : 1 }}>
       <Row gap={12} style={{ alignItems: "flex-start" }}>
-        <Tile name={cardIcon(card, item)} pillar={item?.pillar ?? (card.kind === "spend" ? "wealth" : null)} kind="solid" size={42} />
+        <Tile name={cardIcon(card, item)} pillar={item?.pillar ?? (card.kind === "spend" ? "wealth" : card.kind === "routine" ? card.routine.pillar : null)} kind="solid" size={42} />
         <View style={{ flex: 1 }}>
           <Row gap={6}>
             <Muted style={{ flexShrink: 1 }}>{undone ? "Undone" : placed ? `Moved to ${placed.list ? listLabel(placed.list) : TYPE_LABEL[placed.type]?.toLowerCase()}` : headline(card)}</Muted>
@@ -113,6 +115,12 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
           {item ? <Text style={{ fontFamily: font.bodySemi, fontSize: 17, lineHeight: 23, color: t.ink, textDecorationLine: undone ? "line-through" : "none" }}>{item.title}</Text> : null}
           {receipt ? <Muted>{receipt}</Muted> : null}
           {card.kind === "spend" ? <SpendBody card={card} undone={!!undone} /> : null}
+          {card.kind === "routine" ? (
+            <>
+              <Text style={{ fontFamily: font.bodySemi, fontSize: 17, lineHeight: 23, color: t.ink, textDecorationLine: undone || card.action === "stopped" ? "line-through" : "none" }}>{card.routine.title}</Text>
+              <Muted>{describe(card.routine)}</Muted>
+            </>
+          ) : null}
           {card.kind === "person" ? (
             <>
               <Text style={{ fontFamily: font.bodySemi, fontSize: 17, lineHeight: 23, color: t.ink }}>{card.person.name}</Text>
@@ -142,6 +150,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
               <Link label="Different" disabled={busy} onPress={() => void spendAnswer(() => spendsApi.separate(card.spend.id))} />
             </>
           ) : null}
+          {card.kind === "routine" ? <Link icon="pencil-simple" label="Edit" onPress={() => router.push("/routines")} /> : null}
           {card.kind === "journal" ? <Link label="Open journal" onPress={() => router.push("/journal")} /> : null}
           {item?.type === "moment" ? <Link label="See moments" onPress={() => router.push("/moments")} /> : null}
           {card.kind === "duplicate" && !card.people ? <Link label="Keep only the old one" onPress={() => void keepOriginal()} disabled={busy} /> : null}
@@ -159,6 +168,7 @@ function cardIcon(c: Card, item: Item | null): IconName {
   if (c.kind === "spend") return CATEGORY_META[c.spend.category]?.icon ?? "tag";
   if (c.kind === "mode") return MODE_ICON[c.mode.kind] ?? "cloud-rain";
   if (c.kind === "journal") return "notebook";
+  if (c.kind === "routine") return c.routine.kind === "block" ? "briefcase" : "repeat";
   if (c.kind === "place" || c.kind === "place_pin" || c.kind === "place_choices") return "map-pin";
   return "user";
 }

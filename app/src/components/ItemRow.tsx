@@ -1,7 +1,7 @@
 import { router } from "expo-router";
 import React from "react";
 import { Pressable, Text, View } from "react-native";
-import { whenLabel } from "../lib/logic";
+import { doneForToday, whenLabel } from "../lib/logic";
 import { TYPE_ICON } from "../lib/icons/pick";
 import { font, useTheme } from "../lib/theme";
 import type { Item } from "../lib/types";
@@ -15,6 +15,7 @@ export const itemIcon = (i: Pick<Item, "list" | "type">): IconName => (i.list ? 
 export function itemSubtitle(i: Item, now = new Date(), { when: showWhen = true }: { when?: boolean } = {}): string {
   const bits: string[] = [];
   const when = showWhen ? whenLabel(i, now) : null;
+  if (doneForToday(i, now)) bits.push("Done today");
   if (when) bits.push(when);
   if (i.list) bits.push(listLabel(i.list));
   if (i.person) bits.push(i.person);
@@ -49,6 +50,8 @@ export function Check({ item, onCheck, size = 26, color }: { item: Item; onCheck
 export function ItemRow({ item, onCheck, right, time }: { item: Item; onCheck?: () => void; right?: React.ReactNode; time?: string }) {
   const t = useTheme();
   const done = item.status === "done";
+  // A repeat done today shows on its next day: no ring, or it reads as still to do.
+  if (doneForToday(item, new Date())) onCheck = undefined;
   const sub = itemSubtitle(item, new Date(), { when: time === undefined });
   return (
     <Pressable onPress={() => router.push(`/item/${item.id}`)} accessibilityRole="button"

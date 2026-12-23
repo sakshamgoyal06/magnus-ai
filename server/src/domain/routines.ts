@@ -309,6 +309,11 @@ export async function logRoutineItem(db: Db, itemId: string, day: string, state:
   );
 }
 
+/** Undo of a tick: the routine isn't done for that day after all. */
+export async function clearRoutineItem(db: Db, itemId: string, day: string): Promise<void> {
+  await db.query(`delete from routine_log where day = $2 and routine_id in (select id from routines where item_id = $1)`, [itemId, day]);
+}
+
 /** Tick, let slip or clear a routine for today. The reminder moves on, or comes back when it's cleared. */
 export async function markRoutine(db: Db, id: string, state: "done" | "skipped" | null, ctx: Ctx): Promise<Routine | null> {
   const r = await getRoutine(db, id);
@@ -316,6 +321,7 @@ export async function markRoutine(db: Db, id: string, state: "done" | "skipped" 
   const today = localDate(ctx.now, ctx.tz);
   if (state === null) {
     await db.query(`delete from routine_log where routine_id = $1 and day = $2`, [id, today]);
+    if (r.item_id) await db.query(`update items set completed_at = null, updated_at = now() where id = $1`, [r.item_id]);
     if (r.item_id && r.status === "active" && r.days.includes(weekdayOf(today))) {
       const at = zonedInstant(today, r.time, ctx.tz).toISOString();
       await db.query(`update comebacks set next_at = $2, updated_at = now() where item_id = $1 and kind = 'recurring' and status = 'active'`, [r.item_id, at]);

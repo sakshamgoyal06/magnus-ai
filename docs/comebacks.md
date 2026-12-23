@@ -4,7 +4,7 @@ How filed things come back to you, without the phone nagging.
 
 | Kind | Example | How it comes back |
 |---|---|---|
-| Repeat | "remind me every morning to take the meals out" | One reminder whose time moves to the next one after each Done (or at night if it went by). Done means done for today. Drop stops it. |
+| Repeat | "remind me every morning to take the meals out" | One reminder whose time moves to the next one after each Done (or at night if it went by). Done means done for today: a second Done the same day (another screen, the notification, a retry) changes nothing, and Undo puts it back. The item stays active with `completed_at` set, so screens can show "Done for today". Drop stops it. |
 | Before an event | "dinner with Aman at 8" | A nudge an hour before, with anything waiting to be brought up with the people in it. |
 | Next time I see… | "next time I see Maa, ask about the recipe" | Rides on the next event with that person, comes up in chat when you mention them, and gets one gentle check if a week goes by (Done / Tomorrow / Stop). |
 | Someday | an item moved to Someday | Once a day the morning brief asks about one ("still want it?"), each item at most monthly. |

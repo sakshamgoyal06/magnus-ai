@@ -14,7 +14,7 @@ import { api } from "../../lib/api";
 import { emit, useTopic } from "../../lib/bus";
 import { cachedItem, patchCachedItem, removeCachedItem } from "../../lib/db";
 import { askGoogle, cachedGoogle, googleStatus } from "../../lib/google";
-import { addDaysYmd, atTime, playUrl, snoozeTime, whenLabel, ymd } from "../../lib/logic";
+import { addDaysYmd, atTime, doneForToday, playUrl, snoozeTime, whenLabel, ymd } from "../../lib/logic";
 import { cancelReminder, scheduleReminder } from "../../lib/notify";
 import { comebacksApi, type Repeat, type RepeatEvery } from "../../lib/comebacks";
 import { hhmm, pickDate, pickDateTime, pickTime } from "../../lib/pickTime";
@@ -39,7 +39,7 @@ export default function ItemScreen() {
       setItem(r.item); setChildren(r.children);
       setTitle(r.item.title); setNotes(r.item.notes ?? "");
       setRepeatState((await comebacksApi.repeat(id).catch(() => ({ repeat: null }))).repeat);
-    } catch { /* offline: cached copy */ }
+    } catch { const c = cachedItem(id); if (c) setItem(c); /* offline: cached copy */ }
   }, [id]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { const c = cachedItem(id); if (c) setItem(c); }, [id, sheet]);
@@ -51,6 +51,7 @@ export default function ItemScreen() {
   const isList = !!item.list;
   const p = item.progress;
   const when = whenLabel(item, new Date());
+  const didToday = doneForToday(item, new Date());
 
   async function saveText() {
     const patch: Record<string, unknown> = {};
@@ -60,7 +61,12 @@ export default function ItemScreen() {
     patchCachedItem({ ...item!, title: (patch.title as string) ?? item!.title, notes: notes || null });
     await editItem(item!.id, patch);
   }
-  async function act(fn: () => Promise<void>) { await fn(); await load(); setSheet(null); }
+  /** Show the change at once (the cache is patched before the server answers), so a slow reply doesn't invite a second tap. */
+  async function act(fn: () => Promise<void>) {
+    const sent = fn();
+    const c = cachedItem(id); if (c) setItem(c);
+    await sent; await load(); setSheet(null);
+  }
 
   async function remove() {
     await api.deleteItem(item!.id).catch(() => {});
@@ -183,7 +189,16 @@ export default function ItemScreen() {
       <Field label="Notes" value={notes} onChangeText={setNotes} onBlur={() => void saveText()} placeholder="Anything to remember" multiline />
 
       <View style={{ gap: 8 }}>
-        {item.status === "active" ? (
+        {didToday ? (
+          <Card>
+            <Row gap={10}>
+              <Icon name="check-circle" size={24} color={t.ink} />
+              <Body style={{ flex: 1 }}>Done for today{when ? `. Back ${when.startsWith("Tomorrow") ? when.toLowerCase() : when}` : ""}</Body>
+              <Button small kind="ghost" icon="arrow-counter-clockwise" title="Undo" onPress={() => void act(() => reopenItem(item.id))} />
+            </Row>
+          </Card>
+        ) : null}
+        {item.status === "active" && !didToday ? (
           <Row gap={8}>
             <Button title={isList ? `Start ${listMeta?.verb.toLowerCase() ?? ""}` : "Start"} kind="secondary" style={{ flex: 1 }} onPress={() => void act(() => startItem(item.id))} />
             <Button icon="check" title="Done" style={{ flex: 1 }} onPress={() => (isList ? setSheet("done") : void act(() => markDone(item)))} />

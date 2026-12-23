@@ -4,7 +4,7 @@ import { parseToolCall } from "../ai/brain.js";
 import type { Db } from "../db/db.js";
 import { createTestDb } from "../db/testDb.js";
 import { processCapture, undoCapture, type Card } from "./captures.js";
-import { buildBrief, localTime, nightlySweep, recurringFor, rollOver, setRepeat, stopRepeat, zonedInstant } from "./comebacks.js";
+import { buildBrief, doneRecurring, localTime, nightlySweep, recurringFor, reopenRecurring, rollOver, setRepeat, stopRepeat, zonedInstant } from "./comebacks.js";
 import { upsertGoal } from "./goals.js";
 import { createItem, getItem, updateItem } from "./items.js";
 import { createEntry } from "./journal.js";
@@ -90,6 +90,35 @@ describe("routines", () => {
     expect(await logs(r.id)).toEqual([]);
     expect(tickDay("2026-12-23T17:00:00Z", new Date("2026-12-23T19:00:00Z"), TZ)).toBe("2026-12-23");
     expect(tickDay("2026-12-23T17:00:00Z", new Date("2026-12-24T02:00:00Z"), TZ)).toBe("2026-12-24");
+  });
+
+  it("Done on the item counts once, and Undo takes the tick back", async () => {
+    const r = await createRoutine(db, { title: "Gym", part: "morning" }, ctx);
+    const id = r.item_id!;
+    const before = (await getItem(db, id))!.remind_at;
+    const first = await doneRecurring(db, id, now);
+    expect((await doneRecurring(db, id, new Date(now.getTime() + 60_000)))!.remind_at).toBe(first!.remind_at);
+    expect(await logs(r.id)).toEqual([{ day: "2026-12-23", state: "done" }]);
+    expect((await reopenRecurring(db, id, now))!.remind_at).toBe(before);
+    expect(await logs(r.id)).toEqual([]);
+    // Cleared from the routines screen, it isn't done for today either.
+    await markRoutine(db, r.id, "done", ctx);
+    await markRoutine(db, r.id, null, ctx);
+    expect((await getItem(db, id))!.completed_at).toBeNull();
+  });
+
+  it("ticked after midnight: counts for last night, tapping again changes nothing, tonight still rings", async () => {
+    const r = await createRoutine(db, { title: "Read", at: "22:30" }, ctx);
+    const id = r.item_id!;
+    const late = new Date("2026-12-23T19:00:00Z"); // 00:30 on the 24th
+    const tonight = zonedInstant("2026-12-24", "22:30", TZ).toISOString();
+    for (const m of [0, 1]) expect((await doneRecurring(db, id, new Date(late.getTime() + m * 60_000)))!.remind_at).toBe(tonight);
+    expect(await logs(r.id)).toEqual([{ day: "2026-12-23", state: "done" }]);
+    expect((await reopenRecurring(db, id, late))!.remind_at).toBe(zonedInstant("2026-12-23", "22:30", TZ).toISOString());
+    expect(await logs(r.id)).toEqual([]);
+    await doneRecurring(db, id, late);
+    await doneRecurring(db, id, new Date("2026-12-24T17:10:00Z"));
+    expect(await logs(r.id)).toEqual([{ day: "2026-12-23", state: "done" }, { day: "2026-12-24", state: "done" }]);
   });
 
   it("a late one nobody ticked rings again the next night", async () => {

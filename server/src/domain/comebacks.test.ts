@@ -10,6 +10,7 @@ import {
 } from "./comebacks.js";
 import { chatContext, describeContext } from "./chatContext.js";
 import { changeStatus, createItem, getItem } from "./items.js";
+import { buildToday } from "./today.js";
 import { createPerson, tagPerson } from "./people.js";
 
 const TZ = "Asia/Kolkata";
@@ -70,6 +71,70 @@ describe("recurring reminders", () => {
     expect(after.status).toBe("active");
     expect(after.remind_at).toBe("2026-12-21T02:30:00.000Z");
     expect((await recurringFor(db, item.id))!.acted_count).toBe(1);
+  });
+
+  describe("done counts once a day", () => {
+    const at = async <T>(iso: string, fn: () => Promise<T>) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(iso));
+      try { return await fn(); } finally { vi.useRealTimers(); }
+    };
+    const daily = async () => {
+      const item = await createItem(db, { type: "todo", title: "Stretch", remindAt: "2026-12-20T03:30:00Z" });
+      await setRepeat(db, item.id, { every: "day", time: "09:00" }, TZ, now); // next: Sun 20 Dec 09:00
+      return item.id;
+    };
+    const done = (id: string) => changeStatus(db, id, { action: "done" });
+
+    it("a second and third Done the same day change nothing", async () => {
+      const id = await daily();
+      for (const t of ["04:00", "04:01", "15:00"]) {
+        const after = await at(`2026-12-20T${t}:00Z`, () => done(id));
+        expect(after.remind_at).toBe("2026-12-21T03:30:00.000Z");
+        expect(after.status).toBe("active");
+        expect(after.completed_at).toBe("2026-12-20T04:00:00.000Z");
+      }
+      expect((await recurringFor(db, id))!.acted_count).toBe(1);
+      expect((await at("2026-12-21T04:00:00Z", () => done(id))).remind_at).toBe("2026-12-22T03:30:00.000Z");
+    });
+
+    it("done before its time today still comes back tomorrow", async () => {
+      const id = await daily();
+      expect((await at("2026-12-20T02:00:00Z", () => done(id))).remind_at).toBe("2026-12-21T03:30:00.000Z");
+    });
+
+    it("brings back a daily that was pushed days ahead", async () => {
+      const id = await daily();
+      await db.query(`update items set remind_at = '2026-12-26T03:30:00Z' where id = $1`, [id]);
+      expect((await at("2026-12-20T05:00:00Z", () => done(id))).remind_at).toBe("2026-12-21T03:30:00.000Z");
+    });
+
+    it("a weekly done a day early skips that week", async () => {
+      const item = await createItem(db, { type: "todo", title: "Bins", remindAt: "2026-12-21T03:30:00Z" });
+      await setRepeat(db, item.id, { every: "week", on: ["mon"], time: "09:00" }, TZ, now);
+      for (const t of ["05:00", "06:00"]) expect((await at(`2026-12-20T${t}:00Z`, () => done(item.id))).remind_at).toBe("2026-12-28T03:30:00.000Z");
+    });
+
+    it("reopen undoes today's Done, due day included", async () => {
+      const id = await daily();
+      await db.query(`update items set due_date = '2026-12-20' where id = $1`, [id]);
+      const d = await at("2026-12-20T04:00:00Z", () => done(id));
+      expect(d.due_date).toBe("2026-12-21");
+      const back = await at("2026-12-20T04:05:00Z", () => changeStatus(db, id, { action: "reopen" }));
+      expect(back).toMatchObject({ remind_at: "2026-12-20T03:30:00.000Z", completed_at: null, status: "active", due_date: "2026-12-20" });
+      expect((await recurringFor(db, id))!.acted_count).toBe(0);
+    });
+
+    it("leaves Today's focus until its next time", async () => {
+      const [g] = await db.query<{ id: string }>(`insert into goals (title, pillar, status) values ('Move more', 'health', 'focus') returning id`);
+      const id = await daily();
+      await db.query(`update items set goal_id = $2, pillar = 'health' where id = $1`, [id, g!.id]);
+      const focus = async (day: string) => (await buildToday(db, day, TZ)).focusItems.map((i) => i.id);
+      expect(await focus("2026-12-20")).toEqual([id]);
+      await at("2026-12-20T04:00:00Z", () => done(id));
+      expect(await focus("2026-12-20")).toEqual([]);
+      expect(await focus("2026-12-21")).toEqual([id]);
+    });
   });
 
   it("dropping it stops the repeat", async () => {

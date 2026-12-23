@@ -13,7 +13,7 @@ import { markDone } from "../../lib/actions";
 import { api } from "../../lib/api";
 import { eventsBetween, type CalEvent } from "../../lib/calendar";
 import { useCached, useNow } from "../../lib/hooks";
-import { addDaysYmd, conflicts, dayModeCopy, greeting, hhmm, minutesFree, ymd } from "../../lib/logic";
+import { addDaysYmd, conflicts, dayModeCopy, doneForToday, greeting, hhmm, minutesFree, ymd } from "../../lib/logic";
 import { call } from "../../lib/sync";
 import { MODE_ICON } from "../../lib/icons/pick";
 import { font, PILLAR_LABEL, PILLARS, radius, tabular, useTheme } from "../../lib/theme";
@@ -250,7 +250,8 @@ export default function Today() {
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {[...data.focus].sort((a, b) => PILLARS.indexOf(a.pillar) - PILLARS.indexOf(b.pillar)).map((g) => {
               const item = data.focusItems.find((i) => i.goal_id === g.id);
-              return <FocusBlock key={g.id} goal={g} item={item} onCheck={item ? () => void markDone(item) : undefined} />;
+              const did = !item && cachedItems().some((i) => i.goal_id === g.id && (doneForToday(i, now) || (i.status === "done" && !!i.completed_at && ymd(new Date(i.completed_at)) === today)));
+              return <FocusBlock key={g.id} goal={g} item={item} did={did} onCheck={item ? () => void markDone(item) : undefined} />;
             })}
           </View>
         </View>
@@ -399,19 +400,20 @@ function BlockRow({ block }: { block: TodayRhythm["blocks"][number] }) {
 }
 
 /** One pillar's focus this season, on its own dye: the next step you can finish from here, or the goal while there is none. */
-function FocusBlock({ goal, item, onCheck }: { goal: Goal; item?: Item; onCheck?: () => void }) {
+function FocusBlock({ goal, item, did, onCheck }: { goal: Goal; item?: Item; did?: boolean; onCheck?: () => void }) {
   const t = useTheme();
+  const none = did ? "Done for today" : "No next step yet";
   return (
     <Pressable onPress={() => router.push(item ? `/item/${item.id}` : "/goals")} accessibilityRole="button"
-      accessibilityLabel={`${PILLAR_LABEL[goal.pillar]}: ${goal.title}. ${item ? `Next: ${item.title}` : "No next step yet"}`}
+      accessibilityLabel={`${PILLAR_LABEL[goal.pillar]}: ${goal.title}. ${item ? `Next: ${item.title}` : none}`}
       style={({ pressed }) => ({ flexGrow: 1, flexBasis: "46%", minHeight: 136, borderRadius: radius, padding: 14, justifyContent: "space-between", backgroundColor: t.dye[goal.pillar], opacity: pressed ? 0.85 : 1 })}>
       <Row style={{ justifyContent: "space-between" }}>
         <Icon name={goal.pillar} size={34} color={t.onDye} />
-        {item && onCheck ? <Check item={item} onCheck={onCheck} color={t.onDye} /> : null}
+        {item && onCheck ? <Check item={item} onCheck={onCheck} color={t.onDye} /> : did ? <Icon name="check-circle" size={26} color={t.onDye} /> : null}
       </Row>
       <View>
         <Text numberOfLines={2} style={{ fontFamily: font.bodySemi, fontSize: 17, lineHeight: 22, color: t.onDye }}>{item?.title ?? goal.title}</Text>
-        <Text numberOfLines={1} style={{ fontFamily: font.bodyMedium, fontSize: 14, lineHeight: 19, color: t.onDye }}>{item ? goal.title : "No next step yet"}</Text>
+        <Text numberOfLines={1} style={{ fontFamily: font.bodyMedium, fontSize: 14, lineHeight: 19, color: t.onDye }}>{item ? goal.title : none}</Text>
       </View>
     </Pressable>
   );

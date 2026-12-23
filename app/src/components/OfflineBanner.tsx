@@ -1,15 +1,15 @@
 import React from "react";
 import { Pressable, Text } from "react-native";
 import { useTopic } from "../lib/bus";
-import { outboxCount, outboxLastError, outboxRetryNow } from "../lib/db";
+import { outboxLastError, outboxRetryNow, outboxWaiting } from "../lib/db";
 import { flush } from "../lib/sync";
 import { font, useTheme } from "../lib/theme";
 
-/** "3 waiting to send" strip when the outbox has anything in it, with why the oldest hasn't gone. Tap to retry now. */
+/** "3 waiting to send" strip once a send has failed (not while one is on its way), with why the oldest hasn't gone. Tap to retry now. */
 export function OfflineBanner() {
   const t = useTheme();
   useTopic("outbox");
-  const n = outboxCount();
+  const n = outboxWaiting();
   if (!n) return null;
   const why = outboxLastError();
   return (

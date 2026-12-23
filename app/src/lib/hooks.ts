@@ -3,6 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { isOffline } from "./api";
 import { on } from "./bus";
 import { getKv, setKv } from "./db";
+import { sharedLoads } from "./sharedLoad";
+
+const load = sharedLoads();
 
 /**
  * Show the last saved copy at once, then refresh from the server when the screen is focused or
@@ -16,10 +19,10 @@ export function useCached<T>(key: string, fetcher: () => Promise<T>, topics: Par
   const fetchRef = useRef(fetcher);
   fetchRef.current = fetcher;
 
-  const refresh = useCallback(async () => {
+  const run = useCallback(async (changed: boolean) => {
     setLoading(true);
     try {
-      const fresh = await fetchRef.current();
+      const fresh = await load(key, () => fetchRef.current(), changed);
       setKv(key, fresh);
       setData(fresh);
       setOffline(false);
@@ -31,8 +34,9 @@ export function useCached<T>(key: string, fetcher: () => Promise<T>, topics: Par
       setLoading(false);
     }
   }, [key]);
+  const refresh = useCallback(() => run(true), [run]);
 
-  useFocusEffect(useCallback(() => { void refresh(); }, [refresh]));
+  useFocusEffect(useCallback(() => { void run(false); }, [run]));
   useEffect(() => {
     const offs = topics.map((t) => on(t, () => void refresh()));
     return () => offs.forEach((o) => o());

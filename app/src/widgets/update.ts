@@ -1,7 +1,7 @@
 import { requestWidgetUpdate, type WidgetInfo } from "react-native-android-widget";
 import { api, getConnection, setConnection } from "../lib/api";
 import { todaysEvents } from "../lib/calendar";
-import { getKv, outboxCount, setKv } from "../lib/db";
+import { getKv, outboxWaiting, setKv } from "../lib/db";
 import { pickIsStale, widgetData, widgetMinutesFree, ymd, type WidgetData } from "../lib/logic";
 import { loadConnection } from "../lib/settings";
 import type { Item, Today, WhatNowPick, WhatNowResult } from "../lib/types";
@@ -30,7 +30,7 @@ async function build(today: Today | null, unsorted: { items: Item[] } | null, no
   const pick = todaysPick(now);
   return widgetData({
     today, pick, logId: pick ? getKv<string>("whatNow.logId") : null,
-    events: evs, unsorted: unsorted?.items.length ?? 0, queued: outboxCount(), now,
+    events: evs, unsorted: unsorted?.items.length ?? 0, queued: outboxWaiting(), now,
   });
 }
 

@@ -64,24 +64,25 @@ export async function yearStats(db: Db, year: number, timeZone: string): Promise
   const from = `${year}-01-01`, to = `${year + 1}-01-01`;
   const count = (sql: string) => safe(async () => (await db.query<{ n: number }>(sql, [from, to]))[0]?.n ?? 0, 0);
   const day = `(created_at at time zone '${timeZone.replace(/'/g, "")}')::date`;
-  const days = await safe(async () => (await db.query<{ d: string }>(
+  const [days, months, captures, itemsDone, journal, goalsDone, goalsDropped, cameTrue, people, listsAdded] = await Promise.all([
+  safe(async () => (await db.query<{ d: string }>(
     `select distinct ${day}::text as d from captures where created_at >= $1::date and created_at < $2::date order by 1`, [from, to],
-  )).map((r) => r.d), [] as string[]);
-  const months = await safe(() => db.query<{ month: number; captures: number }>(
+  )).map((r) => r.d), [] as string[]),
+  safe(() => db.query<{ month: number; captures: number }>(
     `select extract(month from ${day})::int as month, count(*)::int as captures from captures
      where created_at >= $1::date and created_at < $2::date group by 1 order by 2 desc, 1 limit 1`, [from, to],
-  ), []);
+  ), [] as { month: number; captures: number }[]),
+  count(`select count(*)::int as n from captures where created_at >= $1::date and created_at < $2::date`),
+  count(`select count(*)::int as n from items where status = 'done' and completed_at >= $1::date and completed_at < $2::date`),
+  count(`select count(*)::int as n from journal_entries where entry_date >= $1::date and entry_date < $2::date`),
+  count(`select count(*)::int as n from goals where status = 'done' and updated_at >= $1::date and updated_at < $2::date`),
+  count(`select count(*)::int as n from goals where status = 'dropped' and updated_at >= $1::date and updated_at < $2::date`),
+  count(`select count(*)::int as n from board_cards where state = 'came_true' and came_true_at >= $1::date and came_true_at < $2::date`),
+  count(`select count(*)::int as n from people where created_at < $2::date and $1::date is not null`),
+  count(`select count(*)::int as n from items where list is not null and created_at >= $1::date and created_at < $2::date`),
+  ]);
   return {
-    year,
-    captures: await count(`select count(*)::int as n from captures where created_at >= $1::date and created_at < $2::date`),
-    daysCaptured: days.length,
-    itemsDone: await count(`select count(*)::int as n from items where status = 'done' and completed_at >= $1::date and completed_at < $2::date`),
-    journal: await count(`select count(*)::int as n from journal_entries where entry_date >= $1::date and entry_date < $2::date`),
-    goalsDone: await count(`select count(*)::int as n from goals where status = 'done' and updated_at >= $1::date and updated_at < $2::date`),
-    goalsDropped: await count(`select count(*)::int as n from goals where status = 'dropped' and updated_at >= $1::date and updated_at < $2::date`),
-    cameTrue: await count(`select count(*)::int as n from board_cards where state = 'came_true' and came_true_at >= $1::date and came_true_at < $2::date`),
-    people: await count(`select count(*)::int as n from people where created_at < $2::date and $1::date is not null`),
-    listsAdded: await count(`select count(*)::int as n from items where list is not null and created_at >= $1::date and created_at < $2::date`),
+    year, captures, daysCaptured: days.length, itemsDone, journal, goalsDone, goalsDropped, cameTrue, people, listsAdded,
     bestMonth: months[0] ?? null,
     longestStreak: longestRun(days),
   };
@@ -114,22 +115,25 @@ export async function journeyState(db: Db, today: string, timeZone: string, opts
   const year = journeyYear(today) ?? (opts.force ? Number(today.slice(0, 4)) : null);
   if (!year) return { year: null, closing: null, offer: false, review: null, stats: null, goals: [], doneThisYear: [], cameTrue: [], letter: null, northStar: null };
   const closing = year - 1;
-  const review = await safe(() => getReview(db, year), null);
   const from = `${closing}-01-01`, to = `${year}-01-01`;
-  const doneThisYear = await safe(() => db.query<{ id: string; title: string; pillar: Pillar }>(
-    `select id, title, pillar from goals where status = 'done' and updated_at >= $1::date and updated_at < $2::date order by updated_at desc limit 12`, [from, to],
-  ), []);
-  const cameTrue = await safe(() => db.query<{ id: string; title: string; pillar: Pillar }>(
-    `select id, title, pillar from board_cards where state = 'came_true' and came_true_at >= $1::date and came_true_at < $2::date order by came_true_at desc limit 12`, [from, to],
-  ), []);
-  const last = await safe(() => getReview(db, closing), null);
+  const [review, doneThisYear, cameTrue, last, stats, goals, season] = await Promise.all([
+    safe(() => getReview(db, year), null),
+    safe(() => db.query<{ id: string; title: string; pillar: Pillar }>(
+      `select id, title, pillar from goals where status = 'done' and updated_at >= $1::date and updated_at < $2::date order by updated_at desc limit 12`, [from, to],
+    ), []),
+    safe(() => db.query<{ id: string; title: string; pillar: Pillar }>(
+      `select id, title, pillar from board_cards where state = 'came_true' and came_true_at >= $1::date and came_true_at < $2::date order by came_true_at desc limit 12`, [from, to],
+    ), []),
+    safe(() => getReview(db, closing), null),
+    yearStats(db, closing, timeZone),
+    listGoals(db),
+    safe(() => currentSeason(db), null),
+  ]);
   const letter = last?.letter && (!last.letter_open_on || last.letter_open_on <= today)
     ? { text: last.letter, written: (last.finished_at ?? last.created_at).slice(0, 10), year: closing } : null;
   return {
-    year, closing, offer: shouldOffer(review, today), review,
-    stats: await yearStats(db, closing, timeZone),
-    goals: await listGoals(db), doneThisYear, cameTrue, letter,
-    northStar: (await safe(() => currentSeason(db), null))?.north_star ?? null,
+    year, closing, offer: shouldOffer(review, today), review, stats, goals, doneThisYear, cameTrue, letter,
+    northStar: season?.north_star ?? null,
   };
 }
 

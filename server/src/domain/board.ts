@@ -334,14 +334,14 @@ export function pickToday(cards: CardRow[], today: string, focusGoalIds: string[
 
 export async function todayCard(db: Db, photos: PhotoStore | null, today: string): Promise<CardView | null> {
   // Minimum viable day: no board card.
-  const [mvd] = await db.query(
-    `select 1 from modes where ended_at is null and kind = 'mvd' and starts_on <= $1 and ends_on >= $1 limit 1`, [today],
-  );
+  const [[mvd], , cards, focus] = await Promise.all([
+    db.query(`select 1 from modes where ended_at is null and kind = 'mvd' and starts_on <= $1 and ends_on >= $1 limit 1`, [today]),
+    dreamsFromDroppedGoals(db),
+    db.query<CardRow>(`select * from board_cards where state = 'board'`),
+    db.query<{ id: string }>(`select id from goals where status = 'focus'`),
+  ]);
   if (mvd) return null;
-  await dreamsFromDroppedGoals(db);
-  const cards = await db.query<CardRow>(`select * from board_cards where state = 'board'`);
-  const focus = (await db.query<{ id: string }>(`select id from goals where status = 'focus'`)).map((g) => g.id);
-  const pick = pickToday(cards, today, focus);
+  const pick = pickToday(cards, today, focus.map((g) => g.id));
   if (!pick) return null;
   if (pick.last_shown_on !== today) {
     await db.query(`update board_cards set last_shown_on = $2, shown_count = shown_count + 1 where id = $1`, [pick.id, today]);

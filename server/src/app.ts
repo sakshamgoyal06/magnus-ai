@@ -150,9 +150,17 @@ export function createApp(deps: AppDeps) {
   };
   const me = () => current().user;
   /** 429 before an AI call when this user (or LifeOS as a whole) is at today's limit. */
-  const limit = (kind: LimitKind) =>
-    checkLimit(db, kind, deps.aiBudgetUsd ?? null, () => sys((d) => globalSpend(d)));
-  /** For a signed-in request that must touch accounts or sessions: step out of the user's role for fn, inside the same transaction. */
+  const limit = (kind: LimitKind) => checkLimit(db, kind, deps.aiBudgetUsd ?? null, spentByAll);
+  // Everyone's spend moves slowly: a minute-old figure is close enough, and saves three trips per message.
+  let spend = { usd: 0, until: 0 };
+  const spentByAll = async () => {
+    if (spend.until < Date.now()) spend = { usd: await sys((d) => globalSpend(d)), until: Date.now() + 60_000 };
+    return spend.usd;
+  };
+  /**
+   * For a signed-in request that must touch accounts or sessions: step out of the user's role for fn, inside
+   * the same transaction. Never start other queries while it runs: they'd run without the user's role too.
+   */
   const sys = async <T,>(fn: (d: Db) => Promise<T>): Promise<T> => {
     const tx = current().db;
     await tx.query(`select set_config('role', session_user, true)`);
@@ -253,13 +261,20 @@ export function createApp(deps: AppDeps) {
   // is about 0.1 s), and looking the session up again on every tap was one of those trips.
   // Anything that changes a user or ends a session forgets them at once.
   const signedIn = new Map<string, { user: AuthUser; until: number }>();
+  const lookups = new Map<string, Promise<AuthUser | null>>();
   const forgetUser = (id: string) => { for (const [k, v] of signedIn) if (v.user.id === id) signedIn.delete(k); };
   app.use("/v1", apiLimiter, (req, res, next) => {
     const header = req.get("authorization");
     const key = header ? hash(header) : "";
     const known = key ? signedIn.get(key) : undefined;
     if (known && known.until > Date.now()) { res.locals.user = known.user; next(); return; }
-    userFromBearer(root, header, deps.ownerToken ?? null)
+    // Opening the app sends many requests at once: they share one look-up.
+    let lookup = lookups.get(key);
+    if (!lookup) {
+      lookup = userFromBearer(root, header, deps.ownerToken ?? null).finally(() => lookups.delete(key));
+      lookups.set(key, lookup);
+    }
+    lookup
       .then((user) => {
         if (!user) { signedIn.delete(key); res.status(401).json({ error: "Not signed in" }); return; }
         if (key) {
@@ -277,7 +292,8 @@ export function createApp(deps: AppDeps) {
   const syncJobs = new SyncJobs();
   const liveRuns = new Map<string, { stop: AbortController; done: Promise<void> }>();
   // Each request runs as its user in one transaction. The response is held until the
-  // transaction commits, so the app never hears "saved" for something that rolled back.
+  // transaction commits, so the app never hears "saved" for something that rolled back. A GET saves
+  // nothing the person asked for, so its answer goes out at once instead of after the commit's round trip.
   const h = (fn: (req: Request, res: Response) => Promise<unknown>) =>
     (req: Request, res: Response, next: NextFunction) => {
       const user = res.locals.user as AuthUser;
@@ -287,15 +303,25 @@ export function createApp(deps: AppDeps) {
       res.send = ((b: unknown) => { flush = () => send(b); return res; }) as typeof res.send;
       const restore = () => { res.json = json; res.send = send; };
       const committed = () => (res.locals.afterCommit as (() => void) | undefined)?.();
-      asUser(root, user.id, (tx) => scope.run({ db: tx, user }, () => fn(req, res)))
+      let answered = false;
+      const run = async () => {
+        await fn(req, res);
+        if (req.method !== "GET" || !flush) return;
+        restore();
+        answered = true;
+        (flush as () => void)();
+      };
+      asUser(root, user.id, (tx) => scope.run({ db: tx, user }, run))
         .finally(committed)
         .then(() => {
+          if (answered) return;
           restore();
           if (flush) (flush as () => void)();
           else if (res.locals.sseFinal) { if (!(res.writableEnded || res.destroyed)) { res.write(res.locals.sseFinal as string); res.end(); } }
           else if (!res.headersSent) res.end();
         })
         .catch((e) => {
+          if (answered) { console.error("after answering", req.method, req.path, e); return; }
           restore();
           // A live stream has already sent its headers: say what went wrong as its last event.
           if (res.locals.sse) {
@@ -453,7 +479,7 @@ export function createApp(deps: AppDeps) {
   r.patch("/items/:id", h(async (req, res) => {
     const b = ItemBody.partial().omit({ type: true }).extend({ type: ItemType.optional() }).parse(req.body);
     const before = await getItem(db, String(req.params.id));
-    const item = await updateItem(db, String(req.params.id), b);
+    const item = before && await updateItem(db, before.id, b, before);
     if (!item || !before) { res.status(404).json({ error: "Not found" }); return; }
     // Changing the list or kind in Edit teaches the filing, like Move does.
     res.json(await lessonFromEdit(db, before, item));
@@ -587,7 +613,8 @@ export function createApp(deps: AppDeps) {
   // Goal check: Magnus's review of goals against what actually happened. The app pulls unseen ones
   // into Chat (and a notification), marks them seen, and can ask for one now.
   r.get("/goal-reviews", h(async (_req, res) => {
-    res.json({ unseen: await unseenReviews(db), latest: await latestReview(db), everyDays: deps.reviewEveryDays ?? 0 });
+    const [unseen, latest] = await Promise.all([unseenReviews(db), latestReview(db)]);
+    res.json({ unseen, latest, everyDays: deps.reviewEveryDays ?? 0 });
   }));
   r.post("/goal-reviews/:id/seen", h(async (req, res) => { res.json({ ok: await markReviewSeen(db, String(req.params.id)) }); }));
   r.post("/goal-reviews/run", h(async (_req, res) => {
@@ -679,34 +706,36 @@ export function createApp(deps: AppDeps) {
     const start = q.start ?? today();
     const end = addDays(start, 6);
     const lastWeek = addDays(start, -7);
-    const coming = await db.query(
+    const [coming, done, waiting, someday, focus, moved] = await Promise.all([
+      db.query(
       `select * from items where deleted_at is null and status in ('active','doing') and not someday and (
          (due_date between $1 and $2) or ((remind_at at time zone $3)::date between $1::date and $2::date)
          or ((event_start at time zone $3)::date between $1::date and $2::date))
        order by coalesce(event_start, remind_at, due_date::timestamptz)`,
       [start, end, tz()],
-    );
-    const done = await db.query(
+    ),
+      db.query(
       `select * from items where deleted_at is null and status = 'done'
          and (completed_at at time zone $3)::date between $1::date and $2::date order by completed_at desc`,
       [lastWeek, addDays(start, -1), tz()],
-    );
-    const waiting = await db.query(
+    ),
+      db.query(
       `select * from items where deleted_at is null and status in ('active','doing','paused')
          and (type = 'waiting_on' or pause_reason = 'waiting_on_someone') order by created_at`,
-    );
-    const someday = await db.query(
+    ),
+      db.query(
       `select * from items where deleted_at is null and status = 'active' and someday order by updated_at desc limit 30`,
-    );
-    const focus = await db.query<{ pillar: string | null; minutes: number; rounds: number }>(
+    ),
+      db.query<{ pillar: string | null; minutes: number; rounds: number }>(
       `select pillar, coalesce(sum(actual_minutes), 0)::float as minutes, count(*) filter (where completed)::int as rounds
        from focus_sessions where kind = 'focus' and (started_at at time zone $3)::date between $1::date and $2::date
        group by pillar`,
       [lastWeek, addDays(start, -1), tz()],
-    );
-    const moved = await db.query(
+    ),
+      db.query(
       `select * from items where deleted_at is null and status = 'active' and moved_count >= 3 order by moved_count desc limit 10`,
-    );
+    ),
+    ]);
     res.json({ start, end, coming, done, waiting, someday, focus, moved });
   }));
 
@@ -1145,9 +1174,9 @@ export function createApp(deps: AppDeps) {
     return { ...u, name: row?.name ?? u.name, timeZone: row?.time_zone ?? u.timeZone, onboarded: row?.onboarded ?? u.onboarded, isOwner: undefined };
   };
   r.get("/me", h(async (_req, res) => {
-    const today = await usageToday(db);
+    const [today, user] = await Promise.all([usageToday(db), meJson()]);
     res.json({
-      user: await meJson(),
+      user,
       usage: { today: { captures: today.captures, journal: today.journal, aiReads: today.aiReads, drafts: today.drafts }, limits: LIMITS },
     });
   }));

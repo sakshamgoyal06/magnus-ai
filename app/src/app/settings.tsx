@@ -6,7 +6,7 @@ import { Icon } from "../components/Icon";
 import { BackBar, Body, Button, Card, Chip, Field, H1, Label, Muted, Row, Screen, Section, Toggle } from "../components/ui";
 import { api, getConnection } from "../lib/api";
 import { calendarAllowed, chosenCalendars, listCalendars, setChosenCalendars, askCalendar, type CalInfo } from "../lib/calendar";
-import { getKv, outboxCount, outboxRetryNow } from "../lib/db";
+import { getKv, outboxRetryNow, outboxWaiting } from "../lib/db";
 import { scheduleRhythm } from "../lib/notify";
 import { savedPlaces } from "../lib/places";
 import { serverOverride } from "../lib/auth";
@@ -58,7 +58,7 @@ export default function Settings() {
       <Card>
         {serverOverride() ? <Muted numberOfLines={1}>Testing server: {conn?.serverUrl}</Muted> : null}
         {status ? <Muted>{status.items} items · {status.goals} goals · {status.timeZone}</Muted> : <Muted>Checking…</Muted>}
-        <Muted>{outboxCount()} waiting to send</Muted>
+        <Muted>{outboxWaiting()} waiting to send</Muted>
         <Row gap={8}>
           <Button small kind="secondary" title="Sync now" busy={busy === "sync"} onPress={() => { setBusy("sync"); outboxRetryNow(); void Promise.all([flush(), refreshItems(true)]).finally(() => setBusy(null)); }} />
         </Row>

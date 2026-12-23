@@ -233,7 +233,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   const clock = { tz: deps.timeZone, now };
   // "Gym in the morning, read in the evening": how their days go, not today's list.
   const steady = !input.sharedUrl && talksRoutine(words);
-  const [mode, openItems, seeds, chosen, { preview, organize }, recallRows, mood, context, money, week] = await Promise.all([
+  const [mode, openItems, seeds, chosen, { preview, organize }, recallRows, mood, context, money, coaching, started, plateLoad, savedPlaces, week] = await Promise.all([
     activeMode(db, today),
     // Match before make: only the open items closest to these words, not every open item.
     closestOpen(db, words, today, deps.timeZone),
@@ -247,6 +247,10 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     todayMood(db, today),
     chatContext(db, { today, timeZone: deps.timeZone, excludeCaptureId: capture.id }),
     moneyContext(db, today, deps.timeZone).catch(() => null),
+    coachOpen(db, capture.id),
+    coachStarts(db),
+    openLoad(db, today, deps.timeZone, true),
+    deps.places ? listPlaces(db, { limit: 60 }).catch(() => [] as Place[]) : Promise.resolve([] as Place[]),
     describeRhythm(db, clock, steady || wantsCoaching(words) || isTaskDump({ text: words, sharedUrl: input.sharedUrl ?? null }) ? { today: input.calendar ?? [] } : {}),
   ]);
   const recall = recallRows === undefined ? null : describeRecall(recallRows ?? EMPTY_ASK, { includeItems: !organize });
@@ -255,15 +259,14 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   // 4+ things (or "talk me through my day") start a coaching; 2-3 things get a quick version that saves at once.
   const asks = input.sharedUrl ? 0 : countAsks(words ?? "");
   // An open coaching comes first: answers often hold several things too and must not restart it.
-  const coach = await coachOpen(db, capture.id) ? "continue" as const
+  const coach = coaching ? "continue" as const
     : steady && !wantsCoaching(words) ? null
     : isTaskDump({ text: words, sharedUrl: input.sharedUrl ?? null }) || wantsCoaching(words) ? "start" as const
     : asks >= 2 ? "quick" as const : null;
   // "Take a breath" for their first couple of dumps, or a really long one; after that, straight in.
-  const calm = coach === "start" ? asks >= CALM_ASKS || (await coachStarts(db)) < CALM_FIRST : null;
-  const load = await openLoad(db, today, deps.timeZone, coach === "quick" || coach === null);
+  const calm = coach === "start" ? asks >= CALM_ASKS || started < CALM_FIRST : null;
+  const load = { ...plateLoad, nudge: plateLoad.nudge && (coach === "quick" || coach === null) };
 
-  const savedPlaces = deps.places ? await listPlaces(db, { limit: 60 }).catch(() => [] as Place[]) : [];
   let actions: BrainAction[] = [];
   let reply: string | null = null;
   let modelInfo: { model: string | null; usage: unknown } = { model: null, usage: null };

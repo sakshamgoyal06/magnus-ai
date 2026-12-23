@@ -3,7 +3,8 @@ import { recordUsage } from "./usage.js";
 import { ENERGIES, MOODS, scale, type Journaler, type Structured } from "../ai/journal.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import type { Db } from "../db/db.js";
-import { addDays, daysBetween, describeNow, localDate } from "./time.js";
+import { closingDay, dayFacts, describeFacts } from "./dayReview.js";
+import { addDays, daysBetween, describeNow } from "./time.js";
 
 /**
  * The journal. An entry is saved with the person's words before any AI runs, then structured
@@ -27,6 +28,14 @@ export interface EntryInput {
   mood?: number | null;
   audio?: { data: Buffer; mimeType: string } | null;
   capturedAt?: string | null;
+  /** How they rated it themselves. Wins over what Magnus reads from the words. */
+  energy?: number | null;
+  /** Close the day after midnight is still about the day before. */
+  entryDate?: string | null;
+  /** Titles from the phone's calendar, for the review. */
+  calendar?: string[];
+  /** Written while closing the day, so the reply reviews all of it. */
+  closing?: boolean;
 }
 
 export interface Entry {
@@ -144,7 +153,7 @@ async function viewOf(db: Db, entry: Entry): Promise<EntryView> {
 export async function createEntry(deps: JournalDeps, input: EntryInput): Promise<EntryView> {
   const { db } = deps;
   const now = deps.now?.() ?? new Date();
-  const today = localDate(input.capturedAt ? new Date(input.capturedAt) : now, deps.timeZone);
+  const today = input.entryDate ?? closingDay(input.capturedAt ? new Date(input.capturedAt) : now, deps.timeZone);
 
   let [entry] = await db.query<Entry>(`select ${entryCols} from journal_entries where client_id = $1`, [input.clientId]);
   if (entry?.status === "structured") return viewOf(db, entry);
@@ -158,10 +167,10 @@ export async function createEntry(deps: JournalDeps, input: EntryInput): Promise
 
   if (!entry) {
     [entry] = await db.query<Entry>(
-      `insert into journal_entries (client_id, entry_date, kind, original_text, mood, captured_at)
-       values ($1, $2, $3, $4, $5, coalesce($6::timestamptz, now())) returning ${entryCols}`,
-      [input.clientId, today, input.kind, input.text?.trim() || null, input.kind === "mood" ? input.mood ?? 0 : null,
-       input.capturedAt ?? null],
+      `insert into journal_entries (client_id, entry_date, kind, original_text, mood, captured_at, energy)
+       values ($1, $2, $3, $4, $5, coalesce($6::timestamptz, now()), $7) returning ${entryCols}`,
+      [input.clientId, today, input.kind, input.text?.trim() || null, input.mood ?? (input.kind === "mood" ? 0 : null),
+       input.capturedAt ?? null, input.energy ?? null],
     );
   }
 
@@ -205,9 +214,17 @@ export async function createEntry(deps: JournalDeps, input: EntryInput): Promise
     [kw, today],
   );
 
+  const facts = await dayFacts(db, today, deps.timeZone);
+  const earlier = facts.entries.filter((e) => e.id !== entry.id && e.kind !== "mood" && e.summary).map((e) => e.summary!);
+  // What they tapped themselves, kept through a retry.
+  const own = { mood: entry.mood, energy: entry.energy };
+
   let out;
   try {
-    out = await deps.journaler.structure({ text: words, today, now: describeNow(now, deps.timeZone), candidates });
+    out = await deps.journaler.structure({
+      text: words, today, now: describeNow(now, deps.timeZone), candidates, facts: describeFacts(facts, input.calendar), earlier,
+      closing: !!input.closing, ratedMood: own.mood,
+    });
   } catch (err) {
     return fail(err instanceof Error ? err.message : String(err));
   }
@@ -246,7 +263,7 @@ export async function createEntry(deps: JournalDeps, input: EntryInput): Promise
       touched.push({ ...thread, sentiment });
     }
 
-    const mood = scale(MOODS, s.mood);
+    const mood = own.mood ?? scale(MOODS, s.mood);
     const recall = mood <= -1 ? await recallSolved(tx, entry.id, touched, today) : null;
 
     await recordUsage(tx, "journal", out.model, out.usage, today);
@@ -256,7 +273,7 @@ export async function createEntry(deps: JournalDeps, input: EntryInput): Promise
          wins = $6, struggles = $7, gratitude = $8, people = $9, summary = $10, reply = $11, structured = $12::jsonb,
          model = $13, usage = $14::jsonb
        where id = $1 returning ${entryCols}`,
-      [entry.id, mood, scale(ENERGIES, s.energy), s.feelings, s.themes.map((x) => x.toLowerCase()), s.wins, s.struggles,
+      [entry.id, mood, own.energy ?? scale(ENERGIES, s.energy), s.feelings, s.themes.map((x) => x.toLowerCase()), s.wins, s.struggles,
        s.gratitude, s.people, s.summary, s.reply, JSON.stringify(meta), out.model ?? null,
        out.usage ? JSON.stringify(out.usage) : null],
     );
@@ -323,6 +340,8 @@ export async function deleteEntry(db: Db, id: string): Promise<boolean> {
   await db.transaction(async (tx) => {
     const created = entry.structured?.createdThreadIds ?? [];
     await tx.query(`delete from journal_entries where id = $1`, [id]);
+    // A day closed with these words opens again: its review was about them.
+    await tx.query(`delete from app_meta where left(key, 10) = 'day_close:' and value ->> 'entryId' = $1`, [id]);
     if (created.length) {
       await tx.query(
         `delete from journal_threads t where t.id = any($1::uuid[])
@@ -332,6 +351,29 @@ export async function deleteEntry(db: Db, id: string): Promise<boolean> {
     }
   });
   return true;
+}
+
+/**
+ * Entries Claude couldn't read when they were written (it was down, or today's limit was reached): try
+ * again. The phone retries its own; this covers ones written in chat and while closing the day.
+ */
+export async function retryUnread(deps: JournalDeps, limit = 3): Promise<number> {
+  const rows = await deps.db.query<Entry>(
+    `select ${entryCols} from journal_entries where status = 'failed' and kind <> 'mood'
+       and coalesce(original_text, transcript) is not null and captured_at > now() - interval '3 days' order by captured_at limit $1`, [limit],
+  );
+  let read = 0;
+  for (const e of rows) {
+    const v = await createEntry(deps, { clientId: e.client_id, kind: e.kind, capturedAt: e.captured_at, entryDate: e.entry_date });
+    if (v.entry.status !== "structured") continue;
+    read++;
+    // A day closed with these words gets its real review now.
+    if (v.entry.reply) await deps.db.query(
+      `update app_meta set value = value || $2::jsonb, updated_at = now() where left(key, 10) = 'day_close:' and value ->> 'entryId' = $1`,
+      [e.id, JSON.stringify({ review: v.entry.reply, by: "magnus", mood: v.entry.mood })],
+    );
+  }
+  return read;
 }
 
 export interface EntryPatch {
@@ -568,6 +610,7 @@ export async function exportJournal(db: Db) {
     threads: await db.query(`select * from journal_threads order by created_at`),
     mentions: await db.query(`select * from journal_mentions order by created_at`),
     reflections: await db.query(`select * from journal_reflections order by created_at`),
+    closedDays: (await db.query<{ value: unknown }>(`select value from app_meta where left(key, 10) = 'day_close:' order by key`)).map((r) => r.value),
   };
 }
 
@@ -577,5 +620,6 @@ export async function deleteAllJournal(db: Db) {
     await tx.query(`delete from journal_mentions`);
     await tx.query(`delete from journal_threads`);
     await tx.query(`delete from journal_entries`);
+    await tx.query(`delete from app_meta where left(key, 10) = 'day_close:'`);
   });
 }

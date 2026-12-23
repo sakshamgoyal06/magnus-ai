@@ -1,0 +1,115 @@
+import { router } from "expo-router";
+import React, { useEffect, useState } from "react";
+import { View } from "react-native";
+import { ItemRow } from "./ItemRow";
+import { UnsortedTray } from "./UnsortedTray";
+import { Body, Button, Card, H2, Muted, Notice, Row, TapRow } from "./ui";
+import type { IconName } from "./Icon";
+import { dropItem, editItem, markDone, moveToSomeday, reopenItem } from "../lib/actions";
+import { api } from "../lib/api";
+import { useCached } from "../lib/hooks";
+import { addDaysYmd, pushToDay } from "../lib/logic";
+import { scheduleReminder } from "../lib/notify";
+import type { Item, Today, Week } from "../lib/types";
+
+type Choice = "done" | "tomorrow" | "next_week" | "drop" | "someday" | "keep";
+const SAID: Record<Choice, string> = {
+  done: "Done", tomorrow: "Moved to tomorrow", next_week: "Moved to next week", drop: "Let go", someday: "Moved to Someday", keep: "Kept",
+};
+const TAP: Record<Choice, [IconName, string]> = {
+  done: ["check", "Done"], tomorrow: ["sun", "Tomorrow"], next_week: ["calendar-dots", "Next week"], drop: ["wind", "Let go"],
+  someday: ["hourglass-medium", "Someday"], keep: ["thumbs-up", "Keep"],
+};
+
+/**
+ * What's still open, one tap each, Undo on the last one: what slipped, what Magnus wasn't sure where to
+ * file, in the evening what's still open today, and on Sundays the week's leftovers. Shared by Catch up
+ * and Close the day. `day` is the day being cleared; `onLeft` says how many are left (null while loading).
+ */
+export function LooseEnds({ day: today, evening, onLeft }: { day: string; evening: boolean; onLeft?: (left: number | null) => void }) {
+  const { data } = useCached<Today>("today", () => api.today(), ["today"]);
+  const week = useCached<Week>("week", () => api.week(), ["items", "week"]);
+  const unsorted = useCached<{ items: Item[] }>("unsorted", () => api.unsorted(), ["items", "today"]);
+  const [handled, setHandled] = useState<Record<string, Choice>>({});
+  const [last, setLast] = useState<{ item: Item; choice: Choice } | null>(null);
+  const [y, m, d] = today.split("-").map(Number);
+  const sunday = new Date(y!, m! - 1, d!).getDay() === 0;
+
+  const open = (i: Item) => !handled[i.id];
+  const slipped = (data?.overdue ?? []).filter(open);
+  const seen = new Set(slipped.map((i) => i.id));
+  const stillOpen = evening ? (data?.due ?? []).filter((i) => open(i) && !seen.has(i.id) && i.status !== "done") : [];
+  stillOpen.forEach((i) => seen.add(i.id));
+  // Sundays: the week's leftovers, a few of each so it stays a five-minute job.
+  const moved = sunday ? (week.data?.moved ?? []).filter((i) => open(i) && !seen.has(i.id)).slice(0, 3) : [];
+  moved.forEach((i) => seen.add(i.id));
+  const waiting = sunday ? (week.data?.waiting ?? []).filter((i) => open(i) && !seen.has(i.id)).slice(0, 3) : [];
+  const someday = sunday ? (week.data?.someday ?? []).filter((i) => open(i) && !seen.has(i.id)).slice(0, 3) : [];
+  const left = slipped.length + stillOpen.length + moved.length + waiting.length + someday.length + (unsorted.data?.items.length ?? 0);
+  useEffect(() => { onLeft?.(data ? left : null); }, [data == null, left]);
+
+  async function decide(item: Item, choice: Choice) {
+    setHandled((h) => ({ ...h, [item.id]: choice }));
+    setLast({ item, choice });
+    if (choice === "done") await markDone(item);
+    else if (choice === "drop") await dropItem(item.id, "let go at close the day");
+    else if (choice === "someday") await moveToSomeday(item.id);
+    else if (choice === "keep") return;
+    else {
+      const patch = pushToDay(item, addDaysYmd(today, choice === "tomorrow" ? 1 : 7));
+      await editItem(item.id, patch);
+      if (patch.remindAt) void scheduleReminder({ ...item, remind_at: patch.remindAt });
+    }
+  }
+
+  async function undo() {
+    if (!last) return;
+    const { item, choice } = last;
+    setLast(null);
+    setHandled((h) => { const n = { ...h }; delete n[item.id]; return n; });
+    if (choice === "done" || choice === "drop") await reopenItem(item.id);
+    else if (choice === "someday") await moveToSomeday(item.id, false);
+    else if (choice !== "keep") await editItem(item.id, { dueDate: item.due_date, remindAt: item.remind_at });
+  }
+
+  const buttons = (i: Item, set: Choice[]) => (
+    <View style={{ paddingBottom: 10 }}>
+      <TapRow taps={set.map((c) => ({ icon: TAP[c][0], label: TAP[c][1], a11y: `${TAP[c][1]}: ${i.title}`, onPress: () => void decide(i, c) }))} />
+    </View>
+  );
+
+  const section = (title: string, items: Item[], set: Choice[], line?: string) => items.length ? (
+    <View style={{ gap: 6 }}>
+      <H2>{title}</H2>
+      {line ? <Muted>{line}</Muted> : null}
+      <Card>
+        {items.map((i) => <View key={i.id} style={{ gap: 4 }}><ItemRow item={i} />{buttons(i, set)}</View>)}
+      </Card>
+    </View>
+  ) : null;
+
+  return (
+    <>
+      {last ? (
+        <Card>
+          <Row style={{ justifyContent: "space-between" }}>
+            <Body style={{ flex: 1 }} numberOfLines={1}>{SAID[last.choice]}: {last.item.title}</Body>
+            {last.choice !== "keep" ? <Button small kind="ghost" title="Undo" onPress={() => void undo()} /> : null}
+          </Row>
+        </Card>
+      ) : null}
+
+      {sunday ? (
+        <Notice icon="broom" title="Sunday sweep, 5 minutes" line="The whole week: what's open, what's coming back, and anything else on your mind." onPress={() => router.push("/sweep")} />
+      ) : null}
+      {section("Slipped", slipped, ["done", "tomorrow", "next_week", "drop"])}
+      {section("Still open today", stillOpen, ["done", "tomorrow", "someday"])}
+      <UnsortedTray />
+      {section("Moved 3+ times", moved, ["keep", "someday", "drop"], "Still want these? Someday is fine.")}
+      {section("Waiting on", waiting, ["done", "keep"], "Did they get back to you?")}
+      {section("From Someday", someday, ["tomorrow", "keep", "drop"])}
+
+      {!data ? <Muted>Loading…</Muted> : null}
+    </>
+  );
+}

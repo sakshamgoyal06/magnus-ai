@@ -4,7 +4,7 @@
 
 | Piece | Tech | Notes |
 |---|---|---|
-| Android app (`app/`) | Expo, React Native, TypeScript, expo-router | Four tabs (Today, Chat, Lists, Week) with the capture bar on every tab. Local SQLite holds the capture queue and a cache of items, so capture and reminders work offline. |
+| Android app (`app/`) | Expo, React Native, TypeScript, expo-router | Four tabs (Today, Chat, Journal, Lists) with the capture bar on every tab but Journal. Local SQLite holds the capture queue and a cache of items, so capture and reminders work offline. |
 | Server (`server/`) | Node 22, TypeScript, Express | Takes captures, calls the speech model and Claude, saves items, runs the daily jobs. Deployed as its own Railway service. |
 | Database (`supabase/`) | Postgres on its own Supabase project | Tables: items, goals, season, focus, day_log, sessions, modes, interests, captures. |
 | AI | Claude (Anthropic API) | One call per capture returns tool calls (add item, reminder, event, moment, list item, follow up, decision, set mode). Photos go to Claude directly. |

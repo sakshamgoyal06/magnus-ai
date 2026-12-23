@@ -206,7 +206,7 @@ export function SetupWizard({ onDone, onSkip }: { onDone: () => void; onSkip?: (
       {key === "day" ? (
         <>
           <H1>Your day</H1>
-          <Muted>The brief comes at the brief time; Close the day at shutdown. 24-hour times.</Muted>
+          <Muted>The brief comes at the brief time. Shutdown is when your day ends, for working out free time. 24-hour times.</Muted>
           {([["wake", "Wake"], ["workStart", "Work starts"], ["workEnd", "Work ends"], ["brief", "Morning brief"], ["shutdown", "Shutdown"]] as const).map(([k, label]) => (
             <Row key={k}>
               <Body style={{ flex: 1 }}>{label}</Body>

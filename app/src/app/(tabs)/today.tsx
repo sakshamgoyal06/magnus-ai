@@ -4,6 +4,7 @@ import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
 import { Icon, Tile, type IconName } from "../../components/Icon";
 import { Check, itemIcon, ItemRow, itemSubtitle, TIME_COLUMN } from "../../components/ItemRow";
 import { BoardTodayCard } from "../../components/BoardTodayCard";
+import { CloseDayCard, JournalToday } from "../../components/JournalToday";
 import { Body, Button, Card, H1, H2, H3, IconButton, Label, Mono, Muted, Notice, PillarMark, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { NewYearPrompt } from "../../components/NewYearPrompt";
@@ -23,9 +24,6 @@ import type { TodayRhythm } from "../../lib/rhythm";
 import { rhythmApi } from "../../lib/rhythmApi";
 import { updateTodayWidget } from "../../widgets/update";
 
-/** After this hour the evening link reads "Close the day" instead of sitting quietly at the bottom. */
-const EVENING = 20;
-
 /** When an item happens today, for ordering it among calendar events. Untimed items sort last. */
 function itemAt(i: Item): Date | null {
   const s = i.event_start ?? i.remind_at;
@@ -37,9 +35,9 @@ const clockOn = (now: Date, t: string) => { const d = new Date(now); const [h, m
 type Row_ = { key: string; at: Date | null; event?: CalEvent; item?: Item; clash?: boolean; block?: TodayRhythm["blocks"][number] };
 
 /**
- * Today, in at most five blocks and in the order you need them: what slipped (only if anything did),
- * now and next (calendar and due things in one timeline), focus, coming up this week, then a short
- * row of tools. Everything else lives one tap away.
+ * Today, in the order you need it: closing the day (evenings only), what slipped (only if anything did),
+ * now and next (calendar and due things in one timeline), the journal, focus, coming up this week, then a
+ * short row of tools. Everything else lives one tap away.
  */
 export default function Today() {
   const t = useTheme();
@@ -95,7 +93,6 @@ export default function Today() {
   // The line up top leaves out working hours; What now? still gets the time to the next event, since work is where tasks happen.
   const nextBlock = blocks.filter((b) => b.start > now).sort((a, b) => a.start.getTime() - b.start.getTime())[0] ?? null;
   const mvd = data.mode?.kind === "mvd";
-  const evening = now.getHours() >= EVENING;
   const nonNeg = season.data?.season?.non_negotiables ?? [];
   const modeCopy = dayModeCopy(data.dayMode);
 
@@ -184,6 +181,9 @@ export default function Today() {
           onPress={() => router.push("/new-year")} />
       ) : null}
 
+      {/* In the evening the day's close leads. */}
+      <CloseDayCard now={now} />
+
       {/* 1. Catch up: only when something needs you. */}
       {toClose || data.comingBack ? (
         <Notice icon="tray" onPress={() => router.push("/catch-up")}
@@ -216,6 +216,8 @@ export default function Today() {
           </Card>
         ) : null}
       </View>
+
+      <JournalToday now={now} />
 
       {/* Too much for one day: say so once, with the softest things to let go. */}
       {over?.slip.length && !mvd ? (
@@ -324,8 +326,8 @@ export default function Today() {
           <Tool icon="cloud-rain" label={data.mode ? "Change mode" : "Rough day?"} onPress={() => router.push("/modes")} />
           <Tool icon="brain" label="On my mind" onPress={() => router.push("/mind")} />
           {!sunday ? <Tool icon="repeat" label="Routines" onPress={() => router.push("/routines")} /> : null}
-          {sunday ? <Tool icon="broom" label="Sunday sweep" lit={evening || now.getHours() >= 17} onPress={() => router.push("/sweep")} /> : null}
-          <Tool icon="moon-stars" label="Close the day" lit={evening && now.getDay() !== 0} onPress={() => router.push("/catch-up")} />
+          {sunday ? <Tool icon="broom" label="Sunday sweep" lit={now.getHours() >= 17} onPress={() => router.push("/sweep")} /> : null}
+          <Tool icon="moon-stars" label="Close the day" onPress={() => router.push("/close-day")} />
         </Row>
       </View>
       {offline ? <Pressable onPress={() => Alert.alert("Offline", "Showing your last saved day. Captures are kept and sent when you're back online.")}><Muted>Showing saved copy</Muted></Pressable> : null}

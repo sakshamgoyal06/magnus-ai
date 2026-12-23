@@ -6,13 +6,15 @@ import type { Item, Season } from "./types";
 
 /**
  * Local notifications: reminders with Done / Snooze 1h / Tonight / Tomorrow, the morning brief,
- * the 2-minute shutdown, the Sunday review and the Pomodoro bell. All scheduled on the phone, so
+ * the Sunday sweep and the Pomodoro bell. The evening nudge is in lib/day.ts. All scheduled on the phone, so
  * they fire with no signal.
  */
 export const CH = { reminders: "reminders", rhythm: "rhythm", focus: "focus" } as const;
 export const CAT_REMINDER = "reminder";
 /** "Next time you see…" checks from comebacks. */
 export const CAT_COMEBACK = "comeback";
+/** The evening nudge to close the day (lib/day.ts schedules it). */
+export const CAT_EVENING = "evening";
 
 export async function setupNotifications() {
   Notifications.setNotificationHandler({
@@ -30,6 +32,9 @@ export async function setupNotifications() {
     { identifier: "hour", buttonTitle: "Snooze 1h", options: { opensAppToForeground: false } },
     { identifier: "tonight", buttonTitle: "Tonight", options: { opensAppToForeground: false } },
     { identifier: "tomorrow", buttonTitle: "Tomorrow", options: { opensAppToForeground: false } },
+  ]);
+  await Notifications.setNotificationCategoryAsync(CAT_EVENING, [
+    { identifier: "evening_later", buttonTitle: "In 30 min", options: { opensAppToForeground: false } },
   ]);
   await Notifications.setNotificationCategoryAsync(CAT_COMEBACK, [
     { identifier: "cb_done", buttonTitle: "Done", options: { opensAppToForeground: false } },
@@ -91,22 +96,16 @@ export async function snoozeReminder(itemId: string, title: string, choice: "hou
   return at;
 }
 
-/** Morning brief, Close the day and the Sunday sweep, from the season's day times. The old Sunday review is replaced by the sweep. */
+/** Morning brief (from the season's day times) and the Sunday sweep. Close the day has its own nudge (lib/day.ts). */
 export async function scheduleRhythm(season: Pick<Season, "day"> | null) {
   const day = season?.day ?? { brief: "07:30", shutdown: "21:30", wake: "06:30", workStart: "10:00", workEnd: "19:00" };
   for (const id of ["rhythm:brief", "rhythm:shutdown", "rhythm:review", "rhythm:sweep"]) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
   const [bh, bm] = day.brief.split(":").map(Number);
-  const [sh, sm] = day.shutdown.split(":").map(Number);
   // The server plans the brief once the phone has synced pings (real lines, capped); this is the fallback.
   if (!getKv<boolean>("pings.serverBrief")) await Notifications.scheduleNotificationAsync({
     identifier: "rhythm:brief",
     content: { title: "Your day is ready", body: "One tap to see focus, calendar and reminders.", data: { url: "lifeos://today?brief=1" } },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: bh ?? 7, minute: bm ?? 30, channelId: CH.rhythm },
-  });
-  await Notifications.scheduleNotificationAsync({
-    identifier: "rhythm:shutdown",
-    content: { title: "Close the day", body: "A minute to clear what's open, then stop.", data: { url: "lifeos://catch-up" } },
-    trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: sh ?? 21, minute: sm ?? 30, channelId: CH.rhythm },
   });
   // Sundays at 6 pm: the five-minute sweep (weekday 1 is Sunday).
   await Notifications.scheduleNotificationAsync({

@@ -155,6 +155,8 @@ async function sendOne(id: string, op: string, payload: any, attempts: number): 
     if (op === "call") {
       const res = await rawCall(payload);
       outboxDone(id);
+      // A day closed with no connection: Magnus has read it now.
+      if ((payload as { path?: string }).path === "/v1/day/close") emit("journal");
       if (res && typeof res === "object" && "id" in (res as object) && "type" in (res as object)) {
         cacheItems([res as Item]);
         emit("items");

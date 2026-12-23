@@ -180,7 +180,7 @@ function TodayBody({ d, at, p, flash, now = new Date() }: { d: WidgetData | null
       ))}
       <FlexWidget style={{ flex: 1 }} />
       <FlexWidget style={{ flexDirection: "row", flexGap: 8, width: "match_parent" }}>
-        {evening ? <Button icon="moon-stars" label="Close the day" uri="lifeos://catch-up" p={p} primary /> : null}
+        {evening ? <Button icon="moon-stars" label="Close the day" uri="lifeos://close-day" p={p} primary /> : null}
         {next ? <Button icon="play" label="Do it" uri={doUri} p={p} primary={!evening} /> : null}
         {next && !evening ? (
           <Button label="Not now" action="NOT_NOW" data={{ logId: next.logId ?? null, itemId: next.itemId ?? null }} p={p} />

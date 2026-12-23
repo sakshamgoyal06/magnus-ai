@@ -2,14 +2,15 @@ import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import React, { forwardRef, useImperativeHandle, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, Text, TextInput, View } from "react-native";
-import { Icon } from "./Icon";
+import { Icon, MagnusMark } from "./Icon";
 import { emit } from "../lib/bus";
 import { useDictation } from "../lib/dictation";
 import { useNow } from "../lib/hooks";
 import {
-  journal, journalApi, moodIcon, moodLabel, undoJournal, type LocalEntry, type Patterns, type Reflection,
+  journal, journalApi, moodIcon, moodLabel, undoJournal, type LocalEntry, type Reflection,
 } from "../lib/journal";
 import { mmss } from "../lib/logic";
+import type { MoodDay } from "../lib/evening";
 import { font, useTheme } from "../lib/theme";
 import { Body, Button, Card, Chip, H3, Label, Muted, Pill, Row } from "./ui";
 
@@ -82,7 +83,7 @@ export const JournalComposer = forwardRef<ComposerHandle, { onSent?: () => void 
         </Pressable>
         <View style={{ flex: 1, gap: 2 }}>
           <H3>How's it going?</H3>
-          <Muted>Tap to talk, or write below. Magnus keeps your words and sorts the rest.</Muted>
+          <Muted>Tap to talk, or write below. Magnus reads it and answers.</Muted>
         </View>
       </Row>
       <Row gap={8} style={{ alignItems: "flex-end" }}>
@@ -113,7 +114,7 @@ export const JournalComposer = forwardRef<ComposerHandle, { onSent?: () => void 
 });
 
 /** The last 14 days as weather, one per day. Empty days are just a small dot: no guilt. */
-export function MoodStrip({ days }: { days: Patterns["days"] }) {
+export function MoodStrip({ days }: { days: MoodDay[] }) {
   const t = useTheme();
   const byDay = new Map(days.map((d) => [d.day, d]));
   const cells = Array.from({ length: 14 }, (_, i) => {
@@ -137,15 +138,26 @@ export function MoodStrip({ days }: { days: Patterns["days"] }) {
   );
 }
 
-/** One entry with what Magnus understood. Edit opens the entry; Undo removes it. */
-export function EntryCard({ e, full }: { e: LocalEntry; full?: boolean }) {
+/** What Magnus said back, set apart from your own words. */
+export function MagnusSays({ text }: { text: string }) {
+  const t = useTheme();
+  return (
+    <View style={{ flexDirection: "row", gap: 10, backgroundColor: t.sunk, borderRadius: 14, padding: 12 }}>
+      <View style={{ marginTop: 3 }}><MagnusMark size={18} /></View>
+      <Body style={{ flex: 1 }}>{text}</Body>
+    </View>
+  );
+}
+
+/** One entry with what Magnus understood. Edit opens the entry; Undo removes it. `inDay`: the day is already in the heading. */
+export function EntryCard({ e, full, inDay }: { e: LocalEntry; full?: boolean; inDay?: boolean }) {
   const t = useTheme();
   const [busy, setBusy] = useState<string | null>(null);
   const v = e.view;
   const entry = v?.entry;
   const words = e.words ?? entry?.original_text ?? entry?.transcript;
   const when = new Date(e.createdAt);
-  const time = when.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const time = when.toLocaleString(undefined, { ...(inDay ? {} : { weekday: "short", day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" });
   const mood = entry?.mood ?? e.mood;
 
   async function solve(threadId: string) {
@@ -177,7 +189,9 @@ export function EntryCard({ e, full }: { e: LocalEntry; full?: boolean }) {
       {words && (full || !entry?.summary) ? <Body numberOfLines={full ? undefined : 4}>{words}</Body> : null}
       {e.state === "queued" && e.kind === "voice" && !words ? <Muted>Voice note saved. It'll be written up when you're online.</Muted> : null}
       {v?.welcomeBack ? <Body color={t.muted}>Good to hear from you again.</Body> : null}
-      {entry?.reply ? <Body style={{ fontFamily: font.bodyMedium }}>{entry.reply}</Body> : null}
+      {entry?.reply ? <MagnusSays text={entry.reply} />
+        : e.state === "sending" && words ? <Muted>Magnus is reading it…</Muted>
+        : entry?.status === "failed" && e.kind !== "mood" ? <Muted>Your words are saved. Magnus hasn't read them yet, and will try again within the hour.</Muted> : null}
 
       {entry && (entry.wins.length || entry.struggles.length) ? (
         <View style={{ gap: 4 }}>

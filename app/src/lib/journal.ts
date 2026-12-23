@@ -4,6 +4,7 @@ import { readFile, request, upload } from "./api";
 import type { MultipartPart } from "./logic";
 import { emit } from "./bus";
 import { enqueue, local } from "./db";
+import { closingDay, type MoodDay } from "./evening";
 import { flush, newId } from "./sync";
 
 /**
@@ -94,6 +95,22 @@ export function moodIcon(m: number | null): IconName {
   return "sun";
 }
 
+/** The day an entry is about: the server's, or until it's sent, the day it was said (which runs to 4 in the morning). */
+export const entryDay = (e: LocalEntry) => e.view?.entry.entry_date.slice(0, 10) ?? closingDay(new Date(e.createdAt));
+
+/** Days with entries and their average mood, from the phone's own copy, so it works offline. */
+export function moodDays(entries: LocalEntry[]): MoodDay[] {
+  const by = new Map<string, { n: number; moods: number[] }>();
+  for (const e of entries) {
+    const d = by.get(entryDay(e)) ?? { n: 0, moods: [] };
+    d.n++;
+    const m = e.view?.entry.mood ?? e.mood;
+    if (m != null) d.moods.push(m);
+    by.set(entryDay(e), d);
+  }
+  return [...by].map(([day, d]) => ({ day, entries: d.n, mood: d.moods.length ? d.moods.reduce((a, b) => a + b, 0) / d.moods.length : null }));
+}
+
 // ---------- server calls ----------
 export const journalApi = {
   candidates: () => request<{ candidates: { captureId: string; index: number; text: string; at: string }[] }>("/v1/journal/candidates"),
@@ -158,6 +175,10 @@ function putLocal(e: LocalEntry) {
      JSON.stringify({ view: e.view, words: e.words, kind: e.kind, mood: e.mood })],
   );
 }
+/** Words from closing the day with no connection: shown in the Journal as waiting until the server has them. */
+export function keepUnsent(e: Pick<LocalEntry, "clientId" | "words" | "mood" | "kind">) {
+  putLocal({ ...e, state: "queued", createdAt: new Date().toISOString(), view: null });
+}
 export function setLocalState(clientId: string, state: LocalEntry["state"]) {
   local().runSync("update journal set state = ? where client_id = ?", [state, clientId]);
 }
@@ -192,7 +213,7 @@ export async function refreshJournal() {
       const view: EntryView = prev?.view
         ? { ...prev.view, entry }
         : { entry, threads: [], solvedSuggestions: entry.structured?.solvedSuggestions ?? [], recall: entry.structured?.recall ?? null, welcomeBack: false };
-      if (prev && prev.state !== "sent" && entry.status !== "structured") continue;
+      if (prev && prev.state !== "sent" && entry.status === "received") continue;
       d.runSync("insert or replace into journal (client_id, id, state, created_at, json) values (?,?,?,?,?)",
         [entry.client_id, entry.id, "sent", entry.captured_at,
          JSON.stringify({ view, words: entry.original_text ?? entry.transcript, kind: entry.kind, mood: entry.mood })]);

@@ -957,7 +957,12 @@ export function createApp(deps: AppDeps) {
   comebackRoutes(r, h, { db, today, tz, now });
   rhythmRoutes(r, h, { db, tz, now });
   placeRoutes(r, h, { db, finder: deps.maps ?? null, today, tz, now, limit: mapLimit });
-  closeRoutes(r, h, { db, today, timeZone: tz, now });
+  closeRoutes(r, h, {
+    db, today, timeZone: tz, now,
+    journal: () => ({ db, journaler: deps.journaler, transcriber: deps.transcriber, timeZone: tz(), now: deps.now }),
+    // At the limit the day still closes, with a review by code.
+    allowAi: () => limit("journal").then(() => true, (e) => { if (e instanceof LimitError) return false; throw e; }),
+  });
   yearRoutes(r, h, { db, coach: deps.yearCoach ?? null, today, timeZone: tz, now, limit: () => limit("captures"), pictures: deps.stockPictures ?? undefined });
   boardRoutes(r, h, { db, photos: deps.photos ?? null, coach: deps.boardCoach ?? null, today, userId: () => me().id, limit: () => limit("captures") });
 

@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import { useColorScheme } from "react-native";
 
 export type Pillar = "health" | "wealth" | "wisdom" | "joy";
@@ -32,8 +33,12 @@ export type Theme = Colors & { dark: boolean };
 
 const themes = { light: { ...light, dark: false }, dark: { ...dark, dark: true } };
 
+/** Screens for the end of the day are dark whatever theme the phone is in: wrap them in <Night value>. */
+export const Night = createContext(false);
+
 export function useTheme(): Theme {
-  return useColorScheme() === "dark" ? themes.dark : themes.light;
+  const night = useContext(Night);
+  return useColorScheme() === "dark" || night ? themes.dark : themes.light;
 }
 
 export const palettes = { light, dark };

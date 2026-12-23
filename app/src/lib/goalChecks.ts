@@ -4,6 +4,7 @@ import { getConnection, request, setConnection } from "./api";
 import { emit } from "./bus";
 import { putChat } from "./db";
 import { syncPings } from "./comebacks";
+import { syncEvening } from "./day";
 import { notifyNow } from "./notify";
 import { refreshItems } from "./sync";
 import { loadConnection } from "./settings";
@@ -63,6 +64,7 @@ TaskManager.defineTask(GOAL_CHECK_TASK, async () => {
     await pullMoneyAlerts().catch(() => {});
     // Also keep the day's pings (brief, nudges) and repeating reminders in step with the server.
     await syncPings().catch(() => {});
+    await syncEvening().catch(() => {});
     await refreshItems().catch(() => {});
     return BackgroundTask.BackgroundTaskResult.Success;
   } catch {

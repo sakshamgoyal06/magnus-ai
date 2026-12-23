@@ -127,6 +127,19 @@ describe("API", () => {
     expect(stopped.body).toEqual({ ok: true, stopped: false });
   });
 
+  it("closes the day over the API, and keeps the nudge time", async () => {
+    const r = await call("/v1/day/review");
+    expect(r.body.closed).toBeNull();
+    const c = await call("/v1/day/close", { method: "POST", json: { clientId: "close-api-1", text: "good day", mood: 1, calendar: ["Dinner"] } });
+    expect(c.status).toBe(200);
+    expect(c.body).toMatchObject({ day: r.body.facts.day, mood: 1 });
+    expect((await call("/v1/day/review")).body.closed.clientId).toBe("close-api-1");
+    expect((await call("/v1/day/closings")).body.closings).toHaveLength(1);
+    expect((await call("/v1/day/nudge")).body).toEqual({ on: true, time: "22:00" });
+    expect((await call("/v1/day/nudge", { method: "PUT", json: { on: true, time: "25:00" } })).status).toBe(400);
+    expect((await call("/v1/day/nudge", { method: "PUT", json: { on: false, time: "22:30" } })).body).toEqual({ on: false, time: "22:30" });
+  });
+
   it("score tap sets the day mode, and What now? returns one pick", async () => {
     const s = await call("/v1/day/score", { method: "POST", json: { tap: "low" } });
     expect(s.body.day_mode).toBe("recover");

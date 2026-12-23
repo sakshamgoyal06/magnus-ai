@@ -19,6 +19,7 @@ import { extractUrl, sharedAppFromUrl } from "../lib/logic";
 import { setPendingShare } from "../lib/pendingShare";
 import { setupNotifications, upgradeRhythm } from "../lib/notify";
 import { markPingOpened, syncPings } from "../lib/comebacks";
+import { syncEvening } from "../lib/day";
 import { getKv } from "../lib/db";
 import type { Season } from "../lib/types";
 import { loadConnection } from "../lib/settings";
@@ -68,6 +69,7 @@ function App() {
         void pullGoalChecks({ notify: true }).catch(() => {});
         void pullMoneyAlerts().catch(() => {});
         void syncPings().catch(() => {});
+        void syncEvening().catch(() => {});
         void registerGoalCheckTask().catch(() => {});
       }
     })();
@@ -100,7 +102,7 @@ function App() {
   // Back online or back in the app: send what's queued, pull what changed.
   useEffect(() => {
     const a = AppState.addEventListener("change", (s) => {
-      if (s === "active") { void flush(); void refreshItems().catch(() => {}); void pullGoalChecks({ notify: true }).catch(() => {}); void pullMoneyAlerts().catch(() => {}); void syncPings().catch(() => {}); emit("today"); }
+      if (s === "active") { void flush(); void refreshItems().catch(() => {}); void pullGoalChecks({ notify: true }).catch(() => {}); void pullMoneyAlerts().catch(() => {}); void syncPings().catch(() => {}); void syncEvening().catch(() => {}); emit("today"); }
     });
     const n = Network.addNetworkStateListener((s) => { if (s.isInternetReachable) void flush(); });
     return () => { a.remove(); n.remove(); };
@@ -153,6 +155,7 @@ function App() {
         <Stack.Screen name="review" options={{ animation: "none" }} />
         <Stack.Screen name="shutdown" options={{ animation: "none" }} />
         <Stack.Screen name="catch-up" />
+        <Stack.Screen name="close-day" options={{ presentation: "fullScreenModal", animation: "fade" }} />
         <Stack.Screen name="sweep" />
         <Stack.Screen name="mind" />
         <Stack.Screen name="ask" />

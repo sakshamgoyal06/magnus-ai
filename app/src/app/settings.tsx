@@ -2,6 +2,7 @@ import Constants from "expo-constants";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, AppState, Linking, Pressable, Share, View } from "react-native";
+import { EveningNudgeCard } from "../components/EveningNudge";
 import { Icon } from "../components/Icon";
 import { BackBar, Body, Button, Card, Chip, Field, H1, Label, Muted, Row, Screen, Section, Toggle } from "../components/ui";
 import { api, getConnection } from "../lib/api";
@@ -64,9 +65,12 @@ export default function Settings() {
         </Row>
       </Card>
 
-      <Section icon="moon-stars" title="Morning brief and Close the day" />
-      <Muted>Times come from your season. Change them in your profile, under Goals and season.</Muted>
-      <Button small kind="secondary" title="Reschedule brief and Close the day" onPress={() => void scheduleRhythm(getKv<Season>("season")).then(() => Alert.alert("Done", "Morning brief and Close the day are set."))} />
+      <Section icon="moon-stars" title="Evening nudge" />
+      <EveningNudgeCard />
+
+      <Section icon="sun" title="Morning brief" />
+      <Muted>The time comes from your season. Change it in your profile, under Goals and season.</Muted>
+      <Button small kind="secondary" title="Reschedule the brief" onPress={() => void scheduleRhythm(getKv<Season>("season")).then(() => Alert.alert("Done", "The morning brief is set."))} />
 
       <Section icon="calendar-dots" title="Calendars" />
       <Card>

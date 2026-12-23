@@ -54,8 +54,9 @@ export function boardRoutes(r: Router, h: Handler, deps: BoardRouteDeps) {
   const { db, photos, today } = deps;
 
   // Answer before anything else if board.sql hasn't been run yet, or with a BoardError's own status.
+  let ready = false; // once it's there it stays there, so ask until the first yes
   const b = (fn: (req: Request, res: Response) => Promise<unknown>) => h(async (req, res) => {
-    if (!(await boardReady(db))) { res.status(503).json({ error: "The Board isn't set up on the server yet" }); return; }
+    if (!ready && !(ready = await boardReady(db))) { res.status(503).json({ error: "The Board isn't set up on the server yet" }); return; }
     try {
       await fn(req, res);
     } catch (e) {

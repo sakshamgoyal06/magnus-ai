@@ -7,15 +7,14 @@ import { expireModes } from "./modes.js";
  * Runs every morning before the brief and whenever the app asks for Today.
  */
 export async function runResumeTriggers(db: Db, today: string): Promise<string[]> {
-  const fromModes = await expireModes(db, today);
-  const rows = await db.query<{ id: string }>(
+  const [fromModes, rows] = await Promise.all([expireModes(db, today), db.query<{ id: string }>(
     `update items set status = case when progress is null then 'active' else 'doing' end,
        pause_reason = null, pause_note = null, resume_trigger = null, paused_at = null, updated_at = now()
      where status = 'paused' and deleted_at is null
        and resume_trigger->>'kind' = 'date' and (resume_trigger->>'on')::date <= $1::date
      returning id`,
     [today],
-  );
+  )]);
   return [...fromModes, ...rows.map((r) => r.id)];
 }
 

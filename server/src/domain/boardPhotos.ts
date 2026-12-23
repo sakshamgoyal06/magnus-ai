@@ -41,6 +41,7 @@ export class SupabasePhotoStore implements PhotoStore {
 
   async remove(paths: string[]) {
     if (!paths.length) return;
+    for (const p of paths) this.links.delete(p);
     const res = await this.http(`${this.base}/object/${this.bucket}`, {
       method: "DELETE",
       headers: this.headers({ "content-type": "application/json" }),
@@ -49,17 +50,31 @@ export class SupabasePhotoStore implements PhotoStore {
     await this.check(res, "delete");
   }
 
+  /** Links already made, reused for half their life: no trip to storage, and the phone keeps its cached picture. */
+  private links = new Map<string, { url: string; until: number }>();
+
   async sign(paths: string[], expiresInSeconds: number) {
-    if (!paths.length) return {};
+    const now = Date.now();
+    const out: Record<string, string> = {};
+    const fresh = paths.filter((p) => {
+      const l = this.links.get(p);
+      if (l && l.until > now) out[p] = l.url;
+      return !out[p];
+    });
+    if (!fresh.length) return out;
     const res = await this.http(`${this.base}/object/sign/${this.bucket}`, {
       method: "POST",
       headers: this.headers({ "content-type": "application/json" }),
-      body: JSON.stringify({ expiresIn: expiresInSeconds, paths }),
+      body: JSON.stringify({ expiresIn: expiresInSeconds, paths: fresh }),
     });
     await this.check(res, "link");
     const rows = (await res.json()) as { path?: string; signedURL?: string | null; error?: string | null }[];
-    const out: Record<string, string> = {};
-    for (const r of rows) if (r.path && r.signedURL) out[r.path] = this.base + r.signedURL;
+    if (this.links.size > 5_000) this.links.clear();
+    for (const r of rows) {
+      if (!r.path || !r.signedURL) continue;
+      out[r.path] = this.base + r.signedURL;
+      this.links.set(r.path, { url: out[r.path]!, until: now + (expiresInSeconds * 1000) / 2 });
+    }
     return out;
   }
 }

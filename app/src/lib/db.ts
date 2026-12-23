@@ -1,5 +1,6 @@
 import * as SQLite from "expo-sqlite";
 import type { Card, Item } from "./types";
+import { waitingToSend } from "./logic";
 
 /**
  * The phone's own copy: chat history, the offline outbox, a cache of items for the Lists tab,
@@ -141,6 +142,13 @@ export function enqueue(id: string, op: string, payload: unknown) {
 export function dueOutbox(now = Date.now()): OutboxRow[] {
   return local().getAllSync<OutboxRow>("select * from outbox where next_at <= ? order by created_at", [now]);
 }
+/** What is on its way to the server right now (kept by sync.ts). */
+export const sendingNow = new Set<string>();
+/** Things whose send failed, and what's behind them: the "waiting to send" strip, Settings and the widget. */
+export function outboxWaiting(): number {
+  return waitingToSend(local().getAllSync<{ id: string; attempts: number }>("select id, attempts from outbox"), sendingNow);
+}
+/** Everything not confirmed by the server yet, being sent or not: what signing out would lose. */
 export function outboxCount(): number {
   return local().getFirstSync<{ n: number }>("select count(*) as n from outbox")?.n ?? 0;
 }

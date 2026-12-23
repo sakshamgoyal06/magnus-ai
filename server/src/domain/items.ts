@@ -111,7 +111,7 @@ const PATCH_COLUMNS: Record<keyof ItemPatch, string> = {
   fit: "fit", progress: "progress", someday: "someday", goalId: "goal_id", placeId: "place_id",
 };
 
-export async function updateItem(db: Db, id: string, patch: ItemPatch): Promise<Item | null> {
+export async function updateItem(db: Db, id: string, patch: ItemPatch, known?: Item | null): Promise<Item | null> {
   const sets: string[] = [];
   const params: unknown[] = [];
   for (const [key, col] of Object.entries(PATCH_COLUMNS) as [keyof ItemPatch, string][]) {
@@ -120,8 +120,8 @@ export async function updateItem(db: Db, id: string, patch: ItemPatch): Promise<
     params.push(col === "fit" || col === "progress" ? json(v) : v);
     sets.push(`${col} = $${params.length}${col === "fit" || col === "progress" ? "::jsonb" : ""}`);
   }
-  if (!sets.length) return getItem(db, id);
-  const before = await getItem(db, id);
+  if (!sets.length) return known ?? getItem(db, id);
+  const before = known ?? await getItem(db, id);
   if (!before) return null;
   // Moving the date counts towards "moved 3 times, drop it?" in the shutdown.
   if ("dueDate" in patch && before.due_date && patch.dueDate !== before.due_date) {

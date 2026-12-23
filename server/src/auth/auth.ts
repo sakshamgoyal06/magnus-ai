@@ -62,11 +62,10 @@ export async function userFromBearer(root: Db, header: string | undefined, owner
   if (!u || u.status !== "active") return null;
   if (u.stale) {
     // Sliding expiry, touched at most hourly so most requests don't write.
-    await root.query(
+    await Promise.all([root.query(
       `update sessions set last_used_at = now(), expires_at = now() + make_interval(days => $2) where id = $1`,
       [u.session_id, SESSION_DAYS],
-    );
-    await root.query(`update users set last_seen_at = now() where id = $1`, [u.id]);
+    ), root.query(`update users set last_seen_at = now() where id = $1`, [u.id])]);
   }
   return toUser(u);
 }

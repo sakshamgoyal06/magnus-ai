@@ -46,25 +46,28 @@ export async function ensureStarterLists(db: Db): Promise<void> {
 }
 
 export async function listLists(db: Db, opts: { includeArchived?: boolean } = {}): Promise<List[]> {
-  await ensureStarterLists(db);
-  return db.query<List>(
-    `select * from lists ${opts.includeArchived ? "" : "where archived_at is null"}
-     order by starter desc, array_position($1::text[], slug), created_at`,
-    [[...LISTS]],
+  const read = () => db.query<List>(
+    `select * from lists order by starter desc, array_position($1::text[], slug), created_at`, [[...LISTS]],
   );
+  let all = await read();
+  // The starter lists are made once; after that this is a single read.
+  if (LISTS.some((slug) => !all.some((l) => l.slug === slug))) {
+    await ensureStarterLists(db);
+    all = await read();
+  }
+  return opts.includeArchived ? all : all.filter((l) => !l.archived_at);
 }
 
 /** Lists with how many open, in progress and done this year, for the Lists tab. */
 export async function listSummaries(db: Db, year: string): Promise<(List & { want: number; doing: number; done_this_year: number })[]> {
-  const lists = await listLists(db);
-  const counts = await db.query<{ list: string; want: number; doing: number; done_this_year: number }>(
+  const [lists, counts] = await Promise.all([listLists(db), db.query<{ list: string; want: number; doing: number; done_this_year: number }>(
     `select list,
        count(*) filter (where status = 'active')::int as want,
        count(*) filter (where status = 'doing')::int as doing,
        count(*) filter (where status = 'done' and to_char(completed_at, 'YYYY') = $1)::int as done_this_year
      from items where list is not null and parent_id is null and deleted_at is null group by list`,
     [year],
-  );
+  )]);
   const by = new Map(counts.map((c) => [c.list, c]));
   return lists.map((l) => ({ ...l, want: by.get(l.slug)?.want ?? 0, doing: by.get(l.slug)?.doing ?? 0, done_this_year: by.get(l.slug)?.done_this_year ?? 0 }));
 }

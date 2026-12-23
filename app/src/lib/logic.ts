@@ -43,6 +43,16 @@ export function blocksQueue(cause: FailCause) {
   return cause === "phone_offline" || cause === "server_down";
 }
 
+/**
+ * How many things are really waiting on this phone. Everything passes through the send queue, so a message
+ * Magnus is still answering is in it too: that isn't waiting. Only once a send has failed does anything
+ * count, along with whatever is held up behind it.
+ */
+export function waitingToSend(queue: { id: string; attempts: number }[], sending: ReadonlySet<string>): number {
+  if (!queue.some((r) => r.attempts > 0)) return 0;
+  return queue.filter((r) => r.attempts > 0 || !sending.has(r.id)).length;
+}
+
 // ---------- Pomodoro: 25/5, long break (15) after every 4th focus round ----------
 export type RoundKind = "focus" | "short_break" | "long_break";
 export const POMODORO = { focus: 25, short_break: 5, long_break: 15, roundsBeforeLong: 4 };

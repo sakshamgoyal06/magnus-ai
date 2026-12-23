@@ -255,19 +255,15 @@ export async function advanceRecurring(db: Db, c: Comeback, tz: string, now: Dat
  * nothing. Returns null when the item doesn't repeat, so the caller closes it as usual.
  */
 export async function doneRecurring(db: Db, itemId: string, now = new Date()): Promise<Item | null> {
-  const c = await recurringFor(db, itemId);
+  const [c, item, tz] = await Promise.all([recurringFor(db, itemId), getItem(db, itemId), userTimeZone(db)]);
   if (!c) return null;
-  const tz = await userTimeZone(db);
-  const item = await getItem(db, itemId);
   if (item && !item.deleted_at && doneForToday(item, now, tz)) return item;
   return advanceRecurring(db, c, tz, now, true);
 }
 
 /** Undo today's "Done" on a repeating item: back to the time it had. Null when there is none to undo. */
 export async function reopenRecurring(db: Db, itemId: string, now = new Date()): Promise<Item | null> {
-  const c = await recurringFor(db, itemId);
-  const item = c ? await getItem(db, itemId) : null;
-  const tz = await userTimeZone(db);
+  const [c, item, tz] = await Promise.all([recurringFor(db, itemId), getItem(db, itemId), userTimeZone(db)]);
   if (!c || !item || !doneForToday(item, now, tz)) return null;
   const back = c.last_fired_at ?? item.remind_at;
   await db.query(
@@ -348,11 +344,22 @@ async function nudgeCandidates(db: Db, day: string, tz: string, now: Date): Prom
   const out: Candidate[] = [];
 
   // Before events: an hour ahead, with whatever's waiting to be brought up with the people in it.
-  const events = await db.query<Item>(
+  const [events, quiet] = await Promise.all([
+  db.query<Item>(
     `select * from items where deleted_at is null and status in ('active','doing') and event_start >= $1 and event_start < $2
      order by event_start limit 10`,
     [from, to],
-  );
+  ),
+  // Person reminders that nothing brought up for a week: one gentle check, at lunchtime.
+  db.query<BringUp & { last_fired_at: string | null; created_at: string }>(
+    `select c.id as comeback_id, i.id as item_id, p.id as person_id, p.name as person, i.title, c.last_fired_at, c.created_at
+     from comebacks c join items i on i.id = c.item_id join people p on p.id = c.person_id
+     where c.kind = 'person' and c.status = 'active' and i.deleted_at is null and i.status in ('active','doing')
+       and coalesce(c.last_fired_at, c.created_at) < $1
+     order by coalesce(c.last_fired_at, c.created_at) limit 3`,
+    [new Date(zonedInstant(day, PERSON_CHECK_TIME, tz).getTime() - PERSON_CHECK_DAYS * 86_400_000).toISOString()],
+  ),
+  ]);
   const eventPeople = events.length
     ? await db.query<{ item_id: string; person_id: string }>(`select item_id, person_id from item_people where item_id = any($1::uuid[])`, [events.map((e) => e.id)])
     : [];
@@ -371,15 +378,6 @@ async function nudgeCandidates(db: Db, day: string, tz: string, now: Date): Prom
     });
   }
 
-  // Person reminders that nothing brought up for a week: one gentle check, at lunchtime.
-  const quiet = await db.query<BringUp & { last_fired_at: string | null; created_at: string }>(
-    `select c.id as comeback_id, i.id as item_id, p.id as person_id, p.name as person, i.title, c.last_fired_at, c.created_at
-     from comebacks c join items i on i.id = c.item_id join people p on p.id = c.person_id
-     where c.kind = 'person' and c.status = 'active' and i.deleted_at is null and i.status in ('active','doing')
-       and coalesce(c.last_fired_at, c.created_at) < $1
-     order by coalesce(c.last_fired_at, c.created_at) limit 3`,
-    [new Date(zonedInstant(day, PERSON_CHECK_TIME, tz).getTime() - PERSON_CHECK_DAYS * 86_400_000).toISOString()],
-  );
   for (const q of quiet) {
     if (usedUps.has(q.comeback_id)) continue;
     out.push({
@@ -423,23 +421,26 @@ export interface Brief { day: string; at: string; title: string; lines: string[]
 
 /** The morning brief: at most BRIEF_MAX_LINES short lines, most time-bound first. */
 export async function buildBrief(db: Db, day: string, tz: string, opts: { folded?: Candidate[]; at?: Date } = {}): Promise<Brief> {
-  const at = opts.at ?? zonedInstant(day, await briefTime(db), tz);
   const [from, to] = dayBounds(day, tz);
-  const events = await db.query<Item>(
+  const [briefAt, events, due, [slipped]] = await Promise.all([
+  opts.at ? null : briefTime(db),
+  db.query<Item>(
     `select * from items where deleted_at is null and status in ('active','doing') and event_start >= $1 and event_start < $2 order by event_start limit 6`,
     [from, to],
-  );
-  const due = await db.query<Item>(
+  ),
+  db.query<Item>(
     `select * from items where deleted_at is null and status in ('active','doing') and not someday and type <> 'event'
        and ((remind_at >= $1 and remind_at < $2) or (remind_at is null and due_date = $3::date))
      order by remind_at nulls last, created_at limit 8`,
     [from, to, day],
-  );
-  const [slipped] = await db.query<{ n: number }>(
+  ),
+  db.query<{ n: number }>(
     `select count(*)::int as n from items where deleted_at is null and status in ('active','doing') and not someday and type <> 'event'
        and coalesce(due_date, (remind_at at time zone $2)::date) < $1::date`,
     [day, tz],
-  );
+  ),
+  ]);
+  const at = opts.at ?? zonedInstant(day, briefAt!, tz);
   const lines: string[] = [];
   let more = 0;
   const push = (s: string) => { if (lines.length < BRIEF_MAX_LINES) lines.push(s); else more++; };
@@ -462,16 +463,18 @@ export async function buildBrief(db: Db, day: string, tz: string, opts: { folded
  * stays, future ones are re-planned, and a nudge that no longer applies is taken off.
  */
 export async function planDay(db: Db, day: string, tz: string, now = new Date()): Promise<{ pings: Ping[]; brief: Brief; budget: number; asked: number }> {
-  const cap = await budget(db);
-  const asked = (await askedFor(db, day, tz)).length;
-  const candidates = (await nudgeCandidates(db, day, tz, now)).sort((a, b) => a.priority - b.priority || a.at.getTime() - b.at.getTime());
-  const existing = await db.query<Ping>(`select * from pings where day = $1`, [day]);
+  const [cap, askedItems, nudges, existing] = await Promise.all([
+    budget(db), askedFor(db, day, tz), nudgeCandidates(db, day, tz, now), db.query<Ping>(`select * from pings where day = $1`, [day]),
+  ]);
+  const asked = askedItems.length;
+  const candidates = nudges.sort((a, b) => a.priority - b.priority || a.at.getTime() - b.at.getTime());
   const byKey = new Map(existing.map((p) => [p.key, p]));
 
   // Rung already (or tapped): fixed, and counted.
   const fired = (p: Ping | undefined) => !!p && p.kind !== "brief" && (p.state !== "planned" && p.state !== "folded" ? true : p.state === "planned" && Date.parse(p.at) <= now.getTime());
   let left = Math.max(0, cap - asked - existing.filter(fired).length);
   const folded: Candidate[] = [];
+  const writes: Promise<unknown>[] = [];
   const keep = new Set<string>();
   for (const c of candidates) {
     keep.add(c.key);
@@ -479,19 +482,21 @@ export async function planDay(db: Db, day: string, tz: string, now = new Date())
     if (fired(prev)) continue;
     const state: PingState = left > 0 && c.at.getTime() > now.getTime() ? "planned" : "folded";
     if (state === "planned") left--; else folded.push(c);
-    await upsertPing(db, day, c, state);
+    if (!samePing(prev, c, state)) writes.push(upsertPing(db, day, c, state));
   }
+  await Promise.all(writes);
 
   const brief = await buildBrief(db, day, tz, { folded });
   const briefAt = new Date(brief.at);
   keep.add("brief");
   const prevBrief = byKey.get("brief");
   if (!prevBrief || (prevBrief.state === "planned" && Date.parse(prevBrief.at) > now.getTime())) {
-    await upsertPing(db, day, {
+    const c: Candidate = {
       kind: "brief", key: "brief", at: briefAt, title: brief.title,
       body: [...brief.lines, ...(brief.more ? [`+${brief.more} more`] : [])].join("\n"), url: "lifeos://today?brief=1",
       itemId: null, comebackId: null, priority: 0,
-    }, "planned");
+    };
+    if (!samePing(prevBrief, c, "planned")) await upsertPing(db, day, c, "planned");
   }
 
   for (const p of existing) {
@@ -501,6 +506,12 @@ export async function planDay(db: Db, day: string, tz: string, now = new Date())
   }
   const pings = await db.query<Ping>(`select * from pings where day = $1 order by at`, [day]);
   return { pings, brief, budget: cap, asked };
+}
+
+/** Already stored exactly like this: nothing to write. Most opens change nothing. */
+function samePing(p: Ping | undefined, c: Candidate, state: PingState): boolean {
+  return !!p && p.state === state && Date.parse(p.at) === c.at.getTime() && p.title === c.title.slice(0, 200)
+    && p.body === (c.body?.slice(0, 500) ?? null) && p.url === c.url;
 }
 
 async function upsertPing(db: Db, day: string, c: Candidate, state: PingState) {

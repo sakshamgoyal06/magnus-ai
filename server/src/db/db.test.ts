@@ -48,4 +48,53 @@ describe("jsonb parameters", () => {
       await db.close();
     }
   });
+
+  it.skipIf(!url)("send types learned the first time with the next one, and read the same values back", async () => {
+    const db = createPgDb(url!);
+    try {
+      const ask = () => db.query(
+        `select $1::uuid[] as ids, $2::date as d, $3::numeric as n, $4::text as t, $5::jsonb as j, $6::timestamptz as at, $7::bool as b`,
+        [["00000000-0000-4000-8000-0000000000aa"], "2026-12-23", 1.5, null, JSON.stringify([{ a: 1 }]), "2026-12-23T10:00:00+05:30", false],
+      );
+      const first = await ask();
+      expect(first).toEqual([{
+        ids: ["00000000-0000-4000-8000-0000000000aa"], d: "2026-12-23", n: 1.5, t: null, j: [{ a: 1 }], at: "2026-12-23T04:30:00.000Z", b: false,
+      }]);
+      expect(await ask()).toEqual(first);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it.skipIf(!url)("never run a request's query as the server's own role", async () => {
+    const db = createPgDb(url!);
+    const uid = "00000000-0000-4000-8000-0000000000aa";
+    const who = (tx: { query: typeof db.query }) => tx.query<{ r: string }>(`select current_user as r`);
+    try {
+      // A made-up user id never reaches the database.
+      await expect(asUser(db, "x'; drop table users; --", who)).rejects.toThrow("Not a user id");
+      // A failed query aborts the request even when the code carried on, and the connection is clean after.
+      await expect(asUser(db, uid, async (tx) => {
+        await tx.query(`select 1/0`).catch(() => {});
+        return "carried on";
+      })).rejects.toThrow(/division by zero/);
+      // The connection dies mid-request: what comes next fails instead of moving to another connection.
+      let later: unknown = "not asked";
+      await expect(asUser(db, uid, async (tx) => {
+        await tx.query(`select pg_terminate_backend(pg_backend_pid())`).catch(() => {});
+        later = await who(tx).catch(() => "refused");
+      })).rejects.toThrow();
+      expect(later).toBe("refused");
+      // A query started after the request ended is refused.
+      let kept: Parameters<Parameters<typeof asUser>[2]>[0] | null = null;
+      await asUser(db, uid, async (tx) => { kept = tx; });
+      await expect(who(kept!)).rejects.toThrow("The transaction has ended");
+      // Many at once over the pool: everyone is the user, and the pool still works.
+      const all = await Promise.all(Array.from({ length: 30 }, () => asUser(db, uid, who)));
+      expect(new Set(all.map((r) => r[0]!.r))).toEqual(new Set(["lifeos_app"]));
+      expect((await who(db))[0]!.r).not.toBe("lifeos_app");
+    } finally {
+      await db.close();
+    }
+  });
 });

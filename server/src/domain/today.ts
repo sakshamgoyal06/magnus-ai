@@ -32,9 +32,10 @@ export async function setHealthScore(db: Db, day: string, score: number, source:
  * open todos older than the gap move quietly to Someday for the Sunday review.
  */
 export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata") {
-  const resumed = await runResumeTriggers(db, today);
-
-  const [meta] = await db.query<{ value: { day: string } }>(`select value from app_meta where key = 'last_open'`);
+  const [resumed, [meta]] = await Promise.all([
+    runResumeTriggers(db, today),
+    db.query<{ value: { day: string } }>(`select value from app_meta where key = 'last_open'`),
+  ]);
   const lastOpen = meta?.value.day ?? null;
   const daysAway = lastOpen ? daysBetween(lastOpen, today) : 0;
   const comingBack = daysAway >= 3;
@@ -45,47 +46,51 @@ export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata
       [today],
     );
   }
-  await db.query(
-    `insert into app_meta (key, value) values ('last_open', $1::jsonb)
-     on conflict (user_id, key) do update set value = excluded.value, updated_at = now()`,
-    [JSON.stringify({ day: today })],
-  );
+  // Once a day: writing it on every open made screens loading together wait for each other's lock.
+  if (lastOpen !== today) {
+    await db.query(
+      `insert into app_meta (key, value) values ('last_open', $1::jsonb)
+       on conflict (user_id, key) do update set value = excluded.value, updated_at = now()`,
+      [JSON.stringify({ day: today })],
+    );
+  }
 
-  const [log] = await db.query<{ health_score: number | null; day_mode: DayMode | null; approved_at: string | null; plan: unknown }>(
+  // Everything below only reads, so it goes out together (one round trip to the database).
+  const [[log], mode, season, goals, streak, dueToday, overdue, focusItems, resumedItems] = await Promise.all([
+  db.query<{ health_score: number | null; day_mode: DayMode | null; approved_at: string | null; plan: unknown }>(
     `select health_score, day_mode, approved_at, plan from day_log where day = $1`, [today],
-  );
-  const mode = await activeMode(db, today);
-  const season = await currentSeason(db);
-  const goals = await listGoals(db);
-  const focus = goals.filter((g) => g.status === "focus");
-
-  const dueToday = await db.query<Item>(
+  ),
+  activeMode(db, today),
+  currentSeason(db),
+  listGoals(db),
+  mvdStreak(db, today),
+  db.query<Item>(
     `select * from items where deleted_at is null and status in ('active','doing') and not someday
        and ((due_date is not null and due_date <= $1) or (remind_at is not null and (remind_at at time zone $2)::date = $1::date))
        and type <> 'event'
      order by coalesce(remind_at, due_date::timestamptz)`,
     [today, timeZone],
-  );
+  ),
   // Slipped: past their day and still open. Reminders whose time was an earlier day count too
   // (they used to drop off Today once the day passed). Shown on Catch up, never as a pile on Today.
-  const overdue = await db.query<Item>(
+  db.query<Item>(
     `select * from items where deleted_at is null and status in ('active','doing') and not someday and type <> 'event'
        and coalesce(due_date, (remind_at at time zone $2)::date) < $1::date
      order by coalesce(due_date, (remind_at at time zone $2)::date) limit 100`,
     [today, timeZone],
-  );
-  const focusItems = await db.query<Item>(
+  ),
+  db.query<Item>(
     `select * from items where deleted_at is null and status in ('active','doing') and not someday
-       and goal_id = any($1)
+       and goal_id in (select id from goals where status = 'focus')
        -- A repeat done today is still active, but it isn't the next step until its next time.
-       and not (completed_at is not null and (completed_at at time zone $3)::date = $2::date
-         and (remind_at is null or (remind_at at time zone $3)::date > $2::date))
+       and not (completed_at is not null and (completed_at at time zone $2)::date = $1::date
+         and (remind_at is null or (remind_at at time zone $2)::date > $1::date))
      order by status desc, created_at limit 12`,
-    [focus.map((g) => g.id), today, timeZone],
-  );
-  const resumedItems = resumed.length
-    ? await db.query<Item>(`select * from items where id = any($1)`, [resumed])
-    : [];
+    [today, timeZone],
+  ),
+  resumed.length ? db.query<Item>(`select * from items where id = any($1)`, [resumed]) : Promise.resolve([] as Item[]),
+  ]);
+  const focus = goals.filter((g) => g.status === "focus");
 
   return {
     today,
@@ -95,7 +100,7 @@ export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata
     dayMode: log?.day_mode ?? null,
     planApprovedAt: log?.approved_at ?? null,
     mode: mode ? { ...mode, label: MODE_RULES[mode.kind].label } : null,
-    mvdStreak: await mvdStreak(db, today),
+    mvdStreak: streak,
     northStar: season?.north_star ?? null,
     pillarOrder: season?.pillar_order ?? ["wealth", "health", "wisdom", "joy"],
     focus: focus.map((g) => ({ ...g, gap: goalGap(g, today) })),

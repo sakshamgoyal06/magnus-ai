@@ -13,7 +13,7 @@ Measured on 21 Dec 2026 from the Railway HTTP log and the captures table:
 What changed:
 
 - Reads that don't depend on each other are sent together (`Promise.all`). On postgres.js they share
-  the request's connection and are pipelined, so a batch costs about one trip. Chat context, the
+  the request's connection. (This was meant to cost one trip per batch, but didn't: see 23 Dec below.) Chat context, the
   capture pipeline, closest open items and the money summary do this now.
 - The per-request `set_config` (user and role for row-level security) is sent right behind
   `begin` and the first query instead of on its own trip. Postgres runs them in order, and a failure
@@ -31,6 +31,45 @@ Still slow on purpose or for now:
 - Every trip is still about 0.1 s. Putting the server and the database in the same region would
   make each one a few milliseconds; Railway has no India region, so that means a Supabase project
   in Singapore (ap-southeast-1) and moving the data.
+
+## 23 Dec 2026: still slow, and why
+
+The batches above saved almost nothing. With `prepare: false` (needed for the pooler), postgres.js
+first asks Postgres for the parameter types of every query that has parameters. That is one more
+trip per query, and it stops the queries behind it from being sent. `begin` and `commit` were trips
+of their own too. In production `/pings` took 3.6 s (median), `/today` about 2 s, `/week` 0.8-1 s.
+
+Server:
+
+- `db.ts` remembers each query's parameter types after its first run, so from then on a batch
+  really is one trip.
+- `asUser` sends `begin` + `set_config` in one message with the first query right behind it. Four
+  connections stay open. The role is set before any query runs; real-Postgres tests in
+  `db.test.ts` cover it (they need `LIFEOS_TEST_PG_URL`, so CI skips them).
+- GET answers go out before the commit trip. Writes still wait for their commit.
+- Today, week, pings, lists, board, year and chat read in batches, and stop writing rows that
+  haven't changed (`last_open` on every open made requests wait for each other, up to 1.9 s).
+
+On a test bench (local Postgres 16 with 90 ms added per trip, model faked), before and after:
+
+| | before | after |
+|---|---|---|
+| `/today` | 2203 ms | 190 ms |
+| `/pings` | 4515 ms | 941 ms |
+| `/week` | 1109 ms | 98 ms |
+| `/lists` | 830 ms | 95 ms |
+| `/unsorted` | 367 ms | 94 ms |
+| Done tap | 830 ms | 381 ms |
+| Edit an item | 928 ms | 288 ms |
+| Chat, without the model | about 4 s | about 1 s |
+
+App:
+
+- "N waiting to send, tap to retry" showed for every message, because the strip counted everything
+  in the send queue, including a message Magnus was still answering. It now shows only after a send
+  has failed (`waitingToSend` in `logic.ts`).
+- Blocks and tabs showing the same data share one request (`sharedLoad.ts`); `/today`, `/week`,
+  `/lists` and `/unsorted` used to load twice.
 
 To measure again: Railway `http{service=magnus-ai}` rows have `total_duration` per path;
 `captures.result.usage` has tokens per message.

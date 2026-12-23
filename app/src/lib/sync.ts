@@ -4,7 +4,7 @@ import { AppState } from "react-native";
 import { api, ApiError, canStream, diagnose, isLimited, isOffline, reportStatus, StoppedError, type CaptureUpload } from "./api";
 import { emit } from "./bus";
 import {
-  cacheItems, chatRow, dueOutbox, enqueue, getKv, nextOutboxAt, outboxDone, outboxFailed, outboxRetryNow, putChat, setKv, updateChat, type ChatRow,
+  cacheItems, chatRow, dueOutbox, enqueue, getKv, nextOutboxAt, outboxDone, outboxFailed, outboxRetryNow, putChat, sendingNow, setKv, updateChat, type ChatRow,
 } from "./db";
 import { appendLive, endLive, resetLive, startLive, stopReply } from "./live";
 import { backoffMs } from "./logic";
@@ -124,6 +124,16 @@ function missingFile(u: CaptureUpload): string | null {
 }
 
 async function runOne(id: string, op: string, payload: any, attempts = 0): Promise<unknown> {
+  sendingNow.add(id);
+  try {
+    return await sendOne(id, op, payload, attempts);
+  } finally {
+    sendingNow.delete(id);
+    emit("outbox"); // the strip goes (or comes) with this one's result, not with the next thing sent
+  }
+}
+
+async function sendOne(id: string, op: string, payload: any, attempts: number): Promise<unknown> {
   try {
     if (op === "capture") {
       const u = payload as CaptureUpload;

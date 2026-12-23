@@ -1,3 +1,4 @@
+import { sharedLoads } from "./sharedLoad";
 import * as Notifications from "expo-notifications";
 import { getConnection, request, setConnection } from "./api";
 import { getKv, setKv } from "./db";
@@ -39,7 +40,10 @@ const SERVER_BRIEF = "pings.serverBrief";
 export const serverBriefOn = () => getKv<boolean>(SERVER_BRIEF) === true;
 
 /** Make the phone's scheduled pings match the server's plan. Quiet on any failure: what's scheduled stays. */
-export async function syncPings() {
+export const syncPings = (): Promise<void> => load("pings", pullPings, true);
+const load = sharedLoads(); // one plan at a time: two at once would schedule the same pings over each other
+
+async function pullPings() {
   if (!getConnection()) setConnection(await loadConnection());
   if (!getConnection()) return;
   const { pings } = await comebacksApi.pings(2);

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Alert, Linking, Pressable, View } from "react-native";
 import { Icon, Tile } from "../../components/Icon";
 import { GmailDraftButton } from "../../components/GmailDraftButton";
+import { ItemPhotosCard } from "../../components/ItemPhotos";
 import { MoveSheet } from "../../components/MoveSheet";
 import { PeopleCard } from "../../components/PeopleCard";
 import { ItemPlaceRow } from "../../components/PlaceCards";
@@ -149,6 +150,8 @@ export default function ItemScreen() {
       {item.original_text && item.original_text !== item.title ? (
         <Card><Label>In your words</Label><Body>{item.original_text}</Body></Card>
       ) : null}
+
+      {item.type === "moment" || item.photos?.length ? <ItemPhotosCard item={item} onChange={setItem} /> : null}
 
       {p && (p.total || p.stage || p.current != null) ? (
         <Card>

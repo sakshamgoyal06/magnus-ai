@@ -16,6 +16,7 @@ import { MoveSheet } from "./MoveSheet";
 import { CATEGORY_META, rupees, shortDate, spendsApi } from "../lib/spends";
 import { Icon, Tile, type IconName } from "./Icon";
 import { itemIcon } from "./ItemRow";
+import { PhotoStrip } from "./ItemPhotos";
 import { Muted, Pill, Row } from "./ui";
 import { PlaceCardBody, placeHeadline } from "./PlaceCards";
 
@@ -129,6 +130,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
       {card.kind === "saved" && card.people?.length ? <Muted>{card.people.map((p) => `${ROLE_LABEL[p.role]} ${p.name}`).join(" · ")}</Muted> : null}
       {checks.length && !undone ? <Muted>Worth a look: {checks.map((c) => CHECK_LABEL[c] ?? c).join(", ")}</Muted> : null}
       {item?.original_text && item.original_text !== item.title ? <Muted numberOfLines={2}>“{item.original_text}”</Muted> : null}
+      {item?.photos?.length && !undone ? <PhotoStrip item={item} size={64} /> : null}
       {!undone ? (
         <Row gap={6} style={{ marginTop: 4, flexWrap: "wrap" }}>
           {item ? <Link icon="pencil-simple" label="Edit" onPress={() => router.push(`/item/${item.id}`)} /> : null}

@@ -56,6 +56,8 @@ import { listLists } from "./domain/lists.js";
 import { closeRoutes } from "./routes/close.js";
 import { yearRoutes } from "./routes/newYear.js";
 import type { YearCoach } from "./ai/newYear.js";
+import { itemPhotoRoutes } from "./routes/itemPhotos.js";
+import { removeAllItemPhotos, withPhotoLinks } from "./domain/itemPhotos.js";
 import { placeRoutes } from "./routes/places.js";
 import type { PlaceFinder } from "./domain/places.js";
 
@@ -347,7 +349,7 @@ export function createApp(deps: AppDeps) {
     const audio = files.audio?.[0];
     const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
     const result = await processCapture(
-      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), places: capturePlaces(req) },
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), places: capturePlaces(req), photos: { store: deps.photos ?? null, userId: me().id } },
       {
         ...body,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
@@ -458,7 +460,7 @@ export function createApp(deps: AppDeps) {
       list: q.list, type: q.type, status, updatedSince: q.since,
       someday: q.someday == null ? undefined : q.someday === "true", limit: 2000,
     });
-    res.json({ items, serverTime: new Date().toISOString() });
+    res.json({ items: await withPhotoLinks(deps.photos ?? null, items), serverTime: new Date().toISOString() });
   }));
 
   r.post("/items", h(async (req, res) => {
@@ -470,7 +472,7 @@ export function createApp(deps: AppDeps) {
     const item = await getItem(db, String(req.params.id));
     if (!item) { res.status(404).json({ error: "Not found" }); return; }
     const children = await listChildren(db, item.id);
-    res.json({ item, children });
+    res.json({ item: (await withPhotoLinks(deps.photos ?? null, [item]))[0], children });
   }));
 
   r.patch("/items/:id", h(async (req, res) => {
@@ -955,6 +957,7 @@ export function createApp(deps: AppDeps) {
   placeRoutes(r, h, { db, finder: deps.maps ?? null, today, tz, now, limit: mapLimit });
   closeRoutes(r, h, { db, today, timeZone: tz, now });
   yearRoutes(r, h, { db, coach: deps.yearCoach ?? null, today, timeZone: tz, now, limit: () => limit("captures"), pictures: deps.stockPictures ?? undefined });
+  itemPhotoRoutes(r, h, { db, photos: deps.photos ?? null, userId: () => me().id });
   boardRoutes(r, h, { db, photos: deps.photos ?? null, coach: deps.boardCoach ?? null, today, userId: () => me().id, limit: () => limit("captures") });
 
   // Gmail drafts: LifeOS writes, Saksham sends from Gmail. There is no send permission.
@@ -1208,6 +1211,7 @@ export function createApp(deps: AppDeps) {
     if (u.isOwner) throw new AuthError("disabled", "The owner account can't be deleted from the app.", 409);
     await googleFor(db)?.disconnect().catch(() => {});
     await removeAllPictures(db, deps.photos ?? null).catch((e) => console.error("board pictures not removed", e));
+    await removeAllItemPhotos(db, deps.photos ?? null).catch((e) => console.error("item photos not removed", e));
     forgetUser(u.id);
     await sys((d) => deleteAccount(d, u.id));
     res.json({ ok: true });

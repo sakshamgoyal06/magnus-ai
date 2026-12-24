@@ -326,6 +326,14 @@ export const api = {
     return request<{ items: Item[]; serverTime: string }>(`/v1/items?${p}`);
   },
   item: (id: string) => request<{ item: Item; children: Item[] }>(`/v1/items/${id}`),
+  /** clientId stays the same across retries of one add, so it never lands twice. */
+  async addItemPhoto(id: string, clientId: string, uri: string) {
+    return upload<Item>(`/v1/items/${id}/photos`, [
+      { name: "clientId", value: clientId },
+      { name: "image", filename: "photo.jpg", type: "image/jpeg", bytes: await readFile(uri, "photo") },
+    ], 90_000);
+  },
+  removeItemPhoto: (id: string, path: string) => request<Item>(`/v1/items/${id}/photos?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
   createItem: (b: Partial<Omit<Item, "id">> & { type: Item["type"]; title: string; dueDate?: string | null; remindAt?: string | null; goalId?: string | null }) =>
     request<Item>("/v1/items", { method: "POST", json: b }),
   updateItem: (id: string, b: Record<string, unknown>) => request<Item>(`/v1/items/${id}`, { method: "PATCH", json: b }),

@@ -20,6 +20,8 @@ import { applyPeople, GUESS_BELOW, moveItem, organizeContext, placeOnList, remem
 import { archiveList, findList } from "./lists.js";
 import { describePreview, type LinkPreview } from "./linkPreview.js";
 import { checkReasons, closestOpen, ensureWhen, type CheckReason } from "./filing.js";
+import { attachPhotos, detachPhotos, itemPhotosReady, storeItemPhotos, withPhotoLinks } from "./itemPhotos.js";
+import type { PhotoStore } from "./boardPhotos.js";
 import { peopleFor, tagPerson, untagPerson, type ItemPerson, type Person, type PersonRole } from "./people.js";
 import { deletePlace, describePlaces, listPlaces, restorePlace, savePlace, type LatLng, type Place, type PlaceFinder, type PlaceHit } from "./places.js";
 
@@ -84,7 +86,7 @@ export type Card =
 interface UndoStep {
   op: "delete" | "restore_state" | "end_mode" | "spend_delete" | "spend_restore" | "spend_undelete"
     | "list_archive" | "person_delete" | "person_restore" | "untag" | "retag" | "placement" | "journal_delete"
-    | "place_delete" | "place_restore";
+    | "place_delete" | "place_restore" | "photos_detach";
   /** journal_delete: the entry's client id. */
   id: string;
   state?: Partial<Item>;
@@ -93,6 +95,8 @@ interface UndoStep {
   personId?: string;
   role?: PersonRole;
   person?: Person;
+  /** photos_detach: the photos this capture added to a moment that was already there. */
+  paths?: string[];
   /** place_restore: the pin as it was before it moved. */
   place?: Place;
 }
@@ -133,6 +137,8 @@ export interface CaptureDeps {
    * allowSearch says whether this user is under today's search limit.
    */
   places?: { finder: PlaceFinder | null; allowSearch?: () => Promise<boolean> } | null;
+  /** Where photos sent with a moment are kept. Null: photos are only read, not kept. */
+  photos?: { store: PhotoStore | null; userId: string } | null;
 }
 
 /**
@@ -306,6 +312,23 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
 
   const source = input.kind === "share" ? "share" : input.kind;
   if (chosen) actions = onChosenList(actions, chosen.slug, { url: input.sharedUrl ?? null, preview, words });
+  // Photos sent with a moment stay with it. Uploaded before the save, so the moment and its photos are saved together.
+  const images = input.images ?? [];
+  const makesMoment = actions.some((a) => a.tool === "save_item" && a.input.type === "moment")
+    || (!actions.length && !reply && !words);
+  let photoPaths: string[] = [];
+  if (images.length && makesMoment) {
+    try {
+      if (!deps.photos?.store || !(await itemPhotosReady(db))) throw new Error("photo storage isn't set up");
+      photoPaths = await storeItemPhotos(deps.photos.store, deps.photos.userId, capture.id, images);
+    } catch (err) {
+      // The moment is still worth saving; say the photo isn't with it rather than lose it quietly.
+      console.error("moment photos not kept", err);
+      const sorry = `I couldn't keep the photo${images.length > 1 ? "s" : ""} with this one. Open the moment to add ${images.length > 1 ? "them" : "it"} again.`;
+      reply = reply ? `${reply}\n\n${sorry}` : sorry;
+    }
+  }
+
   const cards: Card[] = [];
   const undo: UndoStep[] = [];
   const groupIds = new Map<string, string>();
@@ -574,13 +597,24 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
 
     // Nothing filed and nothing answered (rare: Magnus talks by default). Typed or spoken words stay in
     // Chat as they are; a photo or link with no answer is kept as a moment so it isn't lost.
-    if (!cards.length && !reply && !words && (input.images?.length || input.sharedUrl)) {
+    if (!cards.length && (!reply || (makesMoment && !actions.length)) && !words && (images.length || input.sharedUrl)) {
       const item = await createItem(tx, {
         type: "moment", title: (words ?? input.sharedUrl ?? "Photo").slice(0, 120), originalText: words,
         url: input.sharedUrl ?? null, source, captureId: capture.id,
       });
       undo.push({ op: "delete", id: item.id });
       cards.push({ kind: "moment_fallback", item });
+    }
+
+    // The photos go on the first moment this message made (or, if it was already there, on that one).
+    const withPhotos = photoPaths.length
+      ? cards.find((c): c is Extract<Card, { kind: "saved" | "duplicate" | "moment_fallback" }> =>
+          (c.kind === "saved" || c.kind === "duplicate" || c.kind === "moment_fallback") && c.item.type === "moment")
+      : undefined;
+    if (withPhotos) {
+      const { item, added } = await attachPhotos(tx, withPhotos.item.id, photoPaths);
+      if (item) withPhotos.item = item;
+      if (added.length && withPhotos.kind === "duplicate") undo.push({ op: "photos_detach", id: withPhotos.item.id, paths: added });
     }
 
     if (!cards.length && !reply) reply = NO_ANSWER;
@@ -622,6 +656,11 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     } catch (err) {
       console.error("journal entry from chat failed", err);
     }
+  }
+
+  // Links to the photos for the cards on screen; they run out, so they're not part of what was saved.
+  if (photoPaths.length) {
+    for (const c of cards) if ("item" in c && c.item?.photos?.length) [c.item] = await withPhotoLinks(deps.photos?.store ?? null, [c.item]);
   }
 
   return { captureId: capture.id, status: "processed", transcript, reply, cards, ...(heard ? { tidied: input.text ?? undefined } : {}) };
@@ -735,6 +774,7 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
       }
       else if (step.op === "end_mode") await endMode(tx, step.id, today);
       else if (step.op === "journal_delete") await deleteJournalByClientId(tx, step.id);
+      else if (step.op === "photos_detach" && step.paths) await detachPhotos(tx, step.id, step.paths);
       else if (step.op === "place_delete") await deletePlace(tx, step.id);
       else if (step.op === "place_restore" && step.place) {
         await restorePlace(tx, step.id);

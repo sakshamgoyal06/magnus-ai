@@ -77,6 +77,8 @@ export async function addItemPhoto(
   if (!store || !(await itemPhotosReady(db))) throw new BoardError("Photos aren't set up on the server yet", 503);
   const [item] = await db.query<Item>(`select * from items where id = $1 and deleted_at is null`, [itemId]);
   if (!item) throw new BoardError("Not found", 404);
+  // Sent before and the answer got lost: it is already there, also when the item is full now.
+  if (item.photos?.some((p) => p.includes(`/${itemId}-${clientId}-`))) return (await withPhotoLinks(store, [item]))[0]!;
   if ((item.photos?.length ?? 0) >= MAX_ITEM_PHOTOS) throw new BoardError(`Up to ${MAX_ITEM_PHOTOS} photos on one item.`, 409);
   const paths = await storeItemPhotos(store, userId, `${itemId}-${clientId}`, [photo]);
   const { item: after } = await attachPhotos(db, itemId, paths);

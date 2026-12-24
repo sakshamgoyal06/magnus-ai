@@ -140,7 +140,7 @@ export function enqueue(id: string, op: string, payload: unknown) {
   local().runSync("insert or ignore into outbox (id, op, payload, created_at) values (?,?,?,?)", [id, op, JSON.stringify(payload), new Date().toISOString()]);
 }
 export function dueOutbox(now = Date.now()): OutboxRow[] {
-  return local().getAllSync<OutboxRow>("select * from outbox where next_at <= ? order by created_at", [now]);
+  return local().getAllSync<OutboxRow>("select * from outbox where next_at <= ? order by created_at, rowid", [now]);
 }
 /** What is on its way to the server right now (kept by sync.ts). */
 export const sendingNow = new Set<string>();
@@ -151,6 +151,14 @@ export function outboxWaiting(): number {
 /** Everything not confirmed by the server yet, being sent or not: what signing out would lose. */
 export function outboxCount(): number {
   return local().getFirstSync<{ n: number }>("select count(*) as n from outbox")?.n ?? 0;
+}
+export function inOutbox(id: string): boolean {
+  return !!local().getFirstSync("select 1 as n from outbox where id = ?", [id]);
+}
+/** Photos added to items and not on the server yet, oldest first. */
+export function waitingPhotos(): { id: string; itemId: string; uri: string }[] {
+  return local().getAllSync<{ id: string; payload: string }>("select id, payload from outbox where op = 'itemPhoto' order by created_at, rowid")
+    .map((r) => ({ id: r.id, ...(JSON.parse(r.payload) as { itemId: string; uri: string }) }));
 }
 export function outboxDone(id: string) { local().runSync("delete from outbox where id = ?", [id]); }
 export function outboxFailed(id: string, attempts: number, nextAt: number, error: string) {

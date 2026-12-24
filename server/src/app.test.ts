@@ -211,6 +211,8 @@ describe("API", () => {
     await call("/v1/moments", { method: "POST", json: m });
     expect((await call("/v1/items?type=moment")).body.items).toHaveLength(1);
     expect((await call("/v1/moments", { method: "POST", json: { ...m, text: "  " } })).status).toBe(400);
+    const pic = await call("/v1/moments", { method: "POST", json: { id: "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6c", text: "", photo: true } });
+    expect(pic.body).toMatchObject({ title: "Photo", original_text: null });
     await call(`/v1/items/${m.id}`, { method: "DELETE" });
     expect((await call("/v1/moments", { method: "POST", json: m })).status).toBe(404);
   });

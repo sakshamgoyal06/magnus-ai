@@ -7,7 +7,7 @@ import { PhotoStrip } from "../components/ItemPhotos";
 import { api } from "../lib/api";
 import { useCached } from "../lib/hooks";
 import { hhmm } from "../lib/logic";
-import { localMoments } from "../lib/moments";
+import { localMoments, withWaitingPhotos } from "../lib/moments";
 import { useTheme } from "../lib/theme";
 import type { Item } from "../lib/types";
 
@@ -18,7 +18,7 @@ export default function Moments() {
   const [adding, setAdding] = useState(false);
   // Ones just added show before the server has them.
   const known = new Set(data?.items.map((i) => i.id));
-  const moments = [...localMoments().filter((i) => !known.has(i.id)), ...(data?.items ?? [])].filter((i) => !i.deleted_at).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const moments = [...localMoments().filter((i) => !known.has(i.id)), ...withWaitingPhotos(data?.items ?? [])].filter((i) => !i.deleted_at).sort((a, b) => b.created_at.localeCompare(a.created_at));
   const days = groupByDay(moments);
 
   return (

@@ -36,36 +36,34 @@ export function Stamp({ kind }: { kind: BoardCard["came_true_kind"] }) {
   );
 }
 
-/**
- * Ask Camera or Photos, then shrink the picture on the phone before it goes anywhere.
- * Resolves to nothing when they cancel.
- */
+/** Open the camera or the gallery, then shrink what they chose on the phone before it goes anywhere. Empty when they cancel. */
+export async function openPictures(from: "camera" | "gallery", max: number): Promise<string[]> {
+  try {
+    if (from === "camera") {
+      const p = await ImagePicker.requestCameraPermissionsAsync();
+      if (!p.granted) {
+        Alert.alert("The camera is off for LifeOS", "Turn it on in Settings, or pick from your photos.", [
+          { text: "Open settings", onPress: () => void Linking.openSettings() }, { text: "OK" },
+        ]);
+        return [];
+      }
+    }
+    const r = from === "camera" ? await ImagePicker.launchCameraAsync(PICKER_OPTS) : await ImagePicker.launchImageLibraryAsync(max > 1 ? { ...PICKER_OPTS, allowsMultipleSelection: true, selectionLimit: max } : PICKER_OPTS);
+    if (r.canceled) return [];
+    return await Promise.all(r.assets.slice(0, max).map((a) => preparePhoto(a.uri)));
+  } catch (e) {
+    Alert.alert("Couldn't open that", e instanceof Error ? e.message : String(e));
+    return [];
+  }
+}
+
+/** Ask Camera or Photos first, then the same. */
 export function pickPictures(max: number, title: string, line: string): Promise<string[]> {
   return new Promise((resolve) => {
-    const go = async (camera: boolean) => {
-      try {
-        if (camera) {
-          const p = await ImagePicker.requestCameraPermissionsAsync();
-          if (!p.granted) {
-            Alert.alert("The camera is off for LifeOS", "Turn it on in Settings, or pick from your photos.", [
-              { text: "Open settings", onPress: () => void Linking.openSettings() }, { text: "OK" },
-            ]);
-            resolve([]);
-            return;
-          }
-        }
-        const r = camera ? await ImagePicker.launchCameraAsync(PICKER_OPTS) : await ImagePicker.launchImageLibraryAsync(max > 1 ? { ...PICKER_OPTS, allowsMultipleSelection: true, selectionLimit: max } : PICKER_OPTS);
-        if (r.canceled) { resolve([]); return; }
-        resolve(await Promise.all(r.assets.slice(0, max).map((a) => preparePhoto(a.uri))));
-      } catch (e) {
-        Alert.alert("Couldn't open that", e instanceof Error ? e.message : String(e));
-        resolve([]);
-      }
-    };
     Alert.alert(title, line, [
       { text: "Cancel", style: "cancel", onPress: () => resolve([]) },
-      { text: "Camera", onPress: () => void go(true) },
-      { text: "Photos", onPress: () => void go(false) },
+      { text: "Camera", onPress: () => resolve(openPictures("camera", max)) },
+      { text: "Photos", onPress: () => resolve(openPictures("gallery", max)) },
     ], { cancelable: true, onDismiss: () => resolve([]) });
   });
 }

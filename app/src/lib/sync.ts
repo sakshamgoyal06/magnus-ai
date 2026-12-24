@@ -1,10 +1,10 @@
 import * as Crypto from "expo-crypto";
 import { Directory, File, Paths } from "expo-file-system";
-import { AppState } from "react-native";
+import { Alert, AppState } from "react-native";
 import { api, ApiError, canStream, diagnose, isLimited, isOffline, reportStatus, StoppedError, type CaptureUpload } from "./api";
 import { emit } from "./bus";
 import {
-  cacheItems, chatRow, dueOutbox, enqueue, getKv, nextOutboxAt, outboxDone, outboxFailed, outboxRetryNow, putChat, sendingNow, setKv, updateChat, type ChatRow,
+  cacheItems, chatRow, dueOutbox, enqueue, getKv, inOutbox, nextOutboxAt, outboxDone, outboxFailed, outboxRetryNow, patchCachedItem, putChat, sendingNow, setKv, updateChat, type ChatRow,
 } from "./db";
 import { appendLive, endLive, resetLive, startLive, stopReply } from "./live";
 import { backoffMs } from "./logic";
@@ -69,12 +69,23 @@ export async function capture(c: NewCapture, opts: { replaces?: string; sortAt?:
 }
 
 /** Status changes, progress, edits: try now, queue if offline. Returns the server's answer when online. */
-export async function call<T>(op: { method: "POST" | "PATCH" | "DELETE" | "PUT"; path: string; json?: unknown }): Promise<T | null> {
-  const id = newId();
+export async function call<T>(op: { method: "POST" | "PATCH" | "DELETE" | "PUT"; path: string; json?: unknown }, id = newId()): Promise<T | null> {
   enqueue(id, "call", op);
   emit("outbox");
   const r = await runOne(id, "call", op);
   return typeof r === "symbol" ? null : ((r as T) ?? null);
+}
+
+/** A photo for an item, kept on the phone until it's sent. It goes after the item itself. Call flush() to send. */
+export function queueItemPhoto(itemId: string, uri: string) {
+  const id = newId();
+  enqueue(id, "itemPhoto", { itemId, uri: keep(uri, `${id}.jpg`) });
+}
+/** Changed their mind before it was sent. */
+export function cancelItemPhoto(id: string, uri: string) {
+  outboxDone(id);
+  drop(uri);
+  emit("items", "outbox");
 }
 
 let flushing: Promise<void> | null = null;
@@ -116,7 +127,7 @@ const OFFLINE = Symbol("offline");
 const LATER = Symbol("later");
 
 /** A photo or recording that's no longer on the phone can never be sent; say so instead of retrying forever. */
-function missingFile(u: CaptureUpload): string | null {
+function missingFile(u: Pick<CaptureUpload, "imageUris" | "audioUri">): string | null {
   const uris = [...(u.imageUris ?? []), ...(u.audioUri ? [u.audioUri] : [])];
   for (const uri of uris) {
     try { if (!new File(uri).exists) return uri === u.audioUri ? "The voice recording is no longer on this phone" : "The photo is no longer on this phone"; }
@@ -154,6 +165,22 @@ async function sendOne(id: string, op: string, payload: any, attempts: number): 
       emit("journal");
       return res;
     }
+    if (op === "itemPhoto") {
+      const u = payload as { itemId: string; uri: string };
+      if (inOutbox(u.itemId)) {
+        // Its item isn't on the server yet. When that one is on its way now, a flush follows it.
+        if (!sendingNow.has(u.itemId)) outboxFailed(id, attempts, Date.now() + backoffMs(1), "Waiting for what it belongs to");
+        return LATER;
+      }
+      const gone = missingFile({ imageUris: [u.uri] });
+      if (gone) throw new ApiError(410, gone);
+      const item = await api.addItemPhoto(u.itemId, id, u.uri);
+      patchCachedItem(item);
+      outboxDone(id);
+      drop(u.uri);
+      emit("items");
+      return item;
+    }
     if (op === "call") {
       const res = await rawCall(payload);
       outboxDone(id);
@@ -176,8 +203,10 @@ async function sendOne(id: string, op: string, payload: any, attempts: number): 
     }
     let msg = e instanceof Error ? e.message : String(e);
     if (isOffline(e)) {
-      const what = op === "capture" ? ((payload as CaptureUpload).imageUris?.length ? "photo" : (payload as CaptureUpload).audioUri ? "voice" : "message") : "message";
+      const what = op === "itemPhoto" ? "photo" : op === "capture" ? ((payload as CaptureUpload).imageUris?.length ? "photo" : (payload as CaptureUpload).audioUri ? "voice" : "message") : "message";
       const why = await diagnose(e, what);
+      // Photo storage not set up yet must not hold up everything behind it.
+      if (op === "itemPhoto" && e instanceof ApiError && e.status === 503) why.blocking = false;
       msg = why.message;
       const n = attempts + 1;
       outboxFailed(id, n, Date.now() + backoffMs(n), msg);
@@ -196,6 +225,11 @@ async function sendOne(id: string, op: string, payload: any, attempts: number): 
     if (e instanceof ApiError && e.status === 401) return OFFLINE; // signed out; the phone is wiped next.
     // The server refused it (bad request, gone). Don't retry forever; show it as failed.
     outboxDone(id);
+    if (op === "itemPhoto") {
+      drop((payload as { uri: string }).uri);
+      emit("items");
+      if (!(e instanceof ApiError && e.status === 404)) Alert.alert("A photo couldn't be kept", msg); // 404: its item was deleted
+    }
     if (op === "capture") { updateChat(id, { state: "failed", reply: msg }); emit("chat"); }
     if (op === "journal") { (await import("./journal")).setLocalState(id, "failed"); emit("journal"); }
     return null;

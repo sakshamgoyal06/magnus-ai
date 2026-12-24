@@ -13,7 +13,7 @@ import { closingDay, digestLine, howItsGoing } from "../../lib/evening";
 import { useCached } from "../../lib/hooks";
 import { entryDay, localEntries, moodDays, refreshJournal, type LocalEntry } from "../../lib/journal";
 import { ymd } from "../../lib/logic";
-import { localMoments, momentDay } from "../../lib/moments";
+import { localMoments, momentDay, refreshMomentPhotos } from "../../lib/moments";
 import { rupees } from "../../lib/spends";
 import { useTheme } from "../../lib/theme";
 import type { Item } from "../../lib/types";
@@ -46,7 +46,7 @@ export default function JournalTab() {
   const days = byDay(entries, moments.filter((m) => m.created_at >= since), closings.data?.closings ?? []);
   const [adding, setAdding] = useState(false);
 
-  useFocusEffect(useCallback(() => { void refreshJournal().catch(() => {}); }, []));
+  useFocusEffect(useCallback(() => { void refreshJournal().catch(() => {}); void refreshMomentPhotos().catch(() => {}); }, []));
   // From Today or a widget: open straight into recording or typing.
   useEffect(() => {
     if (params.voice) { const id = setTimeout(() => composer.current?.startVoice(), 300); router.setParams({ voice: undefined }); return () => clearTimeout(id); }

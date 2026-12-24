@@ -1,10 +1,11 @@
 import { Image } from "expo-image";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, View } from "react-native";
 import { api } from "../lib/api";
-import { emit } from "../lib/bus";
-import { patchCachedItem } from "../lib/db";
-import { newId } from "../lib/sync";
+import { emit, useTopic } from "../lib/bus";
+import { cachedItem, patchCachedItem, waitingPhotos } from "../lib/db";
+import { withWaitingPhotos } from "../lib/moments";
+import { cancelItemPhoto, newId } from "../lib/sync";
 import { useTheme } from "../lib/theme";
 import type { Item } from "../lib/types";
 import { friendlyError, pickPictures } from "./BoardBits";
@@ -13,7 +14,7 @@ import { Icon } from "./Icon";
 import { Card, Label, Row } from "./ui";
 
 /** Same limit as the server. */
-const MAX = 10;
+export const MAX_PHOTOS = 10;
 
 /** The photos kept with an item. Tap one to see it full screen. With onRemove, each has a × on it. */
 export function PhotoStrip({ item, size = 72, onRemove, busy, children }: {
@@ -54,11 +55,21 @@ export function ItemPhotosCard({ item, onChange }: { item: Item; onChange: (i: I
   const t = useTheme();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
-  const count = item.photos?.length ?? 0;
+  useTopic("outbox");
+  // Ones added in the Journal and still on their way show too. Once one lands, take the item with it on.
+  const waiting = waitingPhotos().filter((w) => w.itemId === item.id);
+  const shown = withWaitingPhotos([item])[0]!;
+  const count = shown.photos?.length ?? 0;
+  const left = waiting.length, before = useRef(left);
+  useEffect(() => {
+    if (left < before.current) { const c = cachedItem(item.id); if (c) onChange(c); }
+    before.current = left;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [left]);
   const save = (i: Item) => { patchCachedItem(i); onChange(i); emit("items"); };
 
   async function add() {
-    const uris = await pickPictures(MAX - count, "Add photos", "They stay with this moment.");
+    const uris = await pickPictures(MAX_PHOTOS - count, "Add photos", "They stay with this moment.");
     if (!uris.length) return;
     setAdding(true);
     try { for (const uri of uris) save(await api.addItemPhoto(item.id, newId(), uri)); }
@@ -69,6 +80,8 @@ export function ItemPhotosCard({ item, onChange }: { item: Item; onChange: (i: I
     Alert.alert("Remove this photo?", "It's deleted from LifeOS. The one in your gallery stays.", [
       { text: "Cancel", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: () => {
+        const mine = waiting.find((w) => w.uri === path);
+        if (mine) { cancelItemPhoto(mine.id, mine.uri); return; }
         setRemoving(path);
         void api.removeItemPhoto(item.id, path).then(save)
           .catch((e) => Alert.alert("Couldn't remove it", friendlyError(e)))
@@ -80,8 +93,8 @@ export function ItemPhotosCard({ item, onChange }: { item: Item; onChange: (i: I
   return (
     <Card>
       <Label>Photos</Label>
-      <PhotoStrip item={item} size={88} onRemove={remove} busy={removing}>
-        {count < MAX ? (
+      <PhotoStrip item={shown} size={88} onRemove={remove} busy={removing}>
+        {count < MAX_PHOTOS ? (
           <Pressable onPress={() => void add()} disabled={adding} accessibilityRole="button" accessibilityLabel="Add photos"
             style={{ width: 88, height: 88, borderRadius: 12, borderWidth: 1.5, borderStyle: "dashed", borderColor: t.line, alignItems: "center", justifyContent: "center" }}>
             {adding ? <ActivityIndicator color={t.muted} /> : <Icon name="camera" size={24} color={t.ink} />}

@@ -1,13 +1,34 @@
+import { api } from "./api";
 import { emit } from "./bus";
-import { cachedItems, cacheItems } from "./db";
+import { cachedItems, cacheItems, getKv, setKv, waitingPhotos } from "./db";
 import { closingDay } from "./evening";
-import { call, newId } from "./sync";
+import { call, flush, newId, queueItemPhoto } from "./sync";
 import type { Pillar } from "./theme";
 import type { Item } from "./types";
 
 /** Moments on the phone, newest first, including ones still waiting to be sent. */
 export function localMoments(): Item[] {
-  return cachedItems().filter((i) => i.type === "moment" && i.status !== "dropped").sort((a, b) => b.created_at.localeCompare(a.created_at));
+  return withWaitingPhotos(cachedItems().filter((i) => i.type === "moment" && i.status !== "dropped")).sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+/** Items with the photos still on their way, shown from the phone's own copy until the server has them. */
+export function withWaitingPhotos(items: Item[]): Item[] {
+  const waiting = waitingPhotos();
+  if (!waiting.length) return items;
+  return items.map((i) => {
+    const uris = waiting.filter((w) => w.itemId === i.id).map((w) => w.uri);
+    return uris.length ? { ...i, photos: [...(i.photos ?? []), ...uris], photo_links: { ...i.photo_links, ...Object.fromEntries(uris.map((u) => [u, u])) } } : i;
+  });
+}
+
+/** Photo links last 6 hours. Get fresh ones before that when a moment has photos, so the Journal never shows blanks. */
+export async function refreshMomentPhotos(): Promise<void> {
+  if (Date.now() - (getKv<number>("moments.links") ?? 0) < 5 * 3_600_000) return;
+  if (!cachedItems().some((i) => i.type === "moment" && i.photos?.length)) return;
+  const { items } = await api.items({ type: "moment" });
+  cacheItems(items);
+  setKv("moments.links", Date.now());
+  emit("items");
 }
 
 /** The day a moment belongs to. Like the journal's, it runs until 4 in the morning. */
@@ -15,19 +36,23 @@ export const momentDay = (i: Pick<Item, "created_at">) => closingDay(new Date(i.
 
 /**
  * Keep a moment: on the phone at once, then on the server (or from the outbox when there's a connection).
- * The id is made here, so sending twice never makes two, and photos can be added to it by that id.
+ * The id is made here, so sending twice never makes two, and its photos follow by that id.
  */
-export async function addMoment(m: { text: string; pillar: Pillar | null }): Promise<void> {
-  const text = m.text.trim();
-  if (!text) return;
+export async function addMoment(m: { text: string; pillar: Pillar | null; photos?: string[] }): Promise<void> {
+  const text = m.text.trim(), photos = m.photos ?? [];
+  if (!text && !photos.length) return;
   const id = newId(), at = new Date().toISOString();
   cacheItems([{
-    id, capture_id: null, type: "moment", list: null, title: text.split("\n")[0]!.slice(0, 120), original_text: text, notes: null, pillar: m.pillar,
+    id, capture_id: null, type: "moment", list: null, title: text.split("\n")[0]!.slice(0, 120) || "Photo", original_text: text || null, notes: null, pillar: m.pillar,
     status: "active", someday: false, progress: null, pause_reason: null, pause_note: null, resume_trigger: null, paused_at: null, due_date: null,
     remind_at: null, event_start: null, event_end: null, person: null, place: null, source: "app", source_detail: null, url: null, cover_url: null,
     fit: null, rating: null, done_note: null, group_id: null, parent_id: null, goal_id: null, moved_count: 0, completed_at: null, deleted_at: null,
     created_at: at, updated_at: at,
   }]);
+  // In the outbox under its own id, so its photos know to wait for it.
+  const sent = call<Item>({ method: "POST", path: "/v1/moments", json: { id, text, photo: photos.length > 0, pillar: m.pillar, at } }, id);
+  for (const uri of photos) queueItemPhoto(id, uri);
   emit("items");
-  await call<Item>({ method: "POST", path: "/v1/moments", json: { id, text, pillar: m.pillar, at } });
+  await sent;
+  if (photos.length) await flush();
 }

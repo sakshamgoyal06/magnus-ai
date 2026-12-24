@@ -202,6 +202,19 @@ describe("API", () => {
     expect(ap.body.approved_at).toBeTruthy();
   });
 
+  it("moments: saved as written, once however often it's sent, and gone once deleted", async () => {
+    const m = { id: "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b", text: "Chai on the roof with Papa", pillar: "joy", at: "2026-01-02T12:00:00+05:30" };
+    const first = await call("/v1/moments", { method: "POST", json: m });
+    expect(first.status).toBe(201);
+    expect(first.body).toMatchObject({ id: m.id, type: "moment", title: m.text, original_text: m.text, pillar: "joy", source: "app" });
+    expect(new Date(first.body.created_at).toISOString()).toBe("2026-01-02T06:30:00.000Z");
+    await call("/v1/moments", { method: "POST", json: m });
+    expect((await call("/v1/items?type=moment")).body.items).toHaveLength(1);
+    expect((await call("/v1/moments", { method: "POST", json: { ...m, text: "  " } })).status).toBe(400);
+    await call(`/v1/items/${m.id}`, { method: "DELETE" });
+    expect((await call("/v1/moments", { method: "POST", json: m })).status).toBe(404);
+  });
+
   it("journal: one-tap mood, list, patterns and reflection", async () => {
     const mood = await call("/v1/journal/entries", { method: "POST", json: { clientId: "mood-0001", kind: "mood", mood: 2 } });
     expect(mood.status).toBe(200);

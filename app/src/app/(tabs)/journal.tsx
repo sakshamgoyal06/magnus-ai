@@ -4,41 +4,47 @@ import { RefreshControl, View } from "react-native";
 import { Icon } from "../../components/Icon";
 import { JournalCandidates } from "../../components/JournalCandidates";
 import { EntryCard, JournalComposer, MagnusSays, MoodStrip, type ComposerHandle } from "../../components/Journal";
-import { Body, Card, Empty, H1, H2, H3, Muted, PillarMark, Row, Screen } from "../../components/ui";
+import { Button, Card, Empty, H1, H2, H3, Muted, NavRow, Row, Screen } from "../../components/ui";
+import { MomentSheet, MomentsOfDay } from "../../components/MomentSheet";
 import { ProfileButton } from "../../components/ProfileButton";
 import { useTopic } from "../../lib/bus";
-import { api } from "../../lib/api";
 import { dayApi, type Closing } from "../../lib/day";
 import { closingDay, digestLine, howItsGoing } from "../../lib/evening";
 import { useCached } from "../../lib/hooks";
 import { entryDay, localEntries, moodDays, refreshJournal, type LocalEntry } from "../../lib/journal";
 import { ymd } from "../../lib/logic";
+import { localMoments, momentDay } from "../../lib/moments";
 import { rupees } from "../../lib/spends";
 import { useTheme } from "../../lib/theme";
 import type { Item } from "../../lib/types";
 
-type Day = { day: string; entries: LocalEntry[]; closing: Closing | null };
+type Day = { day: string; entries: LocalEntry[]; moments: Item[]; closing: Closing | null };
 
-/** Entries and closed days together, newest day first. */
-function byDay(entries: LocalEntry[], closings: Closing[]): Day[] {
-  const days = new Map<string, Day>(closings.map((c) => [c.day, { day: c.day, entries: [], closing: c }]));
-  for (const e of entries) {
-    const d = entryDay(e);
-    if (!days.has(d)) days.set(d, { day: d, entries: [], closing: null });
-    days.get(d)!.entries.push(e);
-  }
+/** Entries, moments and closed days together, newest day first. */
+function byDay(entries: LocalEntry[], moments: Item[], closings: Closing[]): Day[] {
+  const days = new Map<string, Day>(closings.map((c) => [c.day, { day: c.day, entries: [], moments: [], closing: c }]));
+  const on = (day: string) => {
+    if (!days.has(day)) days.set(day, { day, entries: [], moments: [], closing: null });
+    return days.get(day)!;
+  };
+  for (const e of entries) on(entryDay(e)).entries.push(e);
+  for (const m of moments) on(momentDay(m)).moments.push(m);
   return [...days.values()].sort((a, b) => b.day.localeCompare(a.day));
 }
 
-/** Journal: talk or type at the top, how it's going, then your days, newest first. */
+/** Journal: talk or type at the top, add a moment or close the day, how it's going, then your days, newest first. */
 export default function JournalTab() {
-  useTopic("journal");
+  useTopic("journal", "items");
   const composer = useRef<ComposerHandle>(null);
   const params = useLocalSearchParams<{ voice?: string; write?: string }>();
   const closings = useCached<{ closings: Closing[] }>("day.closings", () => dayApi.closings(), ["journal"]);
   const [refreshing, setRefreshing] = useState(false);
   const entries = localEntries(120);
-  const days = byDay(entries, closings.data?.closings ?? []);
+  // The same 60 days as entries; older ones are under All moments.
+  const since = new Date(Date.now() - 60 * 86_400_000).toISOString();
+  const moments = localMoments();
+  const days = byDay(entries, moments.filter((m) => m.created_at >= since), closings.data?.closings ?? []);
+  const [adding, setAdding] = useState(false);
 
   useFocusEffect(useCallback(() => { void refreshJournal().catch(() => {}); }, []));
   // From Today or a widget: open straight into recording or typing.
@@ -62,6 +68,12 @@ export default function JournalTab() {
 
       <JournalComposer ref={composer} />
 
+      <Row gap={8}>
+        <Button kind="secondary" icon="flower" title="Add a moment" onPress={() => setAdding(true)} style={{ flex: 1, paddingHorizontal: 8 }} />
+        <Button kind="secondary" icon="moon-stars" title="Close the day" onPress={() => router.push("/close-day")} style={{ flex: 1, paddingHorizontal: 8 }} />
+      </Row>
+      <MomentSheet visible={adding} onClose={() => setAdding(false)} />
+
       <JournalCandidates />
 
       {entries.length ? <HowItsGoing entries={entries} /> : null}
@@ -72,7 +84,7 @@ export default function JournalTab() {
         <Empty icon="notebook" title="Nothing here yet, and that's fine" line="Say how today went in a few words. Magnus answers, and remembers what's weighing on you and what you got past." />
       ) : null}
 
-      <MomentsCard />
+      {moments.length ? <Card style={{ paddingVertical: 6 }}><NavRow icon="flower" label="All moments" line={`${moments.length} kept`} onPress={() => router.push("/moments")} /></Card> : null}
       {entries.length ? <View style={{ paddingVertical: 8 }}><Muted style={{ textAlign: "center" }}>The last 60 days are kept on this phone. Older entries stay on your server.</Muted></View> : null}
     </Screen>
   );
@@ -105,7 +117,7 @@ function dayName(day: string): string {
   return new Date(`${day}T12:00:00`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short" });
 }
 
-/** One day: what it held (once it's closed), Magnus's look back, and the entries. */
+/** One day: what it held (once it's closed), Magnus's look back, the entries and the moments. */
 function DayGroup({ d }: { d: Day }) {
   const t = useTheme();
   const c = d.closing;
@@ -120,23 +132,7 @@ function DayGroup({ d }: { d: Day }) {
       </View>
       {c && !told ? <MagnusSays text={c.review} /> : null}
       {d.entries.map((e) => <EntryCard key={e.clientId} e={e} inDay />)}
+      {d.moments.length ? <MomentsOfDay items={d.moments} /> : null}
     </View>
-  );
-}
-
-/** Moments Magnus kept from Chat: the latest few, and the way into all of them. */
-function MomentsCard() {
-  const t = useTheme();
-  const { data } = useCached<{ items: Item[] }>("moments", () => api.items({ type: "moment" }), ["items"]);
-  const moments = (data?.items ?? []).filter((i) => !i.deleted_at).sort((a, b) => b.created_at.localeCompare(a.created_at));
-  return (
-    <Card onPress={() => router.push("/moments")}>
-      <Row style={{ justifyContent: "space-between" }}>
-        <Row gap={6}><Icon name="flower" size={16} color={t.ink} /><H2>Moments</H2></Row>
-        <Muted>{moments.length ? `${moments.length} · See all` : "See all"}</Muted>
-      </Row>
-      {moments.slice(0, 3).map((m) => <Row key={m.id} gap={10} style={{ paddingVertical: 2 }}><PillarMark pillar={m.pillar} size={18} /><Body style={{ flex: 1 }} numberOfLines={1}>{m.title}</Body></Row>)}
-      {!moments.length ? <Muted>Things you ask Magnus to note in Chat (“note this: …”) show up here.</Muted> : null}
-    </Card>
   );
 }

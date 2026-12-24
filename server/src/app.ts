@@ -33,6 +33,7 @@ import {
   mergeThreads, nextReflection, patterns, reactReflection, renameThread, reopenThread, solveThread, ThreadError,
 } from "./domain/journal.js";
 import { changeStatus, createItem, getItem, listItems, logProgress, restore, softDelete, updateItem } from "./domain/items.js";
+import { addMoment } from "./domain/moments.js";
 import { activeMode, endMode, ModeError, MODE_RULES, startMode } from "./domain/modes.js";
 import { StatusError } from "./domain/status.js";
 import { addDays, localDate } from "./domain/time.js";
@@ -468,6 +469,14 @@ export function createApp(deps: AppDeps) {
   r.post("/items", h(async (req, res) => {
     const b = ItemBody.parse(req.body);
     res.status(201).json(await createItem(db, { ...b, source: "app" }));
+  }));
+
+  /** A moment written in the Journal. The phone picks the id, so a resend is the same moment. */
+  r.post("/moments", h(async (req, res) => {
+    const b = z.object({ id: z.string().uuid(), text: z.string().trim().min(1).max(5000), pillar: Pillar.nullish(), at: z.string().datetime({ offset: true }).nullish() }).parse(req.body);
+    const item = await addMoment(db, b);
+    if (!item) { res.status(404).json({ error: "That moment was deleted" }); return; }
+    res.status(201).json(item);
   }));
 
   r.get("/items/:id", h(async (req, res) => {

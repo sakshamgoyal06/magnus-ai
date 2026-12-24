@@ -18,6 +18,11 @@ Saksham, 23 Dec 2026: the journal went unseen, an entry got no real answer, noth
   goes to Magnus to file. They stay apart so to-dos don't end up in the journal. The dump is saved whole with no
   questions back (`coach: "bed"`), unlike a daytime task dump, and the last page shows where each thing went.
 
+- **Moments live in the Journal** (Saksham, 24 Dec). "Add a moment" sits beside "Close the day": one line, typed or said,
+  and a pillar if you like. An entry is how the day went and Magnus answers it; a moment is one small thing, saved as it
+  is with no model. Each day shows its moments under its entries. The phone picks the moment's id (`POST /v1/moments`),
+  so it works offline and photos can be attached to that id.
+
 ## How it works
 
 - `server/src/domain/dayReview.ts` collects one day by code: done, focus, events, the health summary LifeOS

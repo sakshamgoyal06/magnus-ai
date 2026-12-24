@@ -1,10 +1,12 @@
 import { recordUsage } from "./usage.js";
-import { bringUpWith, describeRepeat, setRepeat } from "./comebacks.js";
-import type { Brain, BrainAction, BrainInput, BrainStream, SaveItem } from "../ai/brain.js";
+import { bringUpWith, describeRepeat, localTime, setRepeat } from "./comebacks.js";
+import { daysOf, guessMinutes, type Part } from "./rhythm.js";
+import { createRoutine, describeRhythm, freeRepeatTime, freeTimeOn, listRoutines, matchRoutine, overNote, removeRoutine, restoreRoutine, rhythm, stopRoutine, updateRoutine, type Routine } from "./routines.js";
+import type { Brain, BrainAction, BrainInput, BrainStream, SaveItem, SetRoutine } from "../ai/brain.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import { shouldTidy, type VoiceTidier } from "../ai/tidy.js";
 import type { Db } from "../db/db.js";
-import { countAsks, isTaskDump, wantsCoaching } from "../ai/router.js";
+import { countAsks, isTaskDump, talksRoutine, wantsCoaching } from "../ai/router.js";
 import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete, updateItem } from "./items.js";
 import { activeMode, endMode, MODE_RULES, startMode } from "./modes.js";
 import { resumeForPerson } from "./resume.js";
@@ -74,6 +76,8 @@ export type Card =
       /** possible_duplicate: the earlier spend it may be the same as */
       duplicateOf?: Spend | null;
     }
+  /** Something they do on some days, or time that's taken, made or changed. Newer apps only. */
+  | { kind: "routine"; routine: Routine; action: "created" | "updated" | "stopped" }
   /** A spot pinned where the phone was ("this is where I parked"). moved: an earlier pin of that name moved here. */
   | { kind: "place"; place: Place; created: boolean; item?: Item }
   /** "Pin this" without a position from the phone: the card asks them to tap Pin where I am. */
@@ -84,7 +88,7 @@ export type Card =
 interface UndoStep {
   op: "delete" | "restore_state" | "end_mode" | "spend_delete" | "spend_restore" | "spend_undelete"
     | "list_archive" | "person_delete" | "person_restore" | "untag" | "retag" | "placement" | "journal_delete"
-    | "place_delete" | "place_restore";
+    | "place_delete" | "place_restore" | "routine_delete" | "routine_restore";
   /** journal_delete: the entry's client id. */
   id: string;
   state?: Partial<Item>;
@@ -93,6 +97,8 @@ interface UndoStep {
   personId?: string;
   role?: PersonRole;
   person?: Person;
+  /** routine_restore: the routine as it was. */
+  routine?: Routine;
   /** place_restore: the pin as it was before it moved. */
   place?: Place;
 }
@@ -127,6 +133,8 @@ export interface CaptureDeps {
   journaler?: Journaler | null;
   /** The app shows a "Kept in your journal" card (it sends x-lifeos-features: journal). Older apps get the entry only. */
   journalCard?: boolean;
+  /** The app shows routine cards (it sends x-lifeos-features: routines). Older apps get the routine's item as a normal card. */
+  routineCard?: boolean;
   /**
    * The app shows place cards (it sends x-lifeos-features: places): Magnus can pin spots and look places up.
    * finder is the map service; null when GOOGLE_MAPS_SERVER_KEY isn't set (pins still work, search doesn't).
@@ -222,7 +230,10 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     const organize = deps.organize ? await organizeContext(db, organizeWords, { canCreateLists: true }) : null;
     return { preview, organize };
   })();
-  const [mode, openItems, seeds, chosen, { preview, organize }, recallRows, mood, context, money, coaching, started, plateLoad, savedPlaces] = await Promise.all([
+  const clock = { tz: deps.timeZone, now };
+  // "Gym in the morning, read in the evening": how their days go, not today's list.
+  const steady = !input.sharedUrl && talksRoutine(words);
+  const [mode, openItems, seeds, chosen, { preview, organize }, recallRows, mood, context, money, coaching, started, plateLoad, savedPlaces, week] = await Promise.all([
     activeMode(db, today),
     // Match before make: only the open items closest to these words, not every open item.
     closestOpen(db, words, today, deps.timeZone),
@@ -240,6 +251,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     coachStarts(db),
     openLoad(db, today, deps.timeZone, true),
     deps.places ? listPlaces(db, { limit: 60 }).catch(() => [] as Place[]) : Promise.resolve([] as Place[]),
+    describeRhythm(db, clock, steady || wantsCoaching(words) || isTaskDump({ text: words, sharedUrl: input.sharedUrl ?? null }) ? { today: input.calendar ?? [] } : {}),
   ]);
   const recall = recallRows === undefined ? null : describeRecall(recallRows ?? EMPTY_ASK, { includeItems: !organize });
 
@@ -248,6 +260,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   const asks = input.sharedUrl ? 0 : countAsks(words ?? "");
   // An open coaching comes first: answers often hold several things too and must not restart it.
   const coach = coaching ? "continue" as const
+    : steady && !wantsCoaching(words) ? null
     : isTaskDump({ text: words, sharedUrl: input.sharedUrl ?? null }) || wantsCoaching(words) ? "start" as const
     : asks >= 2 ? "quick" as const : null;
   // "Take a breath" for their first couple of dumps, or a really long one; after that, straight in.
@@ -281,6 +294,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       coach,
       calm,
       load,
+      rhythm: week,
       plate: coach === "start" || coach === "continue" ? await onThePlate(db, today, deps.timeZone, input.calendar ?? null) : null,
       places: deps.places
         ? { lines: describePlaces(savedPlaces, input.here ?? null), canSearch: !!deps.places.finder, here: !!input.here }
@@ -308,10 +322,11 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   if (chosen) actions = onChosenList(actions, chosen.slug, { url: input.sharedUrl ?? null, preview, words });
   const cards: Card[] = [];
   const undo: UndoStep[] = [];
+  const touched: Routine[] = [];
   const groupIds = new Map<string, string>();
   // Only real goals can be linked; a made-up id is dropped, the item is still saved.
   const goalIds = new Set(
-    actions.some((a) => a.tool === "save_item" && a.input.goal_id)
+    actions.some((a) => (a.tool === "save_item" || a.tool === "set_routine") && a.input.goal_id)
       ? (await db.query<{ id: string }>(`select id from goals`)).map((g) => g.id)
       : [],
   );
@@ -331,7 +346,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     for (const action of actions) {
       if (action.tool === "save_item") {
         // Every action gets a when: a todo or reminder said without one gets a sensible date.
-        const { item: a, guessed: whenGuessed } = ensureWhen(action.input, today);
+        const { item: a, guessed: whenGuessed } = await sensibleTime(tx, ensureWhen(action.input, today), words, clock);
         // Where it goes: with organize, any of their lists or one they just named; otherwise a starter list.
         let list: ListName | null;
         let newList: { slug: string; name: string } | null = null;
@@ -443,6 +458,14 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
         } catch {
           // An impossible change (e.g. resume an active item) is skipped, not an error for the person.
         }
+      } else if (action.tool === "set_routine") {
+        const done = await setRoutine(tx, action.input, { ...clock, goalIds, captureId: capture.id, source: source === "voice" ? "voice" : "text", words });
+        if (!done) continue;
+        undo.push(done.before ? { op: "routine_restore", id: done.routine.id, routine: done.before } : { op: "routine_delete", id: done.routine.id });
+        const item = done.routine.item_id ? await getItem(tx, done.routine.item_id) : null;
+        if (deps.routineCard) cards.push({ kind: "routine", routine: done.routine, action: done.action });
+        else if (item) cards.push(done.action === "created" ? { kind: "saved", item } : { kind: "updated", item, action: done.action === "stopped" ? "drop" : "reschedule" });
+        if (done.action !== "stopped") touched.push(done.routine);
       } else if (action.tool === "log_spend") {
         const a = action.input;
         const r = await logSpend(tx, {
@@ -521,6 +544,14 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
           pausedCount: r.pausedIds.length,
         });
       }
+    }
+
+    // What they just added may tip a day over. Magnus answered before knowing where it landed, so say it here.
+    if (touched.length) {
+      const { check } = await rhythm(tx, clock);
+      const over = check.days.filter((d) => d.level === "over").map((d) => d.day);
+      const note = touched.some((r) => r.days.some((d) => over.includes(d))) ? overNote(check) : null;
+      if (note) reply = [reply, note].filter(Boolean).join("\n\n");
     }
 
     // Places come last so "for_item" can point at something saved in this same message.
@@ -625,6 +656,64 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   }
 
   return { captureId: capture.id, status: "processed", transcript, reply, cards, ...(heard ? { tidied: input.text ?? undefined } : {}) };
+}
+
+/** The part of the day in their words, English or Hinglish. */
+export function partSaid(words: string | null): Part | null {
+  const w = (words ?? "").toLowerCase();
+  if (/\b(morning|subah|savere|breakfast)\b/.test(w)) return "morning";
+  if (/\b(afternoon|dopahar|lunch)\b/.test(w)) return "afternoon";
+  if (/\b(evening|shaam|sham|dinner)\b/.test(w)) return "evening";
+  if (/\b(night|tonight|raat|bedtime)\b/.test(w)) return "night";
+  return null;
+}
+
+/**
+ * A reminder they gave no time for gets a free one in the part of the day that suits it. Models reach
+ * for nine in the morning when nothing is said, which piled everything up there.
+ */
+async function sensibleTime(db: Db, w: { item: SaveItem; guessed: boolean }, words: string | null, clock: { tz: string; now: Date }): Promise<typeof w> {
+  const a = w.item;
+  const part = partSaid(a.original_text ?? words);
+  const minutes = a.fit?.minutes ?? (a.type === "reminder" ? 5 : guessMinutes(a.title));
+  if (a.repeat) {
+    const unsaid = a.when_guessed || (!a.repeat.time && !a.remind_at);
+    const days = daysOf({ every: a.repeat.every, on: a.repeat.on ?? null });
+    if (!unsaid || !days?.length) return w;
+    const time = await freeRepeatTime(db, { title: a.title, minutes, days, part });
+    return { ...w, item: { ...a, remind_at: null, repeat: { ...a.repeat, time } } };
+  }
+  if (!w.guessed || !a.remind_at || a.type === "event" || !Number.isFinite(Date.parse(a.remind_at))) return w;
+  const at = new Date(a.remind_at);
+  if (localTime(at, clock.tz) !== "09:00") return w;
+  const free = await freeTimeOn(db, localDate(at, clock.tz), { title: a.title, minutes, part }, clock);
+  return { ...w, item: { ...a, remind_at: free.toISOString() } };
+}
+
+/** Make, change or stop a routine Magnus was told about. Saying one they already have changes it instead of doubling it. */
+async function setRoutine(
+  db: Db, a: SetRoutine, ctx: { tz: string; now: Date; goalIds: Set<string>; captureId: string; source: "text" | "voice"; words: string | null },
+): Promise<{ routine: Routine; before: Routine | null; action: "created" | "updated" | "stopped" } | null> {
+  const all = await listRoutines(db);
+  const same = a.action === "create"
+    ? all.find((r) => a.title && r.title.trim().toLowerCase() === a.title.trim().toLowerCase())
+      ?? (a.kind === "block" && /\b(work|office|job|kaam)\b/i.test(a.title ?? "") ? all.find((r) => r.link === "work") : undefined)
+    : matchRoutine(all, a.routine ?? a.title ?? "");
+  const goalId = a.goal_id && ctx.goalIds.has(a.goal_id) ? a.goal_id : null;
+  const fields = {
+    part: a.part ?? undefined, at: a.at ?? undefined, days: a.days ?? undefined, timesPerWeek: a.times_per_week ?? undefined,
+    minutes: a.minutes ?? undefined, priority: a.priority ?? undefined, remind: a.remind ?? undefined, pillar: a.pillar ?? undefined,
+    ...(goalId ? { goalId } : {}),
+  };
+  if (a.action === "create" && !same) {
+    if (!a.title) return null;
+    const routine = await createRoutine(db, { ...fields, title: a.title, kind: a.kind ?? "routine", captureId: ctx.captureId, source: ctx.source, originalText: ctx.words }, ctx);
+    return { routine, before: null, action: "created" };
+  }
+  if (!same) return null;
+  const routine = a.action === "stop" ? await stopRoutine(db, same.id)
+    : await updateRoutine(db, same.id, { ...fields, ...(a.action === "update" && a.title ? { title: a.title } : {}) }, ctx);
+  return routine ? { routine, before: same, action: a.action === "stop" ? "stopped" : "updated" } : null;
 }
 
 const EMPTY_ASK: AskResult = { q: "", items: [], people: [], journal: [], spends: [], chat: [] };
@@ -735,6 +824,8 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
       }
       else if (step.op === "end_mode") await endMode(tx, step.id, today);
       else if (step.op === "journal_delete") await deleteJournalByClientId(tx, step.id);
+      else if (step.op === "routine_delete") await removeRoutine(tx, step.id);
+      else if (step.op === "routine_restore" && step.routine) await restoreRoutine(tx, step.routine, { tz: timeZone, now });
       else if (step.op === "place_delete") await deletePlace(tx, step.id);
       else if (step.op === "place_restore" && step.place) {
         await restorePlace(tx, step.id);
@@ -762,6 +853,8 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
            s.pause_reason ?? null, s.pause_note ?? null, s.resume_trigger == null ? null : JSON.stringify(s.resume_trigger),
            s.paused_at ?? null, s.completed_at ?? null],
         );
+        // A routine ticked in this message isn't done after all.
+        await tx.query(`delete from routine_log where day = $2 and routine_id in (select id from routines where item_id = $1)`, [step.id, today]);
         // A reschedule moved the day: put it back (older undo states may not carry it).
         if ("due_date" in s) {
           await tx.query(`update items set due_date = $2::date, moved_count = coalesce($3, moved_count) where id = $1`,
@@ -837,7 +930,7 @@ async function voiceTerms(db: Db): Promise<string[]> {
 }
 
 /** Tools held back on the dump turn, so nothing is saved before the plan is talked through. */
-const COACH_HOLD = new Set<BrainAction["tool"]>(["save_item", "update_item", "move_item", "tag_people"]);
+const COACH_HOLD = new Set<BrainAction["tool"]>(["save_item", "update_item", "move_item", "tag_people", "set_routine"]);
 
 /** How long a coaching conversation stays open after Magnus's last question. */
 export const COACH_OPEN_HOURS = 12;

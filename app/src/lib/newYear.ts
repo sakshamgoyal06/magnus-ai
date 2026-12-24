@@ -9,7 +9,8 @@ export const WEEK: Weekday[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 export const DAY_SHORT: Record<Weekday, string> = { mon: "M", tue: "T", wed: "W", thu: "T", fri: "F", sat: "S", sun: "S" };
 const DAY_NAME: Record<Weekday, string> = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
 
-export interface Habit { action: string; every: "day" | "weekday" | "week"; on: Weekday[] | null; time?: string | null }
+export type HabitPart = "morning" | "afternoon" | "evening" | "night";
+export interface Habit { action: string; every: "day" | "weekday" | "week"; on: Weekday[] | null; time?: string | null; part?: HabitPart | null }
 export interface FailSafe { if: string; then: string }
 export interface Breakdown { measure: string; milestones: string[]; habit: Habit; minimum: string; failSafe: FailSafe; pictureQueries?: string[]; lastTime?: LastTime }
 /** For a goal carried on: what worked and what didn't last time, from what actually happened. */
@@ -136,6 +137,15 @@ export function habitWhen(h: Pick<Habit, "every" | "on">): string {
   return on.length ? `Every ${on.map((d) => DAY_NAME[d]).join(", ")}` : "Every week";
 }
 
+/** The part of the day it goes in: what they picked, or the usual one for a thing like this. Shown picked, so it's never a silent guess. */
+export function habitPart(h: Pick<Habit, "action" | "part">): HabitPart {
+  if (h.part) return h.part;
+  const a = h.action.toLowerCase();
+  if (/\b(read|book|journal|diary|stretch|family|phone away|dinner)\b/.test(a)) return "evening";
+  if (/\b(call|savings|email|admin)\b/.test(a)) return "afternoon";
+  return "morning";
+}
+
 /** Toggle a day for a "Pick days" habit; the last day can't be taken off. */
 export function toggleDay(on: Weekday[] | null, d: Weekday): Weekday[] {
   const cur = on ?? [];
@@ -249,7 +259,7 @@ export function finishBody(d: Draft, open: { id: string }[]) {
       builtOn: g.fromChoice === "level_up" ? g.fromId : null,
       pillar: g.pillar, title: clean(g.title), why: clean(g.why) || null, measure: clean(g.measure) || null,
       milestones: g.milestones.map(clean).filter(Boolean),
-      habit: g.habit.action.trim() ? { action: clean(g.habit.action), every: g.habit.every, on: g.habit.every === "week" ? g.habit.on : null, time: g.habit.time ?? null } : null,
+      habit: g.habit.action.trim() ? { action: clean(g.habit.action), every: g.habit.every, on: g.habit.every === "week" ? g.habit.on : null, time: g.habit.time ?? null, part: habitPart(g.habit) } : null,
       minimum: clean(g.minimum) || null,
       failSafe: g.failSafe.if.trim() && g.failSafe.then.trim() ? { if: clean(g.failSafe.if), then: clean(g.failSafe.then) } : null,
     })),

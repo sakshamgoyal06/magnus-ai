@@ -1,3 +1,4 @@
+import type { Routine } from "./rhythm";
 import type { Spend } from "./spends";
 import type { Pillar } from "./theme";
 export type { Pillar };
@@ -25,7 +26,7 @@ export interface Item {
   person: string | null; place: string | null; source: string; source_detail: string | null; url: string | null;
   /** The saved place this happens at, when there is one (see Places). */
   place_id?: string | null;
-  cover_url: string | null; fit: Fit | null; rating: Rating | null; done_note: string | null; group_id: string | null;
+  cover_url: string | null; fit: Fit | null; rating: Rating | null; quiet?: boolean; done_note: string | null; group_id: string | null;
   parent_id: string | null; goal_id: string | null; moved_count: number; completed_at: string | null;
   deleted_at: string | null; created_at: string; updated_at: string;
   google_event_id?: string | null; google_event_link?: string | null;
@@ -70,6 +71,8 @@ export type Card =
   | { kind: "moment_fallback"; item: Item }
   /** A write-up of their day, kept straight in the journal. */
   | { kind: "journal"; text: string }
+  /** Something they do on some days, or time that's taken, made or changed from chat. */
+  | { kind: "routine"; routine: Routine; action: "created" | "updated" | "stopped" }
   | {
       kind: "spend"; spend: Spend; outcome: "added" | "merged" | "possible_duplicate" | "edited" | "deleted";
       bankAmount?: number; saidAmount?: number; sender?: string | null; duplicateOf?: Spend | null;

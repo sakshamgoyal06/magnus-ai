@@ -33,10 +33,30 @@ export function wantsCoaching(text: string | null): boolean {
   return /\b(talk me through|walk me through|help me (plan|prioriti[sz]e|organi[sz]e)|plan my (day|week)|organi[sz]e my (day|tasks|todos|to-dos)|prioriti[sz]e my)\b/i.test(text ?? "");
 }
 
+const STEADY = new RegExp(
+  "\\b(every ?day|everyday|daily|every (single )?(morning|evening|afternoon|night|week|weekday|weekend|mon|tues|wednes|thurs|fri|satur|sun)(day)?s?|" +
+  "roz|rozana|har (din|subah|shaam|raat|hafte|som|mangal|budh|guru|shukra|shani|itwar|ravi)\\w*|weekdays|weekends|" +
+  "(once|twice|thrice|\\d|two|three|four|five|six)( times| days|x)? (a|per|in a) week|routines?|habits?|rituals?|my (whole |entire )?schedule|" +
+  "over-?schedul\\w+|unrealistic|realistic|(typical|normal) (day|week)|too (crowded|packed|full))\\b", "i");
+
+/**
+ * They're describing how their days go ("gym in the morning, reading in the evening, work in the
+ * afternoon"), not unloading today's tasks. That's a routine to set up and weigh, not a dump to coach.
+ */
+export function talksRoutine(text: string | null): boolean {
+  const t = text ?? "";
+  if (STEADY.test(t)) return true;
+  if (/\b(today|tonight|tomorrow|aaj|kal|this (morning|afternoon|evening))\b/i.test(t)) return false;
+  const parts = new Set([...t.matchAll(/\b(?:in|during) the (morning|afternoon|evening)s?\b|\bat (night)\b/gi)].map((m) => (m[1] ?? m[2])!.toLowerCase()));
+  return parts.size >= 2;
+}
+
 export function needsSmart(input: BrainInput): string | null {
   const text = input.text ?? "";
-  if (input.coach === "start" || input.coach === "continue" || isTaskDump(input)) return "dump";
+  if (input.coach === "start" || input.coach === "continue" || (isTaskDump(input) && !talksRoutine(text))) return "dump";
   if (input.coach === "quick") return "multi";
+  // One plain habit is easy; setting up or judging a whole day needs the better model.
+  if (talksRoutine(text) && (countAsks(text) >= 2 || wordCount(text) > 12 || /\?/.test(text))) return "routine";
   if (text.length > LONG_INPUT_CHARS) return "long";
   if (input.images.length > 1) return "photos";
   if (input.via === "voice" && wordCount(text) > LONG_VOICE_WORDS) return "long-voice";

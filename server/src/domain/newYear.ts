@@ -1,5 +1,7 @@
 import type { Db } from "../db/db.js";
-import { setRepeat, type Repeat, type Weekday } from "./comebacks.js";
+import type { Repeat, Weekday } from "./comebacks.js";
+import { daysOf, type Part } from "./rhythm.js";
+import { createRoutine } from "./routines.js";
 import { closeGoal, currentSeason, listGoals, saveSeason, setFocus, upsertGoal, type Goal } from "./goals.js";
 import { createItem } from "./items.js";
 import { addDays } from "./time.js";
@@ -23,7 +25,7 @@ export interface YearReview {
   created_at: string; updated_at: string;
 }
 
-export interface Habit { action: string; every: "day" | "weekday" | "week"; on?: Weekday[] | null; time?: string | null; item_id?: string | null }
+export interface Habit { action: string; every: "day" | "weekday" | "week"; on?: Weekday[] | null; time?: string | null; part?: Part | null; item_id?: string | null }
 export interface FailSafe { if: string; then: string }
 
 export interface YearStats {
@@ -201,9 +203,12 @@ export async function finishJourney(db: Db, b: FinishBody, ctx: { today: string;
     const habit = g.habit?.action?.trim() ? g.habit : null;
     if (habit) {
       const note = [g.minimum?.trim() ? `Bad day? Minimum: ${g.minimum.trim()}` : null, g.failSafe?.if && g.failSafe?.then ? `If ${g.failSafe.if}, then ${g.failSafe.then}.` : null].filter(Boolean).join("\n");
-      const item = await createItem(db, { type: "todo", title: habit.action.trim(), pillar: g.pillar, goalId: goal.id, source: "app", notes: note || null });
-      habitItemId = item.id;
-      await safe(() => setRepeat(db, item.id, habitRepeat(habit), ctx.timeZone, ctx.now), null);
+      // Placed around their other routines and work, in the part of the day they picked; never all at nine.
+      const routine = await createRoutine(db, {
+        title: habit.action, pillar: g.pillar, goalId: goal.id, notes: note || null, days: daysOf(habitRepeat(habit)),
+        at: habit.time ?? null, part: habit.part ?? null, askWhen: true,
+      }, { tz: ctx.timeZone, now: ctx.now });
+      habitItemId = routine.item_id;
     }
     const [row] = await db.query<Goal>(
       `update goals set year = $2, milestones = $3::jsonb, habit = $4::jsonb, minimum = $5, fail_safe = $6::jsonb, built_on = $7, updated_at = now()

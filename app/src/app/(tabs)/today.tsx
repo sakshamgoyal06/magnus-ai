@@ -1,10 +1,10 @@
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
-import { Icon, type IconName } from "../../components/Icon";
+import { Icon, Tile, type IconName } from "../../components/Icon";
 import { Check, itemIcon, ItemRow, itemSubtitle, TIME_COLUMN } from "../../components/ItemRow";
 import { BoardTodayCard } from "../../components/BoardTodayCard";
-import { Body, Button, Card, H1, H2, IconButton, Label, Mono, Muted, Notice, PillarMark, Row, Screen } from "../../components/ui";
+import { Body, Button, Card, H1, H2, H3, IconButton, Label, Mono, Muted, Notice, PillarMark, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { NewYearPrompt } from "../../components/NewYearPrompt";
 import { journeyYear } from "../../lib/newYear";
@@ -18,7 +18,9 @@ import { call } from "../../lib/sync";
 import { MODE_ICON } from "../../lib/icons/pick";
 import { font, PILLAR_LABEL, PILLARS, radius, tabular, useTheme } from "../../lib/theme";
 import type { Goal, Item, Season, Today as TodayT, Week } from "../../lib/types";
-import { cachedItems } from "../../lib/db";
+import { cachedItems, getKv, setKv } from "../../lib/db";
+import type { TodayRhythm } from "../../lib/rhythm";
+import { rhythmApi } from "../../lib/rhythmApi";
 import { updateTodayWidget } from "../../widgets/update";
 
 /** After this hour the evening link reads "Close the day" instead of sitting quietly at the bottom. */
@@ -30,7 +32,9 @@ function itemAt(i: Item): Date | null {
   return s ? new Date(s) : null;
 }
 
-type Row_ = { key: string; at: Date | null; event?: CalEvent; item?: Item; clash?: boolean };
+const clockOn = (now: Date, t: string) => { const d = new Date(now); const [h, m] = t.split(":").map(Number); d.setHours(h ?? 0, m ?? 0, 0, 0); return d; };
+
+type Row_ = { key: string; at: Date | null; event?: CalEvent; item?: Item; clash?: boolean; block?: TodayRhythm["blocks"][number] };
 
 /**
  * Today, in at most five blocks and in the order you need them: what slipped (only if anything did),
@@ -47,7 +51,15 @@ export default function Today() {
   // The New Year journey: a pop-up once a day until done, and a card on top while it is open (15 Dec to 31 Jan).
   const yearJ = useCached<JourneyState | null>("yearJourney", () => (journeyYear(ymd(new Date())) ? yearApi.journey() : Promise.resolve(null)), ["year"]);
   const [events, setEvents] = useState<CalEvent[]>([]);
+  // How full today really is: routines, taken time, to-dos and the phone's calendar together.
+  const shape = useCached<TodayRhythm>("rhythmToday", async () => {
+    const s = new Date(); s.setHours(0, 0, 0, 0);
+    const e = new Date(s); e.setDate(e.getDate() + 1);
+    return rhythmApi.today(await eventsBetween(s, e).catch(() => []));
+  }, ["today", "rhythm"]);
   const [showWeek, setShowWeek] = useState(false);
+  const [slipping, setSlipping] = useState(false);
+  const [managing, setManaging] = useState<string | null>(() => getKv<string>("rhythm.manage"));
 
   // Today plus the next six days in one read; Today's timeline takes today's part.
   useEffect(() => {
@@ -78,6 +90,10 @@ export default function Today() {
   const todays = events.filter((e) => ymd(e.start) === today);
   const free = minutesFree(todays, now, dayEnd);
   const clashes = conflicts(todays);
+  const blocks = (shape.data?.blocks ?? []).filter((b) => !b.assumed).map((b) => ({ ...b, start: clockOn(now, b.time), end: clockOn(now, b.end) }));
+  const inBlock = blocks.find((b) => b.start <= now && b.end > now) ?? null;
+  // The line up top leaves out working hours; What now? still gets the time to the next event, since work is where tasks happen.
+  const nextBlock = blocks.filter((b) => b.start > now).sort((a, b) => a.start.getTime() - b.start.getTime())[0] ?? null;
   const mvd = data.mode?.kind === "mvd";
   const evening = now.getHours() >= EVENING;
   const nonNeg = season.data?.season?.non_negotiables ?? [];
@@ -101,6 +117,8 @@ export default function Today() {
     ...todays.filter((e) => e.allDay || e.end > now).map((e): Row_ => ({
       key: `e${e.id}`, at: e.allDay ? null : e.start, event: e, clash: clashes.some(([a, b]) => a.id === e.id || b.id === e.id),
     })),
+    // Work and the like: there so the gaps are honest, quiet because there's nothing to do about them.
+    ...(shape.data?.blocks ?? []).filter((b) => !b.assumed && clockOn(now, b.end) > now).map((b): Row_ => ({ key: `b${b.id}`, at: clockOn(now, b.time), block: b })),
     ...due.map((i): Row_ => ({ key: `i${i.id}`, at: itemAt(i), item: i })),
   ].sort((a, b) => {
     if (!!a.event?.allDay !== !!b.event?.allDay) return a.event?.allDay ? -1 : 1;
@@ -108,8 +126,10 @@ export default function Today() {
     return a.at.getTime() - b.at.getTime();
   });
   const next = todays.find((e) => !e.allDay && e.start > now);
+  const till = nextBlock && (!next || nextBlock.start < next.start) ? nextBlock.start : next?.start ?? null;
+  const open = till ? Math.min(free, Math.round((till.getTime() - now.getTime()) / 60_000)) : free;
   // The first timed thing still ahead (or going on) leads the screen; the rest line up under it.
-  const lead = rows.find((r) => r.at && (r.event ? r.event.end > now : r.at.getTime() > now.getTime() - 15 * 60_000)) ?? null;
+  const lead = rows.find((r) => r.at && !r.block && (r.event ? r.event.end > now : r.at.getTime() > now.getTime() - 15 * 60_000)) ?? null;
   const rest = rows.filter((r) => r !== lead);
 
   // 4. Coming up: the next six days, folded to one line each.
@@ -126,6 +146,17 @@ export default function Today() {
     const [y, m, dd] = d.split("-").map(Number);
     return new Date(y!, m! - 1, dd!).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
   };
+
+  const sunday = now.getDay() === 0;
+  const weekend = now.getDay() === 0 || now.getDay() === 6;
+  const over = shape.data?.level === "over" && managing !== today ? shape.data : null;
+  async function letSlip() {
+    if (!over) return;
+    setSlipping(true);
+    try { await rhythmApi.letSlip(over.slip.map(({ kind, id }) => ({ kind, id }))); }
+    catch (e) { Alert.alert("Couldn't move them", e instanceof Error ? e.message : String(e)); }
+    finally { setSlipping(false); }
+  }
 
   async function endMode() {
     if (!data?.mode) return;
@@ -171,19 +202,36 @@ export default function Today() {
           <H2>Now and next</H2>
           <Muted>
             {clashes.length ? <Text style={{ fontFamily: font.bodySemi, color: t.critical }}>{clashes.length} clash{clashes.length > 1 ? "es" : ""} · </Text> : null}
-            {free > 0 ? `${free >= 120 ? `${Math.floor(free / 60)}h` : `${free} min`} free${next ? ` till ${hhmm(next.start)}` : ""}` : "In an event"}
+            {free <= 0 ? "In an event" : inBlock ? `${inBlock.title} till ${hhmm(inBlock.end)}`
+              : `${open >= 120 ? `${Math.floor(open / 60)}h` : `${open} min`} free${till ? ` till ${hhmm(till)}` : ""}`}
           </Muted>
         </Row>
         {lead ? <Lead row={lead} now={now} onCheck={(i) => void markDone(i)} /> : null}
         {rest.length || !lead ? (
           <Card style={{ paddingVertical: 8 }}>
-            {rest.length ? rest.map((r) => r.event
+            {rest.length ? rest.map((r) => r.block ? <BlockRow key={r.key} block={r.block} /> : r.event
               ? <EventRow key={r.key} event={r.event} clash={r.clash} />
               : <ItemRow key={r.key} item={r.item!} time={r.at ? hhmm(r.at) : ""} onCheck={() => void markDone(r.item!)} />)
               : <Muted style={{ paddingVertical: 8 }}>Nothing else today. Say anything into the bar below and it's handled.</Muted>}
           </Card>
         ) : null}
       </View>
+
+      {/* Too much for one day: say so once, with the softest things to let go. */}
+      {over?.slip.length && !mvd ? (
+        <Card style={{ gap: 12 }}>
+          <Row gap={14}>
+            <Tile name="warning-circle" size={44} color={t.critical} />
+            <View style={{ flex: 1 }}><H3>Today won't all fit</H3><Muted>{over.line}</Muted></View>
+          </Row>
+          <Body>Let {names(over.slip.map((s) => s.title))} go? {weekend ? "It's the weekend. Rest counts too." : over.slip.some((s) => s.kind === "item") ? "To-dos move to a day with more room." : "Back on its next day."}</Body>
+          <Row gap={8} style={{ flexWrap: "wrap" }}>
+            <Button small title="Let it slip" busy={slipping} onPress={() => void letSlip()} />
+            <Button small kind="ghost" title="See my week" onPress={() => router.push("/routines")} />
+            <Button small kind="ghost" title="I'll manage" onPress={() => { setKv("rhythm.manage", today); setManaging(today); }} />
+          </Row>
+        </Card>
+      ) : null}
 
       {/* 3. Focus (non-negotiables on a minimum viable day). */}
       {mvd && nonNeg.length ? (
@@ -266,15 +314,17 @@ export default function Today() {
           <Tool big icon="compass" label="What now?" onPress={() => router.push({ pathname: "/what-now", params: { free: String(free) } })} />
           <Tool big icon="timer" label="Pomodoro" onPress={() => router.push("/focus")} />
         </Row>
-        {stopsToday ? (
+        {stopsToday || sunday ? (
           <Row gap={8}>
-            <Tool icon="path" label={`Today's route · ${stopsToday} stop${stopsToday > 1 ? "s" : ""}`} onPress={() => router.push("/route")} />
+            {stopsToday ? <Tool icon="path" label={`Today's route · ${stopsToday} stop${stopsToday > 1 ? "s" : ""}`} onPress={() => router.push("/route")} /> : null}
+            {sunday ? <Tool icon="repeat" label="Routines" onPress={() => router.push("/routines")} /> : null}
           </Row>
         ) : null}
         <Row gap={8}>
           <Tool icon="cloud-rain" label={data.mode ? "Change mode" : "Rough day?"} onPress={() => router.push("/modes")} />
           <Tool icon="brain" label="On my mind" onPress={() => router.push("/mind")} />
-          {now.getDay() === 0 ? <Tool icon="broom" label="Sunday sweep" lit={evening || now.getHours() >= 17} onPress={() => router.push("/sweep")} /> : null}
+          {!sunday ? <Tool icon="repeat" label="Routines" onPress={() => router.push("/routines")} /> : null}
+          {sunday ? <Tool icon="broom" label="Sunday sweep" lit={evening || now.getHours() >= 17} onPress={() => router.push("/sweep")} /> : null}
           <Tool icon="moon-stars" label="Close the day" lit={evening && now.getDay() !== 0} onPress={() => router.push("/catch-up")} />
         </Row>
       </View>
@@ -332,6 +382,20 @@ function EventRow({ event, clash }: { event: CalEvent; clash?: boolean }) {
         {event.location || clash ? <Muted numberOfLines={1}>{[clash ? "Overlaps another event" : null, event.location].filter(Boolean).join(" · ")}</Muted> : null}
       </View>
     </Row>
+  );
+}
+
+/** "Read", "Read and Taxes", "Read, Taxes and Walk". */
+const names = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+function BlockRow({ block }: { block: TodayRhythm["blocks"][number] }) {
+  const t = useTheme();
+  return (
+    <Pressable onPress={() => router.push("/routines")} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44, opacity: pressed ? 0.6 : 1 })}>
+      <Mono style={{ width: TIME_COLUMN }}>{block.time}</Mono>
+      <View style={{ width: 34, alignItems: "center" }}><Icon name="briefcase" size={22} color={t.muted} /></View>
+      <Muted style={{ flex: 1 }}>{block.title} till {block.end}</Muted>
+    </Pressable>
   );
 }
 

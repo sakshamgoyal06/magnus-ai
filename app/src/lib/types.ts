@@ -26,6 +26,8 @@ export interface Item {
   person: string | null; place: string | null; source: string; source_detail: string | null; url: string | null;
   /** The saved place this happens at, when there is one (see Places). */
   place_id?: string | null;
+  /** Photos kept with it (paths, oldest first) and a short-lived link for each. */
+  photos?: string[]; photo_links?: Record<string, string>;
   cover_url: string | null; fit: Fit | null; rating: Rating | null; quiet?: boolean; done_note: string | null; group_id: string | null;
   parent_id: string | null; goal_id: string | null; moved_count: number; completed_at: string | null;
   deleted_at: string | null; created_at: string; updated_at: string;

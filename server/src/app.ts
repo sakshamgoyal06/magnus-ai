@@ -45,6 +45,7 @@ import { youtubeRoutes } from "./routes/youtube.js";
 import { decideCandidate, journalCandidates, lessonFromEdit } from "./domain/organize.js";
 import { organizeRoutes } from "./routes/organize.js";
 import { boardRoutes } from "./routes/board.js";
+import { rhythmRoutes } from "./routes/rhythm.js";
 import { comebackRoutes } from "./routes/comebacks.js";
 import { removeAllPictures } from "./domain/board.js";
 import type { PhotoStore } from "./domain/boardPhotos.js";
@@ -175,6 +176,8 @@ export function createApp(deps: AppDeps) {
   const organizeOn = (req: Request) => /\borganize\b/.test(req.get("x-lifeos-features") ?? "");
   /** Newer apps send x-lifeos-features: journal and show a "Kept in your journal" card; older ones would show a blank card, so they get none. */
   const journalCardOn = (req: Request) => /\bjournal\b/.test(req.get("x-lifeos-features") ?? "");
+  /** Newer apps send x-lifeos-features: routines and show routine cards; older ones get the routine's item as a normal card. */
+  const routineCardOn = (req: Request) => /\broutines\b/.test(req.get("x-lifeos-features") ?? "");
   /** Apps with maps send x-lifeos-features: places and show pin and "Is it this one?" cards; older ones get neither. */
   const placesOn = (req: Request) => /\bplaces\b/.test(req.get("x-lifeos-features") ?? "");
   /** Map calls aren't AI: only the per-person daily caps apply, not the AI budget. */
@@ -349,7 +352,7 @@ export function createApp(deps: AppDeps) {
     const audio = files.audio?.[0];
     const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
     const result = await processCapture(
-      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), places: capturePlaces(req), photos: { store: deps.photos ?? null, userId: me().id } },
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), photos: { store: deps.photos ?? null, userId: me().id } },
       {
         ...body,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
@@ -414,7 +417,7 @@ export function createApp(deps: AppDeps) {
     try {
       res.write(sse("start", {}));
       const result = await processCapture(
-        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), places: capturePlaces(req) },
+        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), routineCard: routineCardOn(req), places: capturePlaces(req) },
         { ...body, audio: null, images: [] },
         {
           signal: stop.signal,
@@ -954,6 +957,7 @@ export function createApp(deps: AppDeps) {
   youtubeRoutes(r, h, { db, google, googleFor: () => googleFor(db), today, now, tz });
   organizeRoutes(r, h, { db, today });
   comebackRoutes(r, h, { db, today, tz, now });
+  rhythmRoutes(r, h, { db, tz, now });
   placeRoutes(r, h, { db, finder: deps.maps ?? null, today, tz, now, limit: mapLimit });
   closeRoutes(r, h, { db, today, timeZone: tz, now });
   yearRoutes(r, h, { db, coach: deps.yearCoach ?? null, today, timeZone: tz, now, limit: () => limit("captures"), pictures: deps.stockPictures ?? undefined });
@@ -1198,7 +1202,7 @@ export function createApp(deps: AppDeps) {
     const tables = [
       "captures", "items", "goals", "seasons", "modes", "day_log", "focus_sessions", "interests",
       "journal_entries", "journal_threads", "journal_mentions", "journal_reflections", "spends", "spend_evidence", "spend_rules", "ai_usage",
-      "profile_notes", "lists", "people", "item_people", "routing_lessons", "whatnow_log", "whatnow_profile",
+      "profile_notes", "lists", "people", "item_people", "routing_lessons", "whatnow_log", "whatnow_profile", "routines", "routine_log",
     ];
     const out: Record<string, unknown> = { exportedAt: new Date().toISOString(), user: await meJson() };
     for (const t of tables) out[t] = await db.query(`select * from ${t} order by 1`);

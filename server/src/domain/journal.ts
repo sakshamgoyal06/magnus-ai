@@ -1,3 +1,4 @@
+import { journaled } from "./routines.js";
 import { recordUsage } from "./usage.js";
 import { ENERGIES, MOODS, scale, type Journaler, type Structured } from "../ai/journal.js";
 import type { Transcriber } from "../ai/transcribe.js";
@@ -152,6 +153,8 @@ export async function createEntry(deps: JournalDeps, input: EntryInput): Promise
     `select entry_date from journal_entries where client_id <> $1 order by captured_at desc limit 1`, [input.clientId],
   );
   const welcomeBack = !!prev && daysBetween(prev.entry_date, today) >= 7;
+  // Writing the entry is doing it: a "Journal" routine is ticked for today, no second tap.
+  if (input.kind !== "mood") await journaled(db, today, deps.timeZone, now);
 
   if (!entry) {
     [entry] = await db.query<Entry>(

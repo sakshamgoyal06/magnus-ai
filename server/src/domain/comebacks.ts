@@ -1,6 +1,7 @@
 import type { Db } from "../db/db.js";
 import { changeStatus, getItem } from "./items.js";
 import { resolvePerson } from "./people.js";
+import { clearRoutineItem, logRoutineItem, overfullLine, tickDay } from "./routines.js";
 import { addDays, localDate } from "./time.js";
 import type { Item } from "./types.js";
 
@@ -208,9 +209,11 @@ export async function stopRepeat(db: Db, itemId: string): Promise<boolean> {
 /**
  * The next time after "Done". Done covers the whole local day, so a 9:00 daily marked at 8:00 or at
  * 21:00 both come back tomorrow. On a day the rule doesn't fall on, a coming time was done early: skip it.
+ * `day` is the day it was done for: last night, when 22:30 is ticked at 00:30, so tonight still comes.
  */
-export function nextAfterDone(rule: Repeat, remindAt: string | null, now: Date, tz: string): Date {
-  const today = localDate(now, tz);
+export function nextAfterDone(rule: Repeat, remindAt: string | null, now: Date, tz: string, day = localDate(now, tz)): Date {
+  if (day < localDate(now, tz)) return nextOccurrence(rule, now, tz);
+  const today = day;
   const endOfToday = new Date(zonedInstant(addDays(today, 1), "00:00", tz).getTime() - 1);
   const early = remindAt && !repeatMatches(rule, today) && Date.parse(remindAt) > endOfToday.getTime();
   return nextOccurrence(rule, early ? new Date(remindAt) : endOfToday, tz);
@@ -226,15 +229,22 @@ export function doneForToday(item: Pick<Item, "completed_at" | "remind_at">, now
   return localDate(new Date(item.completed_at), tz) === today && (!item.remind_at || localDate(new Date(item.remind_at), tz) > today);
 }
 
-/** Move a repeating item on to its next time. `acted`: they marked it done (rather than it going by). */
-export async function advanceRecurring(db: Db, c: Comeback, tz: string, now: Date, acted: boolean): Promise<Item | null> {
+/** Just after midnight, a repeat already ticked for last night: tapping again must not use up tonight's. */
+function doneForLastNight(item: Pick<Item, "completed_at">, c: Comeback, now: Date, tz: string): boolean {
+  const today = localDate(now, tz);
+  return !!item.completed_at && !!c.last_fired_at && localDate(new Date(item.completed_at), tz) === today
+    && tickDay(c.last_fired_at, now, tz) < today;
+}
+
+/** Move a repeating item on to its next time. `acted`: they marked it done (rather than it going by), for `day`. */
+export async function advanceRecurring(db: Db, c: Comeback, tz: string, now: Date, acted: boolean, day = localDate(now, tz)): Promise<Item | null> {
   const item = c.item_id ? await getItem(db, c.item_id) : null;
   if (!item || item.deleted_at) {
     await db.query(`update comebacks set status = 'done', updated_at = now() where id = $1`, [c.id]);
     return null;
   }
   const rule = c.rule as unknown as Repeat;
-  const next = acted ? nextAfterDone(rule, item.remind_at, now, tz)
+  const next = acted ? nextAfterDone(rule, item.remind_at, now, tz, day)
     : nextOccurrence(rule, item.remind_at && new Date(item.remind_at).getTime() > now.getTime() ? new Date(item.remind_at) : now, tz);
   await db.query(
     `update comebacks set next_at = $2, last_fired_at = $3, fired_count = fired_count + 1,
@@ -257,15 +267,19 @@ export async function advanceRecurring(db: Db, c: Comeback, tz: string, now: Dat
 export async function doneRecurring(db: Db, itemId: string, now = new Date()): Promise<Item | null> {
   const [c, item, tz] = await Promise.all([recurringFor(db, itemId), getItem(db, itemId), userTimeZone(db)]);
   if (!c) return null;
-  if (item && !item.deleted_at && doneForToday(item, now, tz)) return item;
-  return advanceRecurring(db, c, tz, now, true);
+  if (item && !item.deleted_at && (doneForToday(item, now, tz) || doneForLastNight(item, c, now, tz))) return item;
+  const day = tickDay(item?.remind_at ?? null, now, tz);
+  await logRoutineItem(db, itemId, day, "done");
+  return advanceRecurring(db, c, tz, now, true, day);
 }
 
 /** Undo today's "Done" on a repeating item: back to the time it had. Null when there is none to undo. */
 export async function reopenRecurring(db: Db, itemId: string, now = new Date()): Promise<Item | null> {
   const [c, item, tz] = await Promise.all([recurringFor(db, itemId), getItem(db, itemId), userTimeZone(db)]);
-  if (!c || !item || !doneForToday(item, now, tz)) return null;
+  if (!c || !item || !(doneForToday(item, now, tz) || doneForLastNight(item, c, now, tz))) return null;
   const back = c.last_fired_at ?? item.remind_at;
+  // The tick may have counted for last night, so clear the day it was logged for.
+  await clearRoutineItem(db, itemId, tickDay(back, new Date(item.completed_at!), tz));
   await db.query(
     `update comebacks set next_at = $2, fired_count = greatest(fired_count - 1, 0), acted_count = greatest(acted_count - 1, 0),
        updated_at = now() where id = $1`, [c.id, back],
@@ -334,7 +348,7 @@ const dayBounds = (day: string, tz: string) => [zonedInstant(day, "00:00", tz).t
 async function askedFor(db: Db, day: string, tz: string): Promise<Item[]> {
   const [from, to] = dayBounds(day, tz);
   return db.query<Item>(
-    `select * from items where deleted_at is null and status in ('active','doing') and remind_at >= $1 and remind_at < $2 order by remind_at`,
+    `select * from items where deleted_at is null and status in ('active','doing') and remind_at >= $1 and remind_at < $2 and not quiet order by remind_at`,
     [from, to],
   );
 }
@@ -448,6 +462,8 @@ export async function buildBrief(db: Db, day: string, tz: string, opts: { folded
   more += Math.max(0, events.length - 2);
   due.slice(0, 2).forEach((i) => push(i.remind_at ? `${i.title} (${localTime(new Date(i.remind_at), tz)})` : i.title));
   more += Math.max(0, due.length - 2);
+  const tooFull = await overfullLine(db, day, tz).catch(() => null);
+  if (tooFull) push(tooFull);
   for (const f of (opts.folded ?? []).slice(0, 1)) push(f.kind === "before_event" && f.body?.includes("Bring up:") ? `${f.title}: ${f.body.split("\n").pop()}` : f.title);
   if (slipped?.n) push(`${slipped.n} slipped. Catch up takes a minute.`);
   // Someday only when there's room: it's the gentlest line.
@@ -582,6 +598,21 @@ export async function actOnPing(db: Db, id: string, action: PingAction, now = ne
 // ---------------------------------------------------------------- the night sweep
 
 /**
+ * Early each morning: a repeat whose time went by yesterday after the evening sweep (reading at 22:30)
+ * moves to its next time, so it rings again tonight instead of sitting in Catch up.
+ */
+export async function rollOver(db: Db, today: string, tz: string): Promise<number> {
+  const rows = await db.query<Comeback>(
+    `select c.* from comebacks c join items i on i.id = c.item_id
+     where c.kind = 'recurring' and c.status = 'active' and i.deleted_at is null and i.status in ('active','doing')
+       and (i.remind_at at time zone $2)::date < $1::date`, [today, tz],
+  );
+  const dayStart = new Date(zonedInstant(today, "00:00", tz).getTime() - 1000);
+  for (const c of rows) await advanceRecurring(db, c, tz, dayStart, false);
+  return rows.length;
+}
+
+/**
  * Once a night: repeats that went by move on to their next time, pings nobody tapped count as
  * missed, comebacks whose item is closed are settled, and tomorrow is planned.
  */
@@ -594,6 +625,7 @@ export async function nightlySweep(db: Db, today: string, tz: string, now = new 
       await db.query(`update comebacks set status = 'done', updated_at = now() where id = $1`, [c.id]);
       continue;
     }
+    if (item.status === "paused") continue;
     if (!item.remind_at || Date.parse(item.remind_at) <= now.getTime() || item.status === "done") {
       await advanceRecurring(db, c, tz, now, false);
       advanced++;

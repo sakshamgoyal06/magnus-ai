@@ -1,3 +1,4 @@
+import { PARTS } from "../domain/rhythm.js";
 import type { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import type { YearCoach } from "../ai/newYear.js";
@@ -32,7 +33,7 @@ const GoalBody = z.object({
   milestones: z.array(line).max(4).optional(),
   habit: z.object({
     action: line, every: z.enum(["day", "weekday", "week"]), on: z.array(z.enum(WEEKDAYS)).max(7).nullish(),
-    time: z.string().regex(/^\d{1,2}:\d{2}$/).nullish(),
+    time: z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).nullish(), part: z.enum(PARTS).nullish(),
   }).nullish(),
   minimum: line.nullish(),
   failSafe: z.object({ if: line, then: line }).nullish(),

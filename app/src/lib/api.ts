@@ -81,7 +81,7 @@ export function setConnection(c: Connection | null) { conn = c; }
 export function getConnection() { return conn; }
 
 /** Tells the server what this app can show: own lists, people and the new kinds (older apps get starter lists only). */
-const FEATURES = { "x-lifeos-features": "organize journal places" } as const;
+const FEATURES = { "x-lifeos-features": "organize journal places routines" } as const;
 
 /** Called when the server says this session is no longer valid (401). The root layout sends the user to sign-in. */
 let unauthorized: (() => void) | null = null;

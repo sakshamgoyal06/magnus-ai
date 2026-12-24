@@ -12,7 +12,7 @@ import { boardApi, PillarFullError } from "../lib/board";
 import { getKv, setKv } from "../lib/db";
 import { ymd } from "../lib/logic";
 import {
-  applyBreakdown, blankGoal, markEdited, needsPlan, ownMeasure, replanGoal, type PlanField, builtInBreakdown, DAY_SHORT, finishBody, goalReady, habitWhen, journeyYear, LEAVE_CHIPS, LESSON_CHIPS,
+  applyBreakdown, blankGoal, markEdited, needsPlan, ownMeasure, replanGoal, type PlanField, builtInBreakdown, DAY_SHORT, finishBody, goalReady, habitPart, habitWhen, journeyYear, LEAVE_CHIPS, LESSON_CHIPS,
   MAX_GOALS, seedGoals, toggleDay, WEEK, WORDS, yearHeadline, type Draft, type GoalChoice, type PlanGoal, type YPillar,
 } from "../lib/newYear";
 import { yearApi, type JourneyState, type StockPicture } from "../lib/newYearApi";
@@ -608,7 +608,12 @@ function PlanStep({ g, suggested, sharpening, updateGoal, index, total }: {
             })}
           </View>
         ) : null}
-        <YBody color={c} style={{ fontSize: 14 }}>{habitWhen(g.habit)}</YBody>
+        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+          {([["morning", "Morning"], ["afternoon", "Afternoon"], ["evening", "Evening"], ["night", "Night"]] as const).map(([k, l]) => (
+            <YChip key={k} label={l} color={c} selected={habitPart(g.habit) === k} onPress={() => set({ habit: { ...g.habit, part: k } }, "habit")} />
+          ))}
+        </View>
+        <YBody color={c} style={{ fontSize: 14 }}>{habitWhen(g.habit)}, in the {habitPart(g.habit)}. It gets a free time around your other routines.</YBody>
       </YCard>
 
       <YCard>

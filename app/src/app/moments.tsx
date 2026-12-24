@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import React from "react";
 import { Pressable, RefreshControl, View } from "react-native";
 import { BackBar, Body, Card, Empty, H1, H2, Muted, PillarMark, Row, Screen } from "../components/ui";
+import { PhotoStrip } from "../components/ItemPhotos";
 import { api } from "../lib/api";
 import { useCached } from "../lib/hooks";
 import { hhmm } from "../lib/logic";
@@ -21,7 +22,7 @@ export default function Moments() {
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
       <H1>Moments</H1>
-      <Muted>Things you asked Magnus to note in Chat. Tap one to edit it. Longer thoughts about your day live in your Journal.</Muted>
+      <Muted>Things you asked Magnus to note in Chat. Send a photo with one and it stays here too. Tap one to edit it or add photos. Longer thoughts about your day live in your Journal.</Muted>
       {days.map(([day, items]) => (
         <View key={day} style={{ gap: 8 }}>
           <H2>{day}</H2>
@@ -30,6 +31,7 @@ export default function Moments() {
               <Pressable key={m.id} onPress={() => router.push(`/item/${m.id}`)} style={{ paddingVertical: 6, gap: 2 }} accessibilityRole="button">
                 <Row><PillarMark pillar={m.pillar} /><Body style={{ flex: 1 }}>{m.title}</Body><Muted>{hhmm(new Date(m.created_at))}</Muted></Row>
                 {m.original_text && m.original_text !== m.title ? <Muted numberOfLines={3} style={{ fontStyle: "italic" }}>“{m.original_text}”</Muted> : null}
+                <PhotoStrip item={m} />
               </Pressable>
             ))}
           </Card>

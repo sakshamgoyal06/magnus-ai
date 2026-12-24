@@ -38,9 +38,9 @@ export function Stamp({ kind }: { kind: BoardCard["came_true_kind"] }) {
 
 /**
  * Ask Camera or Photos, then shrink the picture on the phone before it goes anywhere.
- * Resolves to null when they cancel.
+ * Resolves to nothing when they cancel.
  */
-export function pickPicture(): Promise<string | null> {
+export function pickPictures(max: number, title: string, line: string): Promise<string[]> {
   return new Promise((resolve) => {
     const go = async (camera: boolean) => {
       try {
@@ -50,25 +50,29 @@ export function pickPicture(): Promise<string | null> {
             Alert.alert("The camera is off for LifeOS", "Turn it on in Settings, or pick from your photos.", [
               { text: "Open settings", onPress: () => void Linking.openSettings() }, { text: "OK" },
             ]);
-            resolve(null);
+            resolve([]);
             return;
           }
         }
-        const r = camera ? await ImagePicker.launchCameraAsync(PICKER_OPTS) : await ImagePicker.launchImageLibraryAsync(PICKER_OPTS);
-        if (r.canceled || !r.assets[0]) { resolve(null); return; }
-        resolve(await preparePhoto(r.assets[0].uri));
+        const r = camera ? await ImagePicker.launchCameraAsync(PICKER_OPTS) : await ImagePicker.launchImageLibraryAsync(max > 1 ? { ...PICKER_OPTS, allowsMultipleSelection: true, selectionLimit: max } : PICKER_OPTS);
+        if (r.canceled) { resolve([]); return; }
+        resolve(await Promise.all(r.assets.slice(0, max).map((a) => preparePhoto(a.uri))));
       } catch (e) {
         Alert.alert("Couldn't open that", e instanceof Error ? e.message : String(e));
-        resolve(null);
+        resolve([]);
       }
     };
-    Alert.alert("Add a picture", "Something that shows where this goal leads.", [
-      { text: "Cancel", style: "cancel", onPress: () => resolve(null) },
+    Alert.alert(title, line, [
+      { text: "Cancel", style: "cancel", onPress: () => resolve([]) },
       { text: "Camera", onPress: () => void go(true) },
       { text: "Photos", onPress: () => void go(false) },
-    ], { cancelable: true, onDismiss: () => resolve(null) });
+    ], { cancelable: true, onDismiss: () => resolve([]) });
   });
 }
+
+/** One picture for a Board card, or null when they cancel. */
+export const pickPicture = async (): Promise<string | null> =>
+  (await pickPictures(1, "Add a picture", "Something that shows where this goal leads."))[0] ?? null;
 
 export function friendlyError(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);

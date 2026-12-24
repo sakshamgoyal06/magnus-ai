@@ -107,6 +107,10 @@ export interface Item {
   source_detail: string | null;
   url: string | null;
   cover_url: string | null;
+  /** Photos kept with it: storage paths, oldest first. Missing until item_photos.sql has been run. */
+  photos?: string[];
+  /** Signed links by path, added when the app is answered. Never stored. */
+  photo_links?: Record<string, string>;
   fit: Fit | null;
   rating: Rating | null;
   confidence?: number | null;

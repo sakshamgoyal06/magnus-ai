@@ -43,7 +43,7 @@ export function MessageMenu({ visible, onClose, preview, meta, actions }: {
 }
 
 /** Tap a photo: full screen, swipe between photos, tap or X to close. */
-export function PhotoViewer({ uris, start, onClose }: { uris: string[]; start: number; onClose: () => void }) {
+export function PhotoViewer({ uris, cacheKeys, start, onClose }: { uris: string[]; cacheKeys?: string[]; start: number; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const { width, height } = Dimensions.get("window");
   const [page, setPage] = useState(start);
@@ -53,9 +53,9 @@ export function PhotoViewer({ uris, start, onClose }: { uris: string[]; start: n
         <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}
           contentOffset={{ x: start * width, y: 0 }}
           onMomentumScrollEnd={(e) => setPage(Math.round(e.nativeEvent.contentOffset.x / width))}>
-          {uris.map((u) => (
-            <Pressable key={u} onPress={onClose} style={{ width, height }} accessibilityLabel="Close photo">
-              <Image source={{ uri: u }} style={{ width, height }} contentFit="contain" />
+          {uris.map((u, i) => (
+            <Pressable key={cacheKeys?.[i] ?? u} onPress={onClose} style={{ width, height }} accessibilityLabel="Close photo">
+              <Image source={{ uri: u, cacheKey: cacheKeys?.[i] }} style={{ width, height }} contentFit="contain" />
             </Pressable>
           ))}
         </ScrollView>

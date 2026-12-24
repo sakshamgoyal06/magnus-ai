@@ -9,11 +9,12 @@ import { EveningNudgeCard } from "../components/EveningNudge";
 import { Icon, MagnusMark, Tile } from "../components/Icon";
 import { JournalCandidates } from "../components/JournalCandidates";
 import { LooseEnds } from "../components/LooseEnds";
+import { OffYourMind } from "../components/OffYourMind";
 import { CountUp, StampProgress } from "../components/NewYearBits";
 import { CategoryIcon } from "../components/SpendBits";
 import { Body, Button, Card, H1, H2, H3, IconButton, Label, Mono, Muted, PillarMark, Row, Screen } from "../components/ui";
 import { eventsBetween } from "../lib/calendar";
-import { closeDay, closeDraft, closedDay, dayApi, saveDraft, type CloseDraft, type Closing, type DayFacts, type DayReview } from "../lib/day";
+import { closeDay, closeDraft, closedDay, dayApi, emptyHead, saveDraft, type CloseDraft, type Closing, type DayFacts, type DayReview } from "../lib/day";
 import { useDictation } from "../lib/dictation";
 import { closingDay, reviewLine } from "../lib/evening";
 import { useCached } from "../lib/hooks";
@@ -22,13 +23,15 @@ import { hhmm } from "../lib/logic";
 import { CATEGORY_META, clock, rupees } from "../lib/spends";
 import { font, Night, tabular, useTheme } from "../lib/theme";
 
+type Words = Pick<CloseDraft, "text" | "spoken" | "dump" | "dumpSpoken">;
 type Step = "look" | "loose" | "words" | "review";
 const ORDER: Step[] = ["look", "loose", "words", "review"];
 const LEVELS = [-2, -1, 0, 1, 2];
 
 /**
  * Closing the day, in the order an evening goes: look back at what you did (to-dos, focus, the health app,
- * money), put down what's still open, say how it was, and hear it back from Magnus. Always on the dark
+ * money), put down what's still open, write today's journal entry and empty your head, then hear the day
+ * back from Magnus. Always on the dark
  * cloth, since it's the last thing before sleep. Every step can be skipped, and a half-finished one is
  * kept on the phone.
  */
@@ -42,12 +45,14 @@ function CloseDay() {
   const review = data?.facts.day === day ? data : null;
   const [draft, setDraft] = useState<CloseDraft>(() => closeDraft(day));
   /** Closed on this phone already: go straight to what was said, unless words are half written. */
-  const [waiting, setWaiting] = useState(() => closedDay() === day && !draft.text.trim());
+  const [waiting, setWaiting] = useState(() => closedDay() === day && !draft.text.trim() && !draft.dump.trim());
   const [step, setStep] = useState<Step>(waiting ? "review" : "look");
   const [closed, setClosed] = useState<Closing | null>(null);
   const [left, setLeft] = useState<number | null>(null);
   const [calendar, setCalendar] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  /** The brain dump's message in Chat, to show where it went. */
+  const [dumpId, setDumpId] = useState<string | null>(null);
   const moved = useRef(false);
 
   useEffect(() => {
@@ -59,7 +64,7 @@ function CloseDay() {
 
   // Closed on another phone, or read since: show what Magnus said, unless you've already moved on from here.
   useEffect(() => {
-    if (moved.current || !review?.closed || draft.text.trim()) return;
+    if (moved.current || !review?.closed || draft.text.trim() || draft.dump.trim()) return;
     setClosed(review.closed);
     setWaiting(false);
     setStep("review");
@@ -80,11 +85,12 @@ function CloseDay() {
     return () => sub.remove();
   });
 
-  async function close(words: Pick<CloseDraft, "text" | "spoken">) {
+  async function close(words: Words) {
     setBusy(true);
     try {
       const done = await closeDay({ ...draft, ...words }, calendar);
       moved.current = true;
+      setDumpId(await emptyHead(words));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setClosed(done);
       setWaiting(!done);
@@ -118,7 +124,7 @@ function CloseDay() {
       </View>
       {step === "words" ? <HowWasIt draft={draft} change={change} ask={review?.ask ?? "What was today about?"} entries={review?.facts.entries ?? []} busy={busy} onClose={(w) => void close(w)} /> : null}
       {step === "review" ? (
-        <ReviewStep closed={waiting ? null : closed} tomorrow={review?.facts.tomorrow ?? []} onMore={() => { setDraft(closeDraft(day)); go("words"); }} />
+        <ReviewStep closed={waiting ? null : closed} dumpId={dumpId} tomorrow={review?.facts.tomorrow ?? []} onMore={() => { setDraft(closeDraft(day)); go("words"); }} />
       ) : null}
     </Screen>
   );
@@ -249,26 +255,28 @@ function Figure({ n, label }: { n: string; label: string }) {
   return <View style={{ flex: 1 }}><Text style={{ fontFamily: font.headingBold, fontSize: 22, lineHeight: 30, color: t.ink, ...tabular }}>{n}</Text><Muted>{label}</Muted></View>;
 }
 
-/** Step 3: mood, energy, and a few words, typed or spoken. All optional. */
+/** Step 3: mood, energy, today's journal entry, and whatever else is in your head. Typed or spoken, all optional. */
 function HowWasIt({ draft: d, change, ask, entries, busy, onClose }: {
   draft: CloseDraft; change: (p: Partial<CloseDraft>) => void; ask: string; entries: DayFacts["entries"]; busy: boolean;
-  onClose: (words: Pick<CloseDraft, "text" | "spoken">) => void;
+  onClose: (words: Words) => void;
 }) {
   const t = useTheme();
   const dict = useDictation();
-  const joined = (words: string) => [d.text.trim(), words].filter(Boolean).join("\n");
+  // One microphone, so one box listens at a time.
+  const [into, setInto] = useState<"text" | "dump">("text");
+  const words = (heard: string): Words => ({
+    text: d.text, spoken: d.spoken, dump: d.dump, dumpSpoken: d.dumpSpoken,
+    ...(!heard ? {} : into === "text" ? { text: joined(d.text, heard), spoken: true } : { dump: joined(d.dump, heard), dumpSpoken: true }),
+  });
 
-  async function mic() {
-    if (!dict.listening) { if (await dict.start()) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); return; }
-    const words = await dict.stop();
-    if (words) change({ text: joined(words), spoken: true });
+  async function mic(box: "text" | "dump") {
+    if (dict.listening) { change(words(await dict.stop())); if (into === box) return; }
+    setInto(box);
+    if (await dict.start()) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
   }
-  async function finish() {
-    const heard = dict.listening ? await dict.stop() : "";
-    onClose({ text: joined(heard), spoken: d.spoken || !!heard });
-  }
+  async function finish() { onClose(words(dict.listening ? await dict.stop() : "")); }
   const said = entries.filter((e) => e.summary);
-  const nothing = !d.text.trim() && d.mood == null && !dict.listening;
+  const nothing = !d.text.trim() && !d.dump.trim() && d.mood == null && !dict.listening;
 
   return (
     <>
@@ -298,17 +306,8 @@ function HowWasIt({ draft: d, change, ask, entries, busy, onClose }: {
         })}
       </Row>
 
-      <Card style={{ gap: 12, marginTop: 4 }}>
-        <Row gap={10} style={{ alignItems: "flex-start" }}><View style={{ marginTop: 2 }}><MagnusMark size={20} /></View><H3 style={{ flex: 1 }}>{ask}</H3></Row>
-        {dict.listening ? (
-          <Body style={{ minHeight: 96 }} color={dict.live ? t.ink : t.muted}>{joined(dict.live) || "Take your time. Pauses are fine."}</Body>
-        ) : (
-          <TextInput value={d.text} onChangeText={(text) => change({ text })} multiline placeholder="Aaj kaisa raha…" placeholderTextColor={t.muted} accessibilityLabel="How today was"
-            style={{ minHeight: 96, maxHeight: 260, textAlignVertical: "top", padding: 0, color: t.ink, fontFamily: font.body, fontSize: 17, lineHeight: 25 }} />
-        )}
-        <Button small kind={dict.listening ? "danger" : "secondary"} icon={dict.listening ? "stop" : "microphone"} title={dict.listening ? "Stop" : "Say it instead"} onPress={() => void mic()} style={{ alignSelf: "flex-start" }} />
-      </Card>
-
+      <WordsCard title="Today's journal" line={ask} hint="Aaj kaisa raha…" label="Today's journal entry" value={d.text} live={dict.listening && into === "text" ? dict.live : null}
+        onChange={(text) => change({ text })} onMic={() => void mic("text")} icon="notebook" />
       {said.length ? (
         <Card>
           <Label>Already in today's journal</Label>
@@ -317,14 +316,43 @@ function HowWasIt({ draft: d, change, ask, entries, busy, onClose }: {
       ) : null}
       <JournalCandidates />
 
+      <WordsCard title="Empty your head" line="To-dos, worries, ideas for tomorrow. Magnus files them, so you don't have to hold them overnight." hint="Call the bank, that trip idea…" label="Empty your head"
+        value={d.dump} live={dict.listening && into === "dump" ? dict.live : null} onChange={(dump) => change({ dump })} onMic={() => void mic("dump")} icon="brain" />
+
       <Button title={nothing ? "Close without writing" : "Close the day"} kind={nothing ? "secondary" : "primary"} busy={busy} onPress={() => void finish()} />
       {busy ? <Muted style={{ textAlign: "center" }}>Magnus is reading your day…</Muted> : null}
     </>
   );
 }
 
+const joined = (before: string, heard: string) => [before.trim(), heard].filter(Boolean).join("\n");
+
+/** A box to type or talk into. `live` is what's being heard right now, or null when it isn't listening. */
+function WordsCard({ icon, title, line, hint, label, value, live, onChange, onMic }: {
+  icon: React.ComponentProps<typeof Icon>["name"]; title: string; line: string; hint: string; label: string; value: string; live: string | null;
+  onChange: (text: string) => void; onMic: () => void;
+}) {
+  const t = useTheme();
+  const listening = live != null;
+  return (
+    <Card style={{ gap: 12, marginTop: 4 }}>
+      <Row gap={12} style={{ alignItems: "flex-start" }}>
+        <Icon name={icon} size={22} style={{ marginTop: 1 }} />
+        <View style={{ flex: 1, gap: 2 }}><H3>{title}</H3><Muted>{line}</Muted></View>
+      </Row>
+      {listening ? (
+        <Body style={{ minHeight: 76 }} color={live ? t.ink : t.muted}>{joined(value, live) || "Take your time. Pauses are fine."}</Body>
+      ) : (
+        <TextInput value={value} onChangeText={onChange} multiline placeholder={hint} placeholderTextColor={t.muted} accessibilityLabel={label}
+          style={{ minHeight: 76, maxHeight: 240, textAlignVertical: "top", padding: 0, color: t.ink, fontFamily: font.body, fontSize: 17, lineHeight: 25 }} />
+      )}
+      <Button small kind={listening ? "danger" : "secondary"} icon={listening ? "stop" : "microphone"} title={listening ? "Stop" : "Say it instead"} onPress={onMic} style={{ alignSelf: "flex-start" }} />
+    </Card>
+  );
+}
+
 /** Step 4: the day, heard back. Then what tomorrow opens with, and when to be nudged. */
-function ReviewStep({ closed, tomorrow, onMore }: { closed: Closing | null; tomorrow: DayFacts["tomorrow"]; onMore: () => void }) {
+function ReviewStep({ closed, dumpId, tomorrow, onMore }: { closed: Closing | null; dumpId: string | null; tomorrow: DayFacts["tomorrow"]; onMore: () => void }) {
   const t = useTheme();
   return (
     <>
@@ -343,6 +371,7 @@ function ReviewStep({ closed, tomorrow, onMore }: { closed: Closing | null; tomo
         </Text>
         {closed?.by === "code" ? <Muted>Magnus couldn't read it just now, so this is the day in numbers. Your words are saved.</Muted> : null}
       </Card>
+      {dumpId ? <><OffYourMind clientId={dumpId} /><JournalCandidates /></> : null}
       {closed?.recall ? <RecallCard r={closed.recall} /> : null}
       {tomorrow.length ? (
         <Card>

@@ -185,6 +185,8 @@ export interface CaptureUpload {
   sharedApp?: string | null; capturedAt: string; audioUri?: string | null; imageUris?: string[];
   /** Share sheet: the list they picked for the shared thing. */
   listSlug?: string | null;
+  /** The brain dump from closing the day: save all of it, ask nothing. */
+  bedtime?: boolean;
   /** Phone only: where the turn sits in Chat (an edit keeps its place), never sent. */
   sortAt?: string;
 }
@@ -196,7 +198,7 @@ export class StoppedError extends Error {
 
 /** Typed or dictated words with nothing attached go the streaming way, so the answer appears as it's written. */
 export function canStream(u: CaptureUpload) {
-  return (u.kind === "text" || u.kind === "voice") && !!u.text?.trim() && !u.audioUri && !u.imageUris?.length && !u.sharedUrl;
+  return !u.bedtime && (u.kind === "text" || u.kind === "voice") && !!u.text?.trim() && !u.audioUri && !u.imageUris?.length && !u.sharedUrl;
 }
 
 /**
@@ -307,6 +309,7 @@ export const api = {
       ...(u.sharedUrl ? [{ name: "sharedUrl", value: u.sharedUrl }] : []),
       ...(u.sharedApp ? [{ name: "sharedApp", value: u.sharedApp }] : []),
       ...(u.listSlug ? [{ name: "listSlug", value: u.listSlug }] : []),
+      ...(u.bedtime ? [{ name: "bedtime", value: "1" }] : []),
       { name: "capturedAt", value: u.capturedAt },
     ];
     const here = u.kind === "text" || u.kind === "voice" ? await hereNow() : null;

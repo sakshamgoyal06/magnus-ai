@@ -262,8 +262,9 @@ export interface BrainInput {
   /**
    * Coaching through a task dump: "start" when this message is the dump (ask everything first, save
    * nothing), "continue" while they're answering (ask what's left, then give the plan and save it).
+   * "bed" for the brain dump while closing the day: save it all, ask nothing.
    */
-  coach?: "start" | "continue" | "quick" | null;
+  coach?: "start" | "continue" | "quick" | "bed" | null;
   /** Their normal week: routines, taken time, room left per day, and today when it matters. */
   rhythm?: string | null;
   /** Coaching start: open with "take a breath" (their first couple of dumps, or a very long one). */

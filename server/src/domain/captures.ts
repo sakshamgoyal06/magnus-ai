@@ -43,6 +43,8 @@ export interface CaptureInput {
    * spot ("this is where I parked") and to search near them; it is never stored otherwise.
    */
   here?: LatLng | null;
+  /** The brain dump from closing the day: all of it is saved at once, with no questions back. */
+  bedtime?: boolean;
 }
 
 /** A person linked or unlinked by a capture, as the card shows it. */
@@ -259,7 +261,8 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   // 4+ things (or "talk me through my day") start a coaching; 2-3 things get a quick version that saves at once.
   const asks = input.sharedUrl ? 0 : countAsks(words ?? "");
   // An open coaching comes first: answers often hold several things too and must not restart it.
-  const coach = coaching ? "continue" as const
+  const coach = input.bedtime ? "bed" as const
+    : coaching ? "continue" as const
     : steady && !wantsCoaching(words) ? null
     : isTaskDump({ text: words, sharedUrl: input.sharedUrl ?? null }) || wantsCoaching(words) ? "start" as const
     : asks >= 2 ? "quick" as const : null;

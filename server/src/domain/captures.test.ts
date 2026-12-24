@@ -186,6 +186,18 @@ describe("capture pipeline", () => {
     expect(brain.calls[2].plate).toBeNull();
   });
 
+  it("saves a bedtime brain dump at once, however long, and asks nothing", async () => {
+    const dump = "Call the bank tomorrow. Need to fix the sink. Buy a gift. Book the train. Pay the rent.";
+    const brain = new FakeBrain(() => ({ reply: "Held. Tomorrow starts with the bank.", invalid: 0, actions: [{ tool: "save_item", input: { ...blank, title: "Call the bank" } }] }));
+    const r = await processCapture(deps(brain), { clientId: "bed1", kind: "text", text: dump, bedtime: true });
+    expect(brain.calls[0]).toMatchObject({ coach: "bed", plate: null });
+    expect(brain.calls[0].load!.nudge).toBe(false);
+    expect(r.cards).toHaveLength(1);
+    // Nothing is left open for the next message to answer.
+    await processCapture(deps(brain), { clientId: "bed2", kind: "text", text: "thanks" });
+    expect(brain.calls[1].coach).toBeNull();
+  });
+
   it("says take a breath only for the first two dumps, keeps 2-3 things quick, and points out a heavy load once a day", async () => {
     const dump = "I need to go to the gym. Then finish the quarterly report. Need to fix the sink. " +
       "I have to pick up the car from service today. Need to pack for the trip.";

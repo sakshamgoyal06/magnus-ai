@@ -343,6 +343,7 @@ export function createApp(deps: AppDeps) {
       listSlug: z.string().max(60).optional(),
       capturedAt: z.string().optional(),
       here: Here,
+      bedtime: z.literal("1").optional(),
     }).parse(req.body);
     const [seen] = await db.query(`select 1 from captures where client_id = $1`, [body.clientId]);
     if (!seen) await limit("captures");
@@ -352,7 +353,7 @@ export function createApp(deps: AppDeps) {
     const result = await processCapture(
       { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), routineCard: routineCardOn(req), places: capturePlaces(req) },
       {
-        ...body,
+        ...body, bedtime: !!body.bedtime,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
         images: images.map((f) => ({ data: f.buffer, mimeType: f.mimetype })),
       },

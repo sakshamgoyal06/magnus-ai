@@ -6,7 +6,7 @@ import { closingDay, DEFAULT_NUDGE, nudgeText, nudgeTimes, type DayDigest, type 
 import { keepUnsent, refreshJournal, type Recall } from "./journal";
 import { CAT_EVENING, CH } from "./notify";
 import type { SpendCategory } from "./spends";
-import { newId } from "./sync";
+import { capture, newId } from "./sync";
 import type { Pillar } from "./theme";
 
 /** Close the day: what the server knows about today, saving how it was, and the evening nudge. */
@@ -42,11 +42,17 @@ export const dayApi = {
 };
 
 /** What's been filled in so far, kept on the phone so leaving halfway loses nothing. */
-export interface CloseDraft { day: string; clientId: string; text: string; spoken: boolean; mood: number | null; energy: number | null }
+export interface CloseDraft {
+  day: string; clientId: string; mood: number | null; energy: number | null;
+  /** How today was: becomes the day's journal entry. */
+  text: string; spoken: boolean;
+  /** Whatever else is in your head: goes to Magnus to file, like anything said in Chat. */
+  dump: string; dumpSpoken: boolean;
+}
 const DRAFT = "day.draft";
 export function closeDraft(day: string): CloseDraft {
   const d = getKv<CloseDraft>(DRAFT);
-  return d?.day === day ? d : { day, clientId: newId(), text: "", spoken: false, mood: null, energy: null };
+  return d?.day === day ? d : { day, clientId: newId(), mood: null, energy: null, text: "", spoken: false, dump: "", dumpSpoken: false };
 }
 export const saveDraft = (d: CloseDraft | null) => setKv(DRAFT, d);
 
@@ -75,6 +81,12 @@ export async function closeDay(d: CloseDraft, calendar: string[]): Promise<Closi
   if (closing) void refreshJournal().catch(() => {});
   void scheduleEvening().catch(() => {});
   return closing;
+}
+
+/** Hand the brain dump to Magnus, who files all of it without asking anything back. Returns its id in Chat. */
+export async function emptyHead(d: Pick<CloseDraft, "dump" | "dumpSpoken">): Promise<string | null> {
+  const text = d.dump.trim();
+  return text ? capture({ kind: d.dumpSpoken ? "voice" : "text", text, bedtime: true }) : null;
 }
 
 // ---------- the evening nudge ----------

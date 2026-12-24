@@ -14,6 +14,10 @@ Saksham, 23 Dec 2026: the journal went unseen, an entry got no real answer, noth
 - **One evening nudge**, 10 pm by default, changed in Settings or on the last page. It skips a day already closed.
 - Today has a journal card all day, and Close the day at the top from two hours before the nudge.
 
+- **Two boxes in the third step** (Saksham, 24 Dec): "Today's journal" becomes the day's entry, and "Empty your head"
+  goes to Magnus to file. They stay apart so to-dos don't end up in the journal. The dump is saved whole with no
+  questions back (`coach: "bed"`), unlike a daytime task dump, and the last page shows where each thing went.
+
 ## How it works
 
 - `server/src/domain/dayReview.ts` collects one day by code: done, focus, events, the health summary LifeOS

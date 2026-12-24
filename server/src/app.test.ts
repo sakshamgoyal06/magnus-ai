@@ -127,6 +127,19 @@ describe("API", () => {
     expect(stopped.body).toEqual({ ok: true, stopped: false });
   });
 
+  it("closes the day over the API, and keeps the nudge time", async () => {
+    const r = await call("/v1/day/review");
+    expect(r.body.closed).toBeNull();
+    const c = await call("/v1/day/close", { method: "POST", json: { clientId: "close-api-1", text: "good day", mood: 1, calendar: ["Dinner"] } });
+    expect(c.status).toBe(200);
+    expect(c.body).toMatchObject({ day: r.body.facts.day, mood: 1 });
+    expect((await call("/v1/day/review")).body.closed.clientId).toBe("close-api-1");
+    expect((await call("/v1/day/closings")).body.closings).toHaveLength(1);
+    expect((await call("/v1/day/nudge")).body).toEqual({ on: true, time: "22:00" });
+    expect((await call("/v1/day/nudge", { method: "PUT", json: { on: true, time: "25:00" } })).status).toBe(400);
+    expect((await call("/v1/day/nudge", { method: "PUT", json: { on: false, time: "22:30" } })).body).toEqual({ on: false, time: "22:30" });
+  });
+
   it("score tap sets the day mode, and What now? returns one pick", async () => {
     const s = await call("/v1/day/score", { method: "POST", json: { tap: "low" } });
     expect(s.body.day_mode).toBe("recover");
@@ -187,6 +200,21 @@ describe("API", () => {
     expect(sd.body.shutdown_note).toBe("aaj ka din theek tha");
     const ap = await call("/v1/day/approve", { method: "POST", json: {} });
     expect(ap.body.approved_at).toBeTruthy();
+  });
+
+  it("moments: saved as written, once however often it's sent, and gone once deleted", async () => {
+    const m = { id: "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b", text: "Chai on the roof with Papa", pillar: "joy", at: "2026-01-02T12:00:00+05:30" };
+    const first = await call("/v1/moments", { method: "POST", json: m });
+    expect(first.status).toBe(201);
+    expect(first.body).toMatchObject({ id: m.id, type: "moment", title: m.text, original_text: m.text, pillar: "joy", source: "app" });
+    expect(new Date(first.body.created_at).toISOString()).toBe("2026-01-02T06:30:00.000Z");
+    await call("/v1/moments", { method: "POST", json: m });
+    expect((await call("/v1/items?type=moment")).body.items).toHaveLength(1);
+    expect((await call("/v1/moments", { method: "POST", json: { ...m, text: "  " } })).status).toBe(400);
+    const pic = await call("/v1/moments", { method: "POST", json: { id: "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6c", text: "", photo: true } });
+    expect(pic.body).toMatchObject({ title: "Photo", original_text: null });
+    await call(`/v1/items/${m.id}`, { method: "DELETE" });
+    expect((await call("/v1/moments", { method: "POST", json: m })).status).toBe(404);
   });
 
   it("journal: one-tap mood, list, patterns and reflection", async () => {

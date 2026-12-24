@@ -33,6 +33,7 @@ import {
   mergeThreads, nextReflection, patterns, reactReflection, renameThread, reopenThread, solveThread, ThreadError,
 } from "./domain/journal.js";
 import { changeStatus, createItem, getItem, listItems, logProgress, restore, softDelete, updateItem } from "./domain/items.js";
+import { addMoment } from "./domain/moments.js";
 import { activeMode, endMode, ModeError, MODE_RULES, startMode } from "./domain/modes.js";
 import { StatusError } from "./domain/status.js";
 import { addDays, localDate } from "./domain/time.js";
@@ -345,6 +346,7 @@ export function createApp(deps: AppDeps) {
       listSlug: z.string().max(60).optional(),
       capturedAt: z.string().optional(),
       here: Here,
+      bedtime: z.literal("1").optional(),
     }).parse(req.body);
     const [seen] = await db.query(`select 1 from captures where client_id = $1`, [body.clientId]);
     if (!seen) await limit("captures");
@@ -354,7 +356,7 @@ export function createApp(deps: AppDeps) {
     const result = await processCapture(
       { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), photos: { store: deps.photos ?? null, userId: me().id } },
       {
-        ...body,
+        ...body, bedtime: !!body.bedtime,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
         images: images.map((f) => ({ data: f.buffer, mimeType: f.mimetype })),
       },
@@ -469,6 +471,15 @@ export function createApp(deps: AppDeps) {
   r.post("/items", h(async (req, res) => {
     const b = ItemBody.parse(req.body);
     res.status(201).json(await createItem(db, { ...b, source: "app" }));
+  }));
+
+  /** A moment written in the Journal. The phone picks the id, so a resend is the same moment. */
+  r.post("/moments", h(async (req, res) => {
+    const b = z.object({ id: z.string().uuid(), text: z.string().trim().max(5000), photo: z.boolean().optional(), pillar: Pillar.nullish(), at: z.string().datetime({ offset: true }).nullish() })
+      .refine((m) => m.text || m.photo, "A moment needs words or a photo").parse(req.body);
+    const item = await addMoment(db, b);
+    if (!item) { res.status(404).json({ error: "That moment was deleted" }); return; }
+    res.status(201).json(item);
   }));
 
   r.get("/items/:id", h(async (req, res) => {
@@ -959,7 +970,12 @@ export function createApp(deps: AppDeps) {
   comebackRoutes(r, h, { db, today, tz, now });
   rhythmRoutes(r, h, { db, tz, now });
   placeRoutes(r, h, { db, finder: deps.maps ?? null, today, tz, now, limit: mapLimit });
-  closeRoutes(r, h, { db, today, timeZone: tz, now });
+  closeRoutes(r, h, {
+    db, today, timeZone: tz, now,
+    journal: () => ({ db, journaler: deps.journaler, transcriber: deps.transcriber, timeZone: tz(), now: deps.now }),
+    // At the limit the day still closes, with a review by code.
+    allowAi: () => limit("journal").then(() => true, (e) => { if (e instanceof LimitError) return false; throw e; }),
+  });
   yearRoutes(r, h, { db, coach: deps.yearCoach ?? null, today, timeZone: tz, now, limit: () => limit("captures"), pictures: deps.stockPictures ?? undefined });
   itemPhotoRoutes(r, h, { db, photos: deps.photos ?? null, userId: () => me().id });
   boardRoutes(r, h, { db, photos: deps.photos ?? null, coach: deps.boardCoach ?? null, today, userId: () => me().id, limit: () => limit("captures") });

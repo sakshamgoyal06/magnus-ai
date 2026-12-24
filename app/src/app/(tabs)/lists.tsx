@@ -17,9 +17,9 @@ import { LISTS, type Item, type ListTemplate } from "../../lib/types";
 const tile = { width: "48%", flexGrow: 1, borderRadius: radius, padding: 14, minHeight: 128, justifyContent: "space-between", gap: 10 } as const;
 
 type Summary = Awaited<ReturnType<typeof api.lists>>;
-/** Things you keep that aren't lists: who's who, moments from chat, journal entries, and notes. */
-const KEPT: [IconName, string, "/mind" | "/people" | "/moments" | "/journal" | "/kind/notes"][] = [
-  ["brain", "On my mind", "/mind"], ["users", "People", "/people"], ["flower", "Moments", "/moments"], ["notebook", "Journal", "/journal"], ["note", "Notes", "/kind/notes"],
+/** Things you keep that aren't lists: who's who, moments from chat, and notes. */
+const KEPT: [IconName, string, "/mind" | "/people" | "/moments" | "/kind/notes"][] = [
+  ["brain", "On my mind", "/mind"], ["users", "People", "/people"], ["flower", "Moments", "/moments"], ["note", "Notes", "/kind/notes"],
 ];
 const TEMPLATES: [ListTemplate, string, IconName][] = [
   ["media", "Things to watch, read or hear", "play"], ["place", "Places to go", "map-pin"], ["shopping", "Things to buy", "shopping-cart"],

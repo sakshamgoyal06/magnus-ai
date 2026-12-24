@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Journaler } from "./ai/journal.js";
 import { scopedDb, type Db } from "./db/db.js";
 import { REVIEW_FROM_HOUR, REVIEW_UNTIL_HOUR, reviewDue, runGoalReview, type Reviewer } from "./domain/goalReview.js";
-import { weeklyReflection } from "./domain/journal.js";
+import { retryUnread, weeklyReflection } from "./domain/journal.js";
 import { nightlySweep, rollOver } from "./domain/comebacks.js";
 import { runResumeTriggers } from "./domain/resume.js";
 import { checkGmail, checkNewSpends } from "./domain/moneyAlerts.js";
@@ -56,6 +56,9 @@ export async function runUserJobs(root: Db, u: { id: string; time_zone: string; 
   const weekday = new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short" }).format(now);
   // Sunday evening (after 18:00 their time), once: a short note on the week's journal.
   if (weekday === "Sun" && hour >= 18 && (await claim("journal_weekly"))) await weeklyReflection(db, deps.journaler, today);
+
+  // Journal entries Claude couldn't read at the time, hourly, a few at a go.
+  if (await claim(`journal_unread_${hour}`)) await retryUnread({ db, journaler: deps.journaler, transcriber: null, timeZone: tz, now: () => now });
 
   // Goal check every few days, in the day (9:00–21:00 their time). Claimed per day, so a failed
   // model call isn't retried every 10 minutes; it tries again tomorrow.

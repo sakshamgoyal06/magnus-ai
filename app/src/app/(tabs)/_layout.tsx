@@ -12,9 +12,8 @@ import { OfflineBanner } from "../../components/OfflineBanner";
 import { font, useTheme } from "../../lib/theme";
 
 /**
- * Today · Chat · Lists, with the capture bar on top of the tab bar. Journal and Week are still routes
- * (widgets and old links open them) but not tabs: journal entries live under Lists, the week under
- * Today's Coming up.
+ * Today · Chat · Journal · Lists, with the capture bar on top of the tab bar. Week is still a route
+ * (widgets and old links open it) but not a tab: it lives under Today's Coming up.
  */
 /** Reachable by link but not shown on the tab bar. */
 const OFF_BAR = { tabBarButton: () => null, tabBarItemStyle: { display: "none" as const } };
@@ -84,9 +83,9 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="today" options={{ title: "Today", tabBarIcon: icon("sun") }} />
       <Tabs.Screen name="chat" options={{ title: "Chat", tabBarIcon: icon("chat-circle") }} />
+      <Tabs.Screen name="journal" options={{ title: "Journal", tabBarIcon: icon("notebook") }} />
       <Tabs.Screen name="lists" options={{ title: "Lists", tabBarIcon: icon("cards-three") }} />
       {/* Not `href: null`: expo-router 58 sends you to the first tab when a screen hidden that way is opened. */}
-      <Tabs.Screen name="journal" options={{ title: "Journal", ...OFF_BAR }} />
       <Tabs.Screen name="week" options={{ title: "Week", ...OFF_BAR }} />
     </Tabs>
   );

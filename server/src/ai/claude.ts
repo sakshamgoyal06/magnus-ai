@@ -495,6 +495,14 @@ export const COACH_QUICK = `They've given you two or three things at once. Close
 - Ask at most two simple questions, one short line each, only where the answer changes a date or the order ("When's the trip?"). If nothing would change, ask nothing.
 - When they answer, move the item with update_item reschedule (due_on) instead of saving it again.`;
 
+/** The brain dump at the end of the day: everything gets put somewhere, and nothing is asked of a tired person. */
+export const COACH_BED = `They're emptying their head before sleep, while closing the day. Take it all off them:
+- Save every separate thing now, whatever the number: to-dos, reminders, ideas, things to buy, notes. Sharp title, their own words in original_text. Merge lines that are one job.
+- Nothing lands tonight. If they gave no day, pick a sensible one from tomorrow on, and set when_guessed true; something with no real day can wait without one.
+- A worry or a feeling with nothing to do about it is a journal_candidate, not a to-do.
+- Ask no questions, make no plan, and don't mention how much is already open.
+- Reply in one or two short, calm sentences in their language: it's held, and the one thing tomorrow starts with, if there is one.`;
+
 export const COACH_CONTINUE = `You are coaching them through a task dump: their dump and your questions are in the last few turns. This message is most likely their answers.
 - If an answer that matters is still missing, briefly thank them, then ask only what's left as a short numbered list. Save nothing yet.
 - Once you know enough (or they say go, skip, "just save them", or answer most of it), give the final plan and save it, in this shape:
@@ -591,6 +599,7 @@ export class ClaudeBrain implements Brain {
         { type: "text", text: context },
         ...(input.coach === "start" ? [{ type: "text" as const, text: coachStart(!!input.calm) }]
           : input.coach === "continue" ? [{ type: "text" as const, text: COACH_CONTINUE }]
+          : input.coach === "bed" ? [{ type: "text" as const, text: COACH_BED }]
           : input.coach === "quick" ? [{ type: "text" as const, text: COACH_QUICK }] : []),
         ...(input.coach === "start" || input.coach === "continue" ? [{ type: "text" as const, text: describePlate(input.plate ?? []) }] : []),
         ...(input.load ? [{ type: "text" as const, text: describeLoad(input.load) }] : []),

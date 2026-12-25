@@ -131,8 +131,9 @@ export async function cancelFocusBell() {
   await Notifications.cancelScheduledNotificationAsync("focus:bell").catch(() => {});
 }
 
-export async function notifyNow(title: string, body: string, url?: string) {
-  await Notifications.scheduleNotificationAsync({ content: { title, body, data: url ? { url } : {} }, trigger: null });
+/** `id` names what it's about: showing the same one again replaces it instead of adding a second. */
+export async function notifyNow(title: string, body: string, url?: string, id?: string) {
+  await Notifications.scheduleNotificationAsync({ ...(id ? { identifier: id } : {}), content: { title, body, data: url ? { url } : {} }, trigger: null });
 }
 
 /** Phones set up before the Sunday sweep (old Sunday review, or no sweep yet): reschedule once. */

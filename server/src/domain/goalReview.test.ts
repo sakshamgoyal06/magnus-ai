@@ -9,6 +9,7 @@ import { chatContext, describeContext } from "./chatContext.js";
 import { saveSeason, upsertGoal } from "./goals.js";
 import { createItem } from "./items.js";
 import { nextReflection } from "./journal.js";
+import { createRoutine } from "./routines.js";
 import {
   findGaps, gatherReview, latestReview, markReviewSeen, reviewDue, runGoalReview, unseenReviews,
   type ReviewInput, type ReviewOutput, type Reviewer,
@@ -65,6 +66,43 @@ describe("goal check", () => {
     const input = await gatherReview(db, { today: "2026-12-04", timeZone: tz, windowDays: 3 });
     expect(input.nonNegotiables[0].seen).toBeGreaterThan(0);
     expect(findGaps(input).join("\n")).not.toMatch(/Gym/);
+  });
+
+  it("sees habit ticks, book progress and training, and doesn't call that nothing", async () => {
+    const read = await upsertGoal(db, { pillar: "wisdom", title: "Read 12 books" });
+    const fit = await upsertGoal(db, { pillar: "health", title: "Get fit" });
+    const ctx = { tz, now: new Date("2026-12-01T04:00:00Z") };
+    const habit = await createRoutine(db, { title: "Read a page", pillar: "wisdom", goalId: read.id, at: "21:00" }, ctx);
+    await db.query(`insert into routine_log (routine_id, day, state) values ($1, '2026-12-02', 'done'), ($1, '2026-12-03', 'skipped'), ($1, '2026-11-20', 'done')`, [habit.id]);
+    await db.query(`insert into items (type, list, title, pillar, status, progress) values ('list_item', 'read', 'A Long Book', 'wisdom', 'doing', '{"current": 10}'::jsonb)`);
+    await db.query(`insert into health_summaries (summary, fetched_at) values ($1::jsonb, now())`, [JSON.stringify({
+      version: 1, today: "2026-12-04", targets: { steps: 8000 },
+      days: [{ date: "2026-12-02", workouts: [{ title: "Pull", durationMin: 39 }] }, { date: "2026-12-03", readings: { steps: 9000 } }, { date: "2026-11-30", workouts: [{ title: "Old" }] }],
+    })]);
+    await db.query(`update items set created_at = '2026-11-01', completed_at = null`);
+
+    const input = await gatherReview(db, { today: "2026-12-04", timeZone: tz, windowDays: 3 });
+    expect(input.habits).toMatchObject([{ goal_id: read.id, repeats: "every day", done: ["2026-12-02"], skipped: ["2026-12-03"] }]);
+    expect(input.lists).toMatchObject([{ title: "A Long Book", progress: "at 10" }]);
+    expect(input.healthActiveDays).toBe(2);
+    expect(input.flags.join("\n")).not.toMatch(/Nothing was planned/);
+    expect(findGaps({ ...input, habits: [], healthActiveDays: 0 }).filter((f) => f.startsWith("Nothing was planned")).length).toBe(2);
+
+    const text = describeReviewInput(input);
+    expect(text).toContain('for goal "Read 12 books"');
+    expect(text).toContain("done 2026-12-02; let go 2026-12-03");
+    expect(text).toContain("read: A Long Book, doing, at 10");
+    expect(text).toContain('trained "Pull" 39 min');
+    expect(input.goals.map((g) => g.id)).toContain(fit.id);
+  });
+
+  it("covers the full days since the last check, and keeps the end of a long message", async () => {
+    await setup();
+    const long = `${"a good day at work. ".repeat(20)}and I read 10 pages`;
+    await db.query(`insert into captures (client_id, kind, text, status, captured_at) values ('c1', 'text', $1, 'processed', '2026-12-01T10:00:00+05:30'), ('c2', 'text', 'too old', 'processed', '2026-11-30T23:00:00+05:30')`, [long]);
+    const input = await gatherReview(db, { today: "2026-12-04", timeZone: tz, windowDays: 3 });
+    expect(input.said).toHaveLength(1);
+    expect(input.said[0]).toMatch(/read 10 pages$/);
   });
 
   it("stores the review, drops made-up goal ids, and shows it on Today", async () => {

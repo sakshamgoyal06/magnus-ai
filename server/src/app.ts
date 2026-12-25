@@ -28,6 +28,7 @@ import { processCapture, rateCapture, undoCapture } from "./domain/captures.js";
 import { listProfile, PROFILE_TOPICS, saveProfile } from "./domain/profile.js";
 import { latestReview, markReviewSeen, runGoalReview, unseenReviews, type Reviewer } from "./domain/goalReview.js";
 import { closeGoal, currentSeason, goalGap, listGoals, saveSeason, setFocus, upsertGoal } from "./domain/goals.js";
+import { handOut } from "./domain/handOut.js";
 import {
   createEntry, deleteAllJournal, deleteEntry, editEntry, exportJournal, getEntry, getThread, listEntries, listThreads,
   mergeThreads, nextReflection, patterns, reactReflection, renameThread, reopenThread, solveThread, ThreadError,
@@ -171,6 +172,8 @@ export function createApp(deps: AppDeps) {
   };
   const tz = () => scope.getStore()?.user.timeZone ?? deps.timeZone;
   const now = () => deps.now?.() ?? new Date();
+  // One notification per goal check or alert, even when the app asks twice as it opens.
+  const freshOnly = handOut();
   const today = () => localDate(now(), tz());
   const googleFor = (d: Db) => deps.google?.withDb(d) ?? null;
   /** Apps from 0.4.0 send x-lifeos-features: organize (own lists, people, new kinds); older ones get the starter lists only. */
@@ -627,7 +630,7 @@ export function createApp(deps: AppDeps) {
   // into Chat (and a notification), marks them seen, and can ask for one now.
   r.get("/goal-reviews", h(async (_req, res) => {
     const [unseen, latest] = await Promise.all([unseenReviews(db), latestReview(db)]);
-    res.json({ unseen, latest, everyDays: deps.reviewEveryDays ?? 0 });
+    res.json({ unseen: freshOnly(unseen), latest, everyDays: deps.reviewEveryDays ?? 0 });
   }));
   r.post("/goal-reviews/:id/seen", h(async (req, res) => { res.json({ ok: await markReviewSeen(db, String(req.params.id)) }); }));
   r.post("/goal-reviews/run", h(async (_req, res) => {
@@ -1052,7 +1055,7 @@ export function createApp(deps: AppDeps) {
     res.json(await claudeSort(own, g, deps.mail, { today: today() }));
   }));
   // Alerts the phone shows as notifications: big or unusual spends, Gmail needing a reconnect.
-  r.get("/money/alerts", h(async (_req, res) => { res.json({ alerts: await unseenAlerts(db) }); }));
+  r.get("/money/alerts", h(async (_req, res) => { res.json({ alerts: freshOnly(await unseenAlerts(db)) }); }));
   r.post("/money/alerts/:id/seen", h(async (req, res) => {
     await markAlertSeen(db, z.string().uuid().parse(req.params.id));
     res.json({ ok: true });

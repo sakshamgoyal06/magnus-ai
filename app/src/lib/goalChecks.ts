@@ -8,6 +8,10 @@ import { syncEvening } from "./day";
 import { notifyNow } from "./notify";
 import { refreshItems } from "./sync";
 import { loadConnection } from "./settings";
+import { sharedLoads } from "./sharedLoad";
+
+/** Opening the app asks from two places at once (start and "active"): one pull at a time, shared, so nothing notifies twice. */
+const pull = sharedLoads();
 
 /**
  * Goal checks: every few days the server has Magnus hold the goals up against what actually
@@ -29,13 +33,15 @@ export function showInChat(c: GoalCheck) {
 }
 
 /** Pull unseen goal checks into Chat, notify, and mark them seen. Quiet on any failure. */
-export async function pullGoalChecks(opts: { notify: boolean }) {
+export const pullGoalChecks = (opts: { notify: boolean }) => pull("goal-checks", () => doPullGoalChecks(opts), false);
+
+async function doPullGoalChecks(opts: { notify: boolean }) {
   if (!getConnection()) setConnection(await loadConnection());
   if (!getConnection()) return;
   const { unseen } = await goalChecksApi.list();
   for (const c of unseen) {
     showInChat(c);
-    if (opts.notify) await notifyNow("Magnus: goal check", c.review?.headline ?? "How the last few days line up with your goals.", "lifeos://chat").catch(() => {});
+    if (opts.notify) await notifyNow("Magnus: goal check", c.review?.headline ?? "How the last few days line up with your goals.", "lifeos://chat", `goal-check:${c.id}`).catch(() => {});
     await goalChecksApi.seen(c.id).catch(() => {});
   }
   if (unseen.length) emit("chat");
@@ -45,12 +51,14 @@ export async function pullGoalChecks(opts: { notify: boolean }) {
  * Money alerts from the server (a big or unusual spend just read from Gmail, Gmail needing a reconnect):
  * shown as notifications once, then marked seen. Quiet on any failure.
  */
-export async function pullMoneyAlerts() {
+export const pullMoneyAlerts = () => pull("money-alerts", doPullMoneyAlerts, false);
+
+async function doPullMoneyAlerts() {
   if (!getConnection()) setConnection(await loadConnection());
   if (!getConnection()) return;
   const { alerts } = await request<{ alerts: { id: string; title: string; body: string | null; url: string | null }[] }>("/v1/money/alerts");
   for (const a of alerts) {
-    await notifyNow(a.title, a.body ?? "", a.url ?? "lifeos://spends").catch(() => {});
+    await notifyNow(a.title, a.body ?? "", a.url ?? "lifeos://spends", `money-alert:${a.id}`).catch(() => {});
     await request(`/v1/money/alerts/${a.id}/seen`, { method: "POST" }).catch(() => {});
   }
   if (alerts.length) emit("spends");

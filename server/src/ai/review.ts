@@ -81,6 +81,14 @@ Look for things like:
 - What they say in chat or the journal contradicting the plan ("I'll start applying Monday" with nothing since), or a worry thread that matches a goal with no action.
 - Overdue tasks piling up against a goal.
 
+What counts as movement:
+- A ticked habit, a workout or steps from the health app, a book or series further along, focus minutes, a done task, or their own words in the journal or chat ("read 10 pages") all count, each on its own. Check every one of these before you say a goal had no movement. If any is there, say what they did first, then what is still missing.
+- No focus timer or no tick only means it wasn't logged. If their words say they did it, they did it.
+- Effort and result are different. Training with a flat weight is effort without the result yet, not "no movement".
+- A habit's days are listed only from the day it was added ("tracked since"). Say nothing about ticks before that.
+- Today has only just begun. Never count something as missed today, and don't call a habit's next reminder its only planned time: it repeats.
+- Don't guess what a title means. "Series" is usually something to watch, not a book. If it isn't clear, leave it out.
+
 Rules:
 - Cover every flag in the "gaps found by code" list; they are certain. Add other findings only when the data shows them. Never invent facts.
 - Be specific: name the goal, the day, the task, their words. No generic advice, no lectures, no therapy language. Warm and direct, like a friend who has their back.
@@ -134,7 +142,7 @@ export class RoutedReviewer implements Reviewer {
 
 /** The facts as plain sections for the model. */
 export function describeReviewInput(r: ReviewInput): string {
-  const out: string[] = [`Today is ${r.today}. This check covers the last ${r.windowDays} days.`];
+  const out: string[] = [`Today is ${r.today}. This check covers the last ${r.windowDays} days and today so far.`];
   if (r.name) out.push(`Their name: ${r.name}.`);
   if (r.activeMode) out.push(`Life mode on: ${r.activeMode}.`);
   if (r.profile) out.push("", r.profile);
@@ -154,6 +162,18 @@ export function describeReviewInput(r: ReviewInput): string {
   for (const [p, a] of Object.entries(r.activity)) {
     out.push(`- ${p}: created ${a.created}, done ${a.done}, focus ${a.focusMinutes} min${a.moments.length ? `, moments: ${a.moments.join(" / ")}` : ""}`);
   }
+  if (r.habits.length) {
+    out.push("", "Habits (they repeat; days ticked or let go this window):", ...r.habits.map((h) => {
+      const goal = r.goals.find((g) => g.id === h.goal_id);
+      return `- ${h.title} (${h.repeats} at ${h.time}${goal ? `, for goal "${goal.title}"` : h.pillar ? `, ${h.pillar}` : ""}, tracked since ${h.since}): ` +
+        `done ${h.done.length ? h.done.join(", ") : "none ticked"}${h.skipped.length ? `; let go ${h.skipped.join(", ")}` : ""}`;
+    }));
+  }
+  if (r.lists.length) {
+    out.push("", "On the go or finished this window (books, series and so on):",
+      ...r.lists.map((l) => `- ${l.list}: ${l.title}, ${l.status}${l.progress ? `, ${l.progress}` : ""} (last updated ${l.touched})`));
+  }
+  if (r.health) out.push("", r.health);
   if (r.schedule.length) out.push("", "Schedule (this window and next 7 days):", ...r.schedule.map((s) => `- ${s.when} · ${s.type} · ${s.title}${s.pillar ? ` (${s.pillar})` : ""}`));
   if (r.overdue.length) out.push("", "Overdue:", ...r.overdue.map((o) => `- ${o.title} (due ${o.due_date}${o.pillar ? `, ${o.pillar}` : ""})`));
   if (r.threads.length) out.push("", "On their mind (journal threads):", ...r.threads.map((t) => `- ${t.title} (${t.kind}, ${t.status}, ${t.days} days)`));

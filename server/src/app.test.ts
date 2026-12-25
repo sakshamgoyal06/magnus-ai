@@ -53,6 +53,12 @@ describe("API", () => {
     expect(res.status).toBe(401);
   });
 
+  it("hands a goal check to one request only, so the phone notifies once", async () => {
+    await db.query(`insert into goal_reviews (run_on, text, review) values ('2026-12-03', 'x', '{"headline":"x"}'::jsonb)`);
+    const both = await Promise.all([call("/v1/goal-reviews"), call("/v1/goal-reviews")]);
+    expect(both.map((r) => r.body.unseen.length).sort()).toEqual([0, 1]);
+  });
+
   it("refuses to run against the health app's database", () => {
     expect(() => assertNotHealthDatabase("postgres://x@db.uktsxijrewbqjcjnrfdv.supabase.co/postgres")).toThrow(/health app/);
   });

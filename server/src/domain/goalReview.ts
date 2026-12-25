@@ -1,5 +1,6 @@
 import type { Db } from "../db/db.js";
 import { recordUsage } from "./usage.js";
+import { describeHealth, readHealthSummary, type HealthSummary } from "./health.js";
 import { activeMode, MODE_RULES } from "./modes.js";
 import { describeProfile, listProfile } from "./profile.js";
 import { addDays, daysBetween, localDate } from "./time.js";
@@ -11,6 +12,9 @@ import type { Pillar } from "./types.js";
  * their schedule, focus time, journal, moments and chat. He says what isn't lining up with the
  * goals, and for a goal with no next step he suggests a few or asks for one.
  *
+ * What counts as movement is wider than tasks: ticks on a goal's habit (routine_log), what they are
+ * reading or watching and how far they got, and training and weight from the health app.
+ *
  * Code gathers the facts and flags the obvious gaps (a goal with no next step, a non-negotiable
  * nobody tracks, a pillar with no activity); the model only reads them and writes the message.
  */
@@ -21,6 +25,9 @@ export const REVIEW_FROM_HOUR = 9;
 export const REVIEW_UNTIL_HOUR = 21;
 
 const ACTIONABLE = ["todo", "reminder", "event", "follow_up", "waiting_on"];
+
+/** A repeating routine and the days it was ticked or let go in the window. */
+export interface HabitFacts { goal_id: string | null; pillar: string | null; title: string; repeats: string; time: string; since: string; done: string[]; skipped: string[] }
 
 export interface GoalFacts {
   id: string; pillar: Pillar; title: string; status: string;
@@ -45,6 +52,12 @@ export interface ReviewInput {
   goals: GoalFacts[];
   activity: Record<Pillar, PillarActivity>;
   /** Events and reminders: the last window and the next 7 days. */
+  habits: HabitFacts[];
+  /** Books, series and the like they're part-way through, or finished in the window. */
+  lists: { list: string; title: string; status: string; progress: string | null; touched: string }[];
+  /** The health app's last days as plain lines, and the window's days they trained on or walked their step target. */
+  health: string | null;
+  healthActiveDays: number;
   schedule: { when: string; type: string; title: string; pillar: string | null }[];
   overdue: { title: string; due_date: string; pillar: string | null }[];
   journal: { day: string; mood: number | null; summary: string }[];
@@ -77,9 +90,56 @@ function keywords(title: string): string[] {
   return [...new Set(title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !stop.has(w) && !/^\d+x?$/.test(w)))];
 }
 
+/** Their own words, long enough to keep a whole day's entry: what they did is often in its last lines. */
+const SAID_MAX = 900;
+
+/** Routines with a tick box, and what happened to them since `from`. The tick lives in routine_log; the item itself forgets it when it moves on. */
+async function readHabits(db: Db, from: string, timeZone: string): Promise<HabitFacts[]> {
+  const rows = await db.query<{ id: string; goal_id: string | null; pillar: string | null; title: string; days: string[]; time: string; since: string }>(
+    `select id, goal_id, pillar, title, days, time, (created_at at time zone $1)::date::text as since from routines
+     where status = 'active' and kind = 'routine' order by goal_id nulls last, time limit 25`,
+    [timeZone],
+  );
+  const log = await db.query<{ routine_id: string; day: string; state: string }>(
+    `select routine_id, day::text, state from routine_log where day >= $1::date order by day`, [from],
+  );
+  return rows.map(({ id, days, ...r }) => {
+    const mine = log.filter((l) => l.routine_id === id);
+    return {
+      ...r, title: clip(r.title, 120), repeats: days.length === 7 ? "every day" : days.join("/"),
+      done: mine.filter((l) => l.state === "done").map((l) => l.day), skipped: mine.filter((l) => l.state === "skipped").map((l) => l.day),
+    };
+  });
+}
+
+/** What they're part-way through on their lists (a book on page 40), or finished since `from`. */
+async function readLists(db: Db, from: string, timeZone: string): Promise<ReviewInput["lists"]> {
+  const rows = await db.query<{ list: string; title: string; status: string; progress: Record<string, unknown> | null; touched: string }>(
+    `select list, title, status, progress, (updated_at at time zone $2)::date::text as touched from items
+     where deleted_at is null and type = 'list_item' and list is not null
+       and (status = 'doing' or (status = 'done' and (completed_at at time zone $2)::date >= $1::date))
+     order by updated_at desc limit 12`,
+    [from, timeZone],
+  );
+  return rows.map((r) => {
+    const { current, total, unit, stage } = r.progress ?? {};
+    const at = current != null ? `at ${current}${total != null ? ` of ${total}` : ""}${typeof unit === "string" ? ` ${unit}` : ""}` : null;
+    return { ...r, title: clip(r.title, 120), progress: [at, typeof stage === "string" ? stage : null].filter(Boolean).join(", ") || null };
+  });
+}
+
+/** Days since `from` with a workout, an activity or their step target met. */
+function activeHealthDays(s: HealthSummary | null, from: string): number {
+  const target = s?.targets?.steps;
+  return (s?.days ?? []).filter((d) => d.date >= from
+    && (!!d.workouts?.length || !!d.activities?.length || (!!target && (d.readings?.steps ?? 0) >= target))).length;
+}
+
 export async function gatherReview(db: Db, opts: { today: string; timeZone: string; windowDays: number }): Promise<ReviewInput> {
   const { today, timeZone } = opts;
-  const from = addDays(today, -(opts.windowDays - 1));
+  // The check runs in the morning, so today has barely begun: the window is the full days before it,
+  // plus today so far. (Counting today as one of them left the last check's own day in no check at all.)
+  const from = addDays(today, -opts.windowDays);
 
   const goalsRows = await db.query<{ id: string; pillar: Pillar; title: string; status: string; why: string | null; measure: string | null; due_date: string | null }>(
     `select id, pillar, title, status, why, measure, due_date::text from goals where status in ('focus','waiting')
@@ -101,25 +161,30 @@ export async function gatherReview(db: Db, opts: { today: string; timeZone: stri
   const activity = Object.fromEntries(PILLARS.map((p) => [p, { created: 0, done: 0, focusMinutes: 0, moments: [] as string[] }])) as Record<Pillar, PillarActivity>;
   const counts = await db.query<{ pillar: Pillar; created: number; done: number }>(
     `select pillar,
-       count(*) filter (where created_at::date >= $1::date and type <> 'moment')::int as created,
-       count(*) filter (where completed_at::date >= $1::date)::int as done
+       count(*) filter (where (created_at at time zone $2)::date >= $1::date and type <> 'moment')::int as created,
+       count(*) filter (where (completed_at at time zone $2)::date >= $1::date)::int as done
      from items where deleted_at is null and pillar is not null group by pillar`,
-    [from],
+    [from, timeZone],
   );
   for (const c of counts) Object.assign(activity[c.pillar], { created: c.created, done: c.done });
   const focus = await db.query<{ pillar: Pillar; minutes: number }>(
     `select coalesce(f.pillar, i.pillar) as pillar, round(sum(f.actual_minutes))::int as minutes
      from focus_sessions f left join items i on i.id = f.item_id
-     where f.kind = 'focus' and f.started_at::date >= $1::date and coalesce(f.pillar, i.pillar) is not null group by 1`,
-    [from],
+     where f.kind = 'focus' and (f.started_at at time zone $2)::date >= $1::date and coalesce(f.pillar, i.pillar) is not null group by 1`,
+    [from, timeZone],
   );
   for (const f of focus) activity[f.pillar].focusMinutes = f.minutes;
   const moments = await db.query<{ pillar: Pillar; title: string }>(
     `select pillar, title from items where deleted_at is null and type = 'moment' and pillar is not null
-       and created_at::date >= $1::date order by created_at desc limit 40`,
-    [from],
+       and (created_at at time zone $2)::date >= $1::date order by created_at desc limit 40`,
+    [from, timeZone],
   );
   for (const m of moments) if (activity[m.pillar].moments.length < 5) activity[m.pillar].moments.push(clip(m.title, 120));
+
+  const habits = await readHabits(db, from, timeZone);
+  const lists = await readLists(db, from, timeZone);
+  const h = await readHealthSummary(db);
+  const health = h ? describeHealth(h.summary, h.fetchedAt) : null;
 
   const sched = await db.query<{ at: string; type: string; title: string; pillar: string | null }>(
     `select coalesce(event_start, remind_at) as at, type, title, pillar from items
@@ -140,11 +205,11 @@ export async function gatherReview(db: Db, opts: { today: string; timeZone: stri
   )).map((o) => ({ ...o, title: clip(o.title, 120) }));
 
   const journal = (await db.query<{ day: string; mood: number | null; summary: string }>(
-    `select entry_date::text as day, mood, coalesce(summary, left(coalesce(original_text, transcript), 240)) as summary
+    `select entry_date::text as day, mood, coalesce(original_text, transcript, summary) as summary
      from journal_entries where entry_date >= $1::date and kind <> 'mood' and coalesce(summary, original_text, transcript) is not null
      order by captured_at limit 15`,
     [from],
-  )).map((j) => ({ ...j, summary: clip(j.summary, 240) }));
+  )).map((j) => ({ ...j, summary: clip(j.summary, SAID_MAX) }));
   const threads = await db.query<{ title: string; kind: string; status: string; days: number }>(
     `select title, kind, status, ($1::date - first_seen)::int as days from journal_threads
      where merged_into is null and status <> 'solved' order by last_seen desc limit 8`,
@@ -153,10 +218,10 @@ export async function gatherReview(db: Db, opts: { today: string; timeZone: stri
 
   const caps = await db.query<{ text: string | null; transcript: string | null }>(
     `select text, transcript from captures where status = 'processed' and undone_at is null
-       and captured_at::date >= $1::date order by captured_at desc limit 25`,
-    [from],
+       and (captured_at at time zone $2)::date >= $1::date order by captured_at desc limit 25`,
+    [from, timeZone],
   );
-  const said = caps.reverse().map((c) => clip([c.text, c.transcript].filter(Boolean).join(" "), 300)).filter(Boolean);
+  const said = caps.reverse().map((c) => clip([c.text, c.transcript].filter(Boolean).join(" "), SAID_MAX)).filter(Boolean);
 
   const [season] = await db.query<{ north_star: string | null; non_negotiables: { title: string; when: string; pillar?: string }[]; day: Record<string, string> }>(
     `select north_star, non_negotiables, day from seasons order by created_at desc limit 1`,
@@ -180,6 +245,7 @@ export async function gatherReview(db: Db, opts: { today: string; timeZone: stri
   const input: ReviewInput = {
     today, windowDays: opts.windowDays, name: me?.name ?? null, northStar: season?.north_star ?? null,
     profile: describeProfile(await listProfile(db)), day: season?.day ?? null, nonNegotiables, goals, activity,
+    habits, lists, health, healthActiveDays: activeHealthDays(h?.summary ?? null, from),
     schedule, overdue, journal, threads, said, activeMode: mode ? `${MODE_RULES[mode.kind].label} until ${mode.ends_on}` : null,
     lastReview: last ? { run_on: last.run_on, headline: last.review.headline } : null, flags: [],
   };
@@ -188,7 +254,7 @@ export async function gatherReview(db: Db, opts: { today: string; timeZone: stri
 }
 
 /** The gaps code can see for certain. */
-export function findGaps(r: Pick<ReviewInput, "goals" | "nonNegotiables" | "activity" | "windowDays" | "overdue">): string[] {
+export function findGaps(r: Pick<ReviewInput, "goals" | "nonNegotiables" | "activity" | "windowDays" | "overdue" | "habits" | "healthActiveDays">): string[] {
   const flags: string[] = [];
   for (const g of r.goals) {
     if (!g.steps.length) {
@@ -202,7 +268,9 @@ export function findGaps(r: Pick<ReviewInput, "goals" | "nonNegotiables" | "acti
   const goalPillars = new Set(r.goals.map((g) => g.pillar));
   for (const p of goalPillars) {
     const a = r.activity[p];
-    if (a && !a.created && !a.done && !a.focusMinutes) flags.push(`Nothing was planned, done or focused on for ${p} in the last ${r.windowDays} days, though there is a ${p} goal.`);
+    const ticked = r.habits.some((h) => h.done.length && (h.pillar === p || r.goals.some((g) => g.id === h.goal_id && g.pillar === p)));
+    const moved = ticked || (p === "health" && r.healthActiveDays > 0);
+    if (a && !a.created && !a.done && !a.focusMinutes && !moved) flags.push(`Nothing was planned, done or focused on for ${p} in the last ${r.windowDays} days, though there is a ${p} goal.`);
   }
   if (r.overdue.length >= 3) flags.push(`${r.overdue.length} tasks are overdue.`);
   return flags;

@@ -1,9 +1,11 @@
+import { File } from "expo-file-system";
 import * as Notifications from "expo-notifications";
 import { ApiError, isLimited, isOffline, request } from "./api";
 import { emit } from "./bus";
 import { enqueue, getKv, setKv } from "./db";
 import { closingDay, DEFAULT_NUDGE, nudgeText, nudgeTimes, type DayDigest, type EveningNudge } from "./evening";
 import { keepUnsent, refreshJournal, type Recall } from "./journal";
+import { addMoment } from "./moments";
 import { CAT_EVENING, CH } from "./notify";
 import type { SpendCategory } from "./spends";
 import { capture, newId } from "./sync";
@@ -48,12 +50,22 @@ export interface CloseDraft {
   text: string; spoken: boolean;
   /** Whatever else is in your head: goes to Magnus to file, like anything said in Chat. */
   dump: string; dumpSpoken: boolean;
+  /** Photos from today and a line about them: kept as a moment of the day. */
+  photos: string[]; caption: string;
 }
 const DRAFT = "day.draft";
 export function closeDraft(day: string): CloseDraft {
   const d = getKv<CloseDraft>(DRAFT);
-  return d?.day === day ? d : { day, clientId: newId(), mood: null, energy: null, text: "", spoken: false, dump: "", dumpSpoken: false };
+  const empty: CloseDraft = { day, clientId: newId(), mood: null, energy: null, text: "", spoken: false, dump: "", dumpSpoken: false, photos: [], caption: "" };
+  if (d?.day !== day) return empty;
+  // Android may clear a photo that waited in the draft: leave out any that are gone.
+  return { ...empty, ...d, photos: (d.photos ?? []).filter(onPhone) };
 }
+function onPhone(uri: string): boolean {
+  try { return new File(uri).exists; } catch { return false; }
+}
+/** Something written or added but not sent yet. A mood alone doesn't count. */
+export const unsent = (d: CloseDraft) => !!(d.text.trim() || d.dump.trim() || d.photos.length);
 export const saveDraft = (d: CloseDraft | null) => setKv(DRAFT, d);
 
 /** The last day closed on this phone, so its nudge stays quiet and Today says it's done. */
@@ -81,6 +93,15 @@ export async function closeDay(d: CloseDraft, calendar: string[]): Promise<Closi
   if (closing) void refreshJournal().catch(() => {});
   void scheduleEvening().catch(() => {});
   return closing;
+}
+
+/**
+ * Keep the day's photos as one moment, before closing, so Magnus's review knows about it. Waits a few seconds
+ * at most: with a slow or missing connection it goes from the outbox later.
+ */
+export async function keepPhotos(d: Pick<CloseDraft, "photos" | "caption">): Promise<void> {
+  if (!d.photos.length) return;
+  await Promise.race([addMoment({ text: d.caption, pillar: null, photos: d.photos }), new Promise((r) => setTimeout(r, 4_000))]);
 }
 
 /** Hand the brain dump to Magnus, who files all of it without asking anything back. Returns its id in Chat. */

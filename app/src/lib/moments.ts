@@ -54,5 +54,6 @@ export async function addMoment(m: { text: string; pillar: Pillar | null; photos
   for (const uri of photos) queueItemPhoto(id, uri);
   emit("items");
   await sent;
-  if (photos.length) await flush();
+  // The photos follow on their own; nothing has to wait for the uploads.
+  if (photos.length) void flush();
 }

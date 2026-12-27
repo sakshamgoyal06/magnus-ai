@@ -297,6 +297,9 @@ async function captureStream(
   }
 }
 
+/** An open thing a mode would pause, or that still comes up while it's on. */
+export interface ModePreviewItem { id: string; title: string; routine: boolean; pillar: string | null; due: string | null }
+
 export const api = {
   health: (c: Connection) => request<{ ok: boolean }>("/health", { timeoutMs: 10_000 }, c),
   status: (c?: Connection) => request<Status_>("/v1/status", { timeoutMs: 15_000 }, c ?? conn),
@@ -364,8 +367,10 @@ export const api = {
   session: (b: { clientId: string; itemId?: string | null; pillar?: string | null; kind: "focus" | "short_break" | "long_break"; startedAt: string; plannedMinutes: number; actualMinutes: number; completed: boolean }) =>
     request<unknown>("/v1/sessions", { method: "POST", json: b }),
 
-  activeMode: () => request<{ mode: Mode | null }>("/v1/modes/active"),
-  startMode: (b: { kind: ModeKind; endsOn?: string; place?: string; note?: string }) =>
+  activeMode: () => request<{ mode: Mode | null; next?: Mode | null }>("/v1/modes/active"),
+  previewMode: (q: { kind: ModeKind; startsOn: string; endsOn: string }) =>
+    request<{ pauses: ModePreviewItem[]; stays: ModePreviewItem[] }>(`/v1/modes/preview?${new URLSearchParams(q)}`),
+  startMode: (b: { kind: ModeKind; startsOn?: string; endsOn?: string; place?: string; note?: string; keep?: string[]; hold?: string[] }) =>
     request<{ mode: Mode; pausedIds: string[] }>("/v1/modes", { method: "POST", json: b }),
   endMode: (id: string) => request<unknown>(`/v1/modes/${id}/end`, { method: "POST" }),
 

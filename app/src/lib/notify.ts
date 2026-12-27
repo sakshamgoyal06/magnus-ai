@@ -1,6 +1,6 @@
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
-import { getKv } from "./db";
+import { getKv, setKv } from "./db";
 import { snoozeTime } from "./logic";
 import type { Item, Season } from "./types";
 
@@ -107,12 +107,28 @@ export async function scheduleRhythm(season: Pick<Season, "day"> | null) {
     content: { title: "Your day is ready", body: "One tap to see focus, calendar and reminders.", data: { url: "lifeos://today?brief=1" } },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: bh ?? 7, minute: bm ?? 30, channelId: CH.rhythm },
   });
-  // Sundays at 6 pm: the five-minute sweep (weekday 1 is Sunday).
-  await Notifications.scheduleNotificationAsync({
-    identifier: "rhythm:sweep",
-    content: { title: "Sunday sweep, 5 minutes", body: "Clear what's open and empty your head for the week.", data: { url: "lifeos://sweep" } },
-    trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday: 1, hour: 18, minute: 0, channelId: CH.rhythm },
-  });
+  await scheduleSweep();
+  setKv("sweep.off", false);
+}
+
+/** Sundays at 6 pm: the five-minute sweep (weekday 1 is Sunday). */
+const scheduleSweep = () => Notifications.scheduleNotificationAsync({
+  identifier: "rhythm:sweep",
+  content: { title: "Sunday sweep, 5 minutes", body: "Clear what's open and empty your head for the week.", data: { url: "lifeos://sweep" } },
+  trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday: 1, hour: 18, minute: 0, channelId: CH.rhythm },
+});
+
+/** Take the sweep off while a mode covers the coming Sunday, and put back only what this took off. */
+export async function syncSweep(on: boolean) {
+  const off = getKv<boolean>("sweep.off") === true;
+  if (on === !off) return;
+  if (on) await scheduleSweep();
+  else {
+    const all = await Notifications.getAllScheduledNotificationsAsync();
+    if (!all.some((n) => n.identifier === "rhythm:sweep")) return;
+    await Notifications.cancelScheduledNotificationAsync("rhythm:sweep");
+  }
+  setKv("sweep.off", !on);
 }
 
 export async function scheduleFocusBell(endsAt: Date, kind: "focus" | "short_break" | "long_break", title: string | null) {

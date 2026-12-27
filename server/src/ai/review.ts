@@ -144,7 +144,7 @@ export class RoutedReviewer implements Reviewer {
 export function describeReviewInput(r: ReviewInput): string {
   const out: string[] = [`Today is ${r.today}. This check covers the last ${r.windowDays} days and today so far.`];
   if (r.name) out.push(`Their name: ${r.name}.`);
-  if (r.activeMode) out.push(`Life mode on: ${r.activeMode}.`);
+  if (r.activeMode) out.push(`Life mode on during these days: ${r.activeMode}.`);
   if (r.profile) out.push("", r.profile);
   if (r.northStar) out.push("", `North star this season: ${r.northStar}`);
   if (r.day) out.push(`Their planned day: ${Object.entries(r.day).map(([k, v]) => `${k} ${v}`).join(", ")}`);

@@ -303,6 +303,7 @@ function onCaptured(u: CaptureUpload, captureId: string, transcript: string | nu
   if (items.length) cacheItems(items);
   for (const i of items) if (i.remind_at) void scheduleReminder(i);
   // A pin from chat: pull places so the map, Take me there and place reminders know it.
+  if (cards.some((c) => c.kind === "mode")) void import("./modes").then((m) => m.followMode()).catch(() => {});
   if (cards.some((c) => c.kind === "place")) void import("./places").then((p) => p.syncPlaces()).catch(() => {});
   emit("chat", "items", "today");
 }
@@ -318,6 +319,7 @@ export async function undoCapture(chatId: string, captureId: string, cards: Card
     emit("journal");
   }
   await refreshItems();
+  if (cards.some((c) => c.kind === "mode")) void import("./modes").then((m) => m.followMode()).catch(() => {});
   emit("chat", "items", "today");
 }
 

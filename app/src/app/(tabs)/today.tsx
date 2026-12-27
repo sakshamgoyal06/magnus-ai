@@ -17,6 +17,8 @@ import { useCached, useNow } from "../../lib/hooks";
 import { addDaysYmd, conflicts, dayModeCopy, doneForToday, greeting, hhmm, minutesFree, ymd } from "../../lib/logic";
 import { call } from "../../lib/sync";
 import { MODE_ICON } from "../../lib/icons/pick";
+import { followMode } from "../../lib/modes";
+import { modeLine, modeTitle } from "../../lib/modeText";
 import { font, PILLAR_LABEL, PILLARS, radius, tabular, useTheme } from "../../lib/theme";
 import type { Goal, Item, Season, Today as TodayT, Week } from "../../lib/types";
 import { cachedItems, getKv, setKv } from "../../lib/db";
@@ -159,6 +161,7 @@ export default function Today() {
     if (!data?.mode) return;
     await call({ method: "POST", path: `/v1/modes/${data.mode.id}/end` });
     void refresh();
+    void followMode();
   }
 
   return (
@@ -191,9 +194,11 @@ export default function Today() {
       ) : null}
 
       {data.mode ? (
-        <Notice icon={MODE_ICON[data.mode.kind]} title={`${data.mode.label}${data.mode.kind !== "mvd" ? ` until ${data.mode.ends_on}` : ""}`}
-          line={mvd ? `Just the non-negotiables and three things.${data.mvdStreak > 1 ? ` Day ${data.mvdStreak} of 28.` : ""}` : "Some things are paused. They come back on their own."}
+        <Notice icon={MODE_ICON[data.mode.kind]} title={modeTitle(data.mode, today)} onPress={() => router.push("/modes")}
+          line={`${modeLine(data.mode.kind, data.waiting ?? 0)}${mvd && data.mvdStreak > 1 ? ` Day ${data.mvdStreak} of 28.` : ""}`}
           right={<Button small kind="secondary" title="End" onPress={() => void endMode()} />} />
+      ) : data.nextMode && data.nextMode.starts_on <= addDaysYmd(today, 7) ? (
+        <Notice icon={MODE_ICON[data.nextMode.kind]} title={modeTitle(data.nextMode, today)} line="Starts on its own. Tap to change it." onPress={() => router.push("/modes")} />
       ) : null}
 
       {/* 2. Now and next. */}
@@ -323,7 +328,7 @@ export default function Today() {
           </Row>
         ) : null}
         <Row gap={8}>
-          <Tool icon="cloud-rain" label={data.mode ? "Change mode" : "Rough day?"} onPress={() => router.push("/modes")} />
+          <Tool icon={data.mode ? MODE_ICON[data.mode.kind] : "suitcase-rolling"} label="Modes" onPress={() => router.push("/modes")} />
           <Tool icon="brain" label="On my mind" onPress={() => router.push("/mind")} />
           {!sunday ? <Tool icon="repeat" label="Routines" onPress={() => router.push("/routines")} /> : null}
           {sunday ? <Tool icon="broom" label="Sunday sweep" lit={now.getHours() >= 17} onPress={() => router.push("/sweep")} /> : null}

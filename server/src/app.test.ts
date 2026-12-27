@@ -179,9 +179,22 @@ describe("API", () => {
     const m = await call("/v1/modes", { method: "POST", json: { kind: "away", endsOn: "2026-12-07", place: "Goa" } });
     expect(m.status).toBe(201);
     const t = await call("/v1/today");
-    expect(t.body.mode.label).toBe("Away");
+    expect(t.body.mode.label).toBe("Vacation");
     await call(`/v1/modes/${m.body.mode.id}/end`, { method: "POST" });
     expect((await call("/v1/today")).body.mode).toBeNull();
+  });
+
+  it("modes: preview and plan one for later, with a choice of what stays on", async () => {
+    const p = await call("/v1/modes/preview?kind=away&startsOn=2099-01-01&endsOn=2099-01-04");
+    expect(p.status).toBe(200);
+    expect(Array.isArray(p.body.pauses) && Array.isArray(p.body.stays)).toBe(true);
+    const m = await call("/v1/modes", { method: "POST", json: { kind: "away", startsOn: "2099-01-01", endsOn: "2099-01-04", keep: p.body.pauses.map((i: { id: string }) => i.id) } });
+    expect([m.status, m.body.pausedIds]).toEqual([201, []]);
+    const now = await call("/v1/modes/active");
+    expect([now.body.mode, now.body.next.id]).toEqual([null, m.body.mode.id]);
+    expect((await call("/v1/today")).body.nextMode.starts_on).toBe("2099-01-01");
+    await call(`/v1/modes/${m.body.mode.id}/end`, { method: "POST" });
+    expect((await call("/v1/modes/active")).body.next).toBeNull();
   });
 
   it("chat history, status, week and shutdown", async () => {

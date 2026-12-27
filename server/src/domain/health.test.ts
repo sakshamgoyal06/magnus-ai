@@ -119,7 +119,8 @@ describe("health app link", () => {
     const seen: string[] = [];
     const fetchFn: FetchFn = async (_url, init) => { seen.push(init?.headers?.authorization ?? ""); return { ok: false, status: 503, json: async () => ({}) }; };
     const u = { id: db.userId, time_zone: "Asia/Kolkata", is_owner: false };
-    const deps = { journaler: null as never, google: null, mail: null, health: { url: cfg.url, ownerToken: "mgt_owner", fetchFn } };
+    // An empty journaler: on a Sunday evening the weekly note runs too, and has nothing to call.
+    const deps = { journaler: {} as never, google: null, mail: null, health: { url: cfg.url, ownerToken: "mgt_owner", fetchFn } };
     // No token, not the owner: nothing.
     await runUserJobs(db.root, u, deps, new Date("2026-12-21T06:00:00Z"));
     expect(seen).toEqual([]);

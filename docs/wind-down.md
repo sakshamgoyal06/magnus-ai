@@ -24,6 +24,10 @@ Saksham, 23 Dec 2026: the journal went unseen, an entry got no real answer, noth
   so it works offline. Camera and Gallery sit in the form (up to 10 photos, words optional; a photo alone is titled
   "Photo"). Photos are kept on the phone, shown from there, and sent after the moment itself (outbox op `itemPhoto`).
 
+- **Photos in the third step** (Saksham, 27 Dec). "Photos from today" takes up to 10 from Camera or Gallery, with a line
+  about them if you like. They are kept as one moment when the day is closed (same path as "Add a moment"), before
+  Magnus writes the review, so the review can mention it. Until then they wait in the draft on the phone.
+
 ## How it works
 
 - `server/src/domain/dayReview.ts` collects one day by code: done, focus, events, the health summary LifeOS

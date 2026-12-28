@@ -11,7 +11,7 @@ import type { Item } from "../lib/types";
 import { friendlyError, pickPictures } from "./BoardBits";
 import { PhotoViewer } from "./ChatParts";
 import { Icon } from "./Icon";
-import { Card, Label, Row } from "./ui";
+import { Card, Label, Muted, Row } from "./ui";
 
 /** Same limit as the server. */
 export const MAX_PHOTOS = 10;
@@ -47,6 +47,31 @@ export function PhotoStrip({ item, size = 72, onRemove, busy, children }: {
       {children}
       {open != null ? <PhotoViewer uris={sources.map((s) => s.uri)} cacheKeys={paths} start={open} onClose={() => setOpen(null)} /> : null}
     </Row>
+  );
+}
+
+/** Photos chosen but not saved yet, with Camera and Gallery beside them until there are enough. */
+export function PhotoPicker({ photos, onPick, onRemove }: { photos: string[]; onPick: (from: "camera" | "gallery") => void; onRemove: (uri: string) => void }) {
+  return (
+    <PhotoStrip item={{ id: "new", photos, photo_links: Object.fromEntries(photos.map((u) => [u, u])) }} onRemove={onRemove}>
+      {photos.length < MAX_PHOTOS ? (
+        <>
+          <PhotoTile icon="camera" label="Camera" onPress={() => onPick("camera")} />
+          <PhotoTile icon="images" label="Gallery" onPress={() => onPick("gallery")} />
+        </>
+      ) : null}
+    </PhotoStrip>
+  );
+}
+
+function PhotoTile({ icon, label, onPress }: { icon: "camera" | "images"; label: string; onPress: () => void }) {
+  const t = useTheme();
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={icon === "camera" ? "Take a photo" : "Add from gallery"}
+      style={({ pressed }) => ({ width: 72, height: 72, borderRadius: 12, borderWidth: 1.5, borderStyle: "dashed", borderColor: t.line, alignItems: "center", justifyContent: "center", gap: 2, opacity: pressed ? 0.6 : 1 })}>
+      <Icon name={icon} size={22} color={t.ink} />
+      <Muted style={{ fontSize: 12 }}>{label}</Muted>
+    </Pressable>
   );
 }
 

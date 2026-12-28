@@ -2,6 +2,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, Pressable, View } from "react-native";
 import { BackBar, Body, Button, Card, Chip, Field, H1, Label, Muted, Row, Screen } from "../../components/ui";
+import { DayPhotosCard } from "../../components/ItemPhotos";
 import { emit } from "../../lib/bus";
 import {
   ENERGY_LABELS, journalApi, localEntryById, MOOD_LABELS, moodIcon, patchLocalEntry, removeLocal, type JournalEntry,
@@ -72,6 +73,8 @@ export default function EntryScreen() {
         {entry.transcript ? <><Label>Voice note</Label><Body selectable>{entry.transcript}</Body></> : null}
         {!words && !entry.transcript ? <Muted>Just a mood.</Muted> : null}
       </Card>
+
+      <DayPhotosCard day={entry.entry_date.slice(0, 10)} written={new Date(entry.captured_at)} />
 
       <Label>Mood</Label>
       <Row gap={6} style={{ flexWrap: "wrap" }}>

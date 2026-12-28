@@ -17,6 +17,7 @@ Checked against the Claude iOS/Android apps and their public feature requests (D
 | ‹ 1/2 › to switch between versions | Yes, under your message. Old versions are kept on the phone; their cards show as undone |
 | Answers are full-width text with formatting; your messages are bubbles | Yes. Bold, italic, inline code, links, lists, quotes, headings, code blocks with their own Copy |
 | Scroll up while it answers and it doesn't yank you back; a ↓ button returns you | Yes. The list follows new words only while you're at the bottom |
+| Opens on the newest message | Yes, always. The list is inverted, so the newest message is where it starts, not somewhere it scrolls to. Opening Chat from another tab, tapping Chat again, or coming back to the app after a minute also goes there. Back from a page you opened from a card keeps your place |
 | Composer rides the keyboard smoothly; bottom tabs hide behind the keyboard | Yes, with `react-native-keyboard-controller` (frame-by-frame). Swipe down on the list to drag the keyboard away |
 | Tap a photo to see it full screen | Yes, with swipe between photos |
 | Day separators instead of a time on every bubble | Yes ("Today", "Yesterday", "Monday", "3 Dec"). The time is in the long-press sheet |

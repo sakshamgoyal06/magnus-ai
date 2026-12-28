@@ -1,9 +1,9 @@
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
-import { useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Platform, Pressable, Share, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { ActivityIndicator, AppState, FlatList, Platform, Pressable, Share, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { KeyboardGestureArea } from "react-native-keyboard-controller";
 import Animated, { FadeIn, FadeInDown, FadeOut, ZoomIn, ZoomOut } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,6 +28,7 @@ type Menu = { preview: string; meta: string | null; actions: MenuAction[] } | nu
 
 const PAGE = 200;
 const NEAR_END = 80; // px from the bottom that still counts as "at the newest message"
+const AWAY_MS = 60_000; // back in the app after this long counts as opening Chat again
 
 /**
  * The Chat tab, modelled on the Claude app (see docs/chat.md):
@@ -35,6 +36,8 @@ const NEAR_END = 80; // px from the bottom that still counts as "at the newest m
  * - Under each answer: Copy, thumbs up / down, Retry. Long-press any message for Copy, Select text,
  *   Edit (yours), Retry and Share.
  * - Edit and Retry make a new version of the turn; ‹ 1/2 › switches between versions.
+ * - The list is inverted: it starts at the newest message instead of having to scroll down to it, so it
+ *   always opens there. Coming back from another tab, or to the app after a while, goes there too.
  * - The list follows new words only while you're at the bottom; scroll up and a ↓ button brings you back.
  * - Older messages load as you scroll to the top.
  */
@@ -47,9 +50,11 @@ export default function Chat() {
   const rows = chatRows(limit);
   const [picks, setPicks] = useState<Record<string, number>>({});
   const entries = buildTurns(rows, picks);
+  const newestFirst = [...entries].reverse();
   const list = useRef<FlatList<ChatEntry<ChatRow>>>(null);
 
-  const atEnd = useRef(true);
+  // Scrolled up: hold what you're reading in place while new messages arrive below it.
+  const [reading, setReading] = useState(false);
   const [showJump, setShowJump] = useState(false);
   const [menu, setMenu] = useState<Menu>(null);
   const [viewer, setViewer] = useState<{ uris: string[]; start: number } | null>(null);
@@ -73,30 +78,51 @@ export default function Chat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const toEnd = useCallback((animated = true) => {
+    list.current?.scrollToOffset({ offset: 0, animated });
+  }, []);
+
   // You just sent something: go to the bottom, whatever you were looking at.
   const lastMine = [...rows].reverse().find((r) => r.role === "me" && !r.hidden);
   const lastMineId = useRef(lastMine?.id);
   useEffect(() => {
     if (lastMine && lastMine.id !== lastMineId.current && lastMine.state === "sending" && Date.now() - new Date(lastMine.createdAt).getTime() < 10_000) {
-      atEnd.current = true;
-      setShowJump(false);
-      setTimeout(() => list.current?.scrollToEnd({ animated: true }), 60);
+      setTimeout(() => toEnd(), 60);
     }
     lastMineId.current = lastMine?.id;
-  }, [lastMine?.id, lastMine?.state, lastMine?.createdAt]);
+  }, [lastMine?.id, lastMine?.state, lastMine?.createdAt, toEnd]);
 
-  const toEnd = (animated = true) => {
-    atEnd.current = true;
-    setShowJump(false);
-    list.current?.scrollToEnd({ animated });
-  };
+  // Chat opened again from another tab: newest message. Back from a page opened on top of Chat (a card's
+  // item, say): stay where you were reading.
+  const navigation = useNavigation();
+  const leftForTab = useRef(false);
+  useFocusEffect(useCallback(() => {
+    if (leftForTab.current) toEnd(false);
+    leftForTab.current = false;
+    return () => {
+      const state = navigation.getState();
+      leftForTab.current = !!state && state.routes[state.index ?? 0]?.name !== "chat";
+    };
+  }, [navigation, toEnd]));
+  // Tapping Chat while you're on it also goes to the newest message.
+  useEffect(() => navigation.addListener("tabPress" as never, () => { if (navigation.isFocused()) toEnd(); }), [navigation, toEnd]);
+  // The app comes back after a while (not just from the photo picker or a quick copy elsewhere).
+  useEffect(() => {
+    let leftAt: number | null = null;
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "background") leftAt = Date.now();
+      else if (s === "active") {
+        if (leftAt !== null && Date.now() - leftAt > AWAY_MS) toEnd(false);
+        leftAt = null;
+      }
+    });
+    return () => sub.remove();
+  }, [toEnd]);
 
   function onScroll(e: NativeSyntheticEvent<NativeScrollEvent>) {
-    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-    const fromEnd = contentSize.height - (contentOffset.y + layoutMeasurement.height);
-    atEnd.current = fromEnd < NEAR_END;
-    const jump = fromEnd > 400;
-    if (jump !== showJump) setShowJump(jump);
+    const fromEnd = e.nativeEvent.contentOffset.y; // inverted: 0 is the newest message
+    setReading(fromEnd > NEAR_END);
+    setShowJump(fromEnd > 400);
   }
 
   async function loadOlder() {
@@ -179,11 +205,12 @@ export default function Chat() {
       <KeyboardGestureArea interpolator="ios" style={{ flex: 1 }}>
         <FlatList
           ref={list}
-          data={entries}
+          inverted
+          data={newestFirst}
           keyExtractor={(e) => e.key}
-          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 20, gap: 14, flexGrow: 1 }}
-          ListEmptyComponent={<Empty />}
-          ListHeaderComponent={loadingOlder ? <ActivityIndicator color={t.muted} style={{ paddingVertical: 8 }} /> : undefined}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 20, paddingBottom: 8, gap: 14, flexGrow: 1, justifyContent: "flex-end" }} // upside down: top is the bottom
+          ListEmptyComponent={<View><Empty /></View>} // the list turns this View the right way up
+          ListFooterComponent={loadingOlder ? <ActivityIndicator color={t.muted} style={{ paddingVertical: 8 }} /> : undefined}
           renderItem={({ item }) => item.type === "day"
             ? <DaySeparator label={item.label} />
             : (
@@ -197,11 +224,9 @@ export default function Chat() {
             )}
           onScroll={onScroll}
           scrollEventThrottle={32}
-          onContentSizeChange={() => { if (atEnd.current) list.current?.scrollToEnd({ animated: false }); }}
-          onLayout={() => { if (atEnd.current) list.current?.scrollToEnd({ animated: false }); }}
-          onStartReached={() => void loadOlder()}
-          onStartReachedThreshold={0.3}
-          maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
+          onEndReached={() => void loadOlder()}
+          onEndReachedThreshold={0.3}
+          maintainVisibleContentPosition={reading ? { minIndexForVisible: 0 } : undefined}
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           keyboardShouldPersistTaps="handled"
           initialNumToRender={30}

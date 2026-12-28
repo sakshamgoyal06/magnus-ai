@@ -47,7 +47,6 @@ export default function ItemScreen() {
 
   if (!item) return <Screen><Header /><Muted>Loading…</Muted></Screen>;
 
-  const color = item.pillar ? t.pillar[item.pillar] : t.muted;
   const listMeta = item.list ? metaFor(item.list) : null;
   const isList = !!item.list;
   const tone: Tone = listMeta ? TEMPLATE_TONE[listMeta.template] : item.pillar ?? "plain";
@@ -137,7 +136,7 @@ export default function ItemScreen() {
 
   return (
     <Screen header={<Header />}>
-      <Row gap={12}><Tile name={itemIcon(item)} pillar={item.pillar} kind="solid" size={44} /><Label onPress={() => setSheet("move")}>{[listMeta?.label ?? TYPE_LABEL[item.type] ?? item.type.replace("_", " "), item.pillar ? PILLAR_LABEL[item.pillar] : null, item.status !== "active" ? item.status : null].filter(Boolean).join(" · ")}</Label></Row>
+      <Row gap={12}><Tile name={itemIcon(item)} tone={tone} kind="solid" size={44} /><Label onPress={() => setSheet("move")}>{[listMeta?.label ?? TYPE_LABEL[item.type] ?? item.type.replace("_", " "), item.pillar ? PILLAR_LABEL[item.pillar] : null, item.status !== "active" ? item.status : null].filter(Boolean).join(" · ")}</Label></Row>
       <Field value={title} onChangeText={setTitle} onBlur={() => void saveText()} multiline style={{ fontSize: 24, lineHeight: 32, fontFamily: font.heading, borderWidth: 0, paddingHorizontal: 0, backgroundColor: "transparent" }} />
       {item.needs_sort || (item.confidence != null && item.confidence < 0.8 && item.routed_by !== "you") ? (
         <Card>
@@ -178,7 +177,7 @@ export default function ItemScreen() {
 
       {p && (p.total || p.stage || p.current != null) ? (
         <Panel tone={tone} icon="chart-bar" title="Progress">
-          {p.total ? <><Body>{p.current ?? 0} of {p.total}{p.unit ? ` ${p.unit}` : ""}</Body><ProgressBar value={(p.current ?? 0) / p.total} color={color} /></> : null}
+          {p.total ? <><Body>{p.current ?? 0} of {p.total}{p.unit ? ` ${p.unit}` : ""}</Body><ProgressBar value={(p.current ?? 0) / p.total} color={t.tone[tone].fg} /></> : null}
           {p.stage ? <Body>{p.stage}</Body> : null}
           <Row gap={8}>
             {[1, 5, 10].map((n) => <Button key={n} small kind="secondary" title={`+${n}`} onPress={() => void act(() => logProgress(item.id, { add: n }))} />)}

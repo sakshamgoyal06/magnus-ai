@@ -22,7 +22,7 @@ export interface Routine {
   days: Weekday[]; minutes: number; priority: Priority; remind: boolean; link: "journal" | "work" | null;
   goal_id: string | null; item_id: string | null; needs_when: boolean; status: "active" | "stopped";
 }
-export interface RoutineView extends Routine { doneToday: "done" | "skipped" | null; strip: DayState[]; planned: number; done: number }
+export interface RoutineView extends Routine { doneToday: "done" | "skipped" | null; strip: DayState[]; planned: number; done: number; /** Waiting for a mode (vacation, sick) to end. */ paused?: boolean }
 export interface DayLoad { day: Weekday; level: Level; awake: number; blocks: number; routines: number; left: number }
 export interface Suggestion { id: string; title: string; why: string; patches: { id: string }[] }
 export interface Rhythm {

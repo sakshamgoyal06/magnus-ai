@@ -1,6 +1,7 @@
 import type { Db } from "../db/db.js";
 import { advanceRecurring, localTime, recurringFor, setRepeat, stopRepeat, zonedInstant, type Repeat, type Weekday } from "./comebacks.js";
 import { currentSeason } from "./goals.js";
+import { activeMode, MODE_RULES, modeDays } from "./modes.js";
 import { changeStatus, createItem, getItem, softDelete, updateItem } from "./items.js";
 import {
   checkToday, checkWeek, cleanDays, dayLoad, daysOf, DEFAULT_DAY, describeDays, findTime, guessMinutes, guessPart, partOf, pickDays, placeTime, repeatFor, span, toMin, WEEK, WORKDAYS,
@@ -355,9 +356,12 @@ const weekdayOf = (day: string): Weekday => (["sun", "mon", "tue", "wed", "thu",
 /** The last two weeks for each routine, oldest first: done, skipped, missed, or off (not a day for it, or before it existed). */
 async function history(db: Db, routines: Routine[], today: string, tz: string) {
   const from = addDays(today, -HISTORY_DAYS);
-  const rows = await db.query<{ routine_id: string; day: string; state: "done" | "skipped" }>(
-    `select routine_id, day::text, state from routine_log where day >= $1::date`, [from],
-  );
+  const [rows, off] = await Promise.all([
+    db.query<{ routine_id: string; day: string; state: "done" | "skipped" }>(
+      `select routine_id, day::text, state from routine_log where day >= $1::date`, [from],
+    ),
+    modeDays(db, from, today, tz),
+  ]);
   const by = new Map(rows.map((r) => [`${r.routine_id}|${r.day}`, r.state]));
   return new Map(routines.map((r) => {
     const born = localDate(new Date(r.created_at), tz);
@@ -366,7 +370,8 @@ async function history(db: Db, routines: Routine[], today: string, tz: string) {
     for (let i = 0; i < HISTORY_DAYS; i++) {
       const d = addDays(from, i);
       const state = by.get(`${r.id}|${d}`);
-      const due = d > born && r.days.includes(weekdayOf(d));
+      // A vacation or sick day isn't a miss.
+      const due = d > born && !off.has(d) && r.days.includes(weekdayOf(d));
       if (state === "done") done++;
       // Letting one go on purpose isn't a miss.
       if (state === "done" || (due && state !== "skipped")) planned++;
@@ -378,7 +383,7 @@ async function history(db: Db, routines: Routine[], today: string, tz: string) {
 
 // ---------------------------------------------------------------- the whole picture
 
-export interface RoutineView extends Routine { doneToday: "done" | "skipped" | null; strip: ("done" | "skipped" | "missed" | "off")[]; planned: number; done: number }
+export interface RoutineView extends Routine { doneToday: "done" | "skipped" | null; strip: ("done" | "skipped" | "missed" | "off")[]; planned: number; done: number; /** Waiting for a mode (vacation, sick) to end. */ paused: boolean }
 export interface Rhythm {
   day: DayTimes;
   /** Work hours assumed from the season setup because they haven't said them. */
@@ -389,14 +394,21 @@ export interface Rhythm {
 
 async function planned(db: Db, ctx: Ctx) {
   const [day, routines] = await Promise.all([dayTimes(db), listRoutines(db)]);
-  const past = await history(db, routines, localDate(ctx.now, ctx.tz), ctx.tz);
+  const today = localDate(ctx.now, ctx.tz);
+  const [past, pausedItems, mode] = await Promise.all([
+    history(db, routines, today, ctx.tz),
+    db.query<{ id: string }>(`select id from items where status = 'paused' and id = any($1::uuid[])`, [routines.map((r) => r.item_id).filter(Boolean)]),
+    activeMode(db, today),
+  ]);
+  const waiting = new Set(pausedItems.map((i) => i.id));
+  const paused = new Set(routines.filter((r) => r.item_id && waiting.has(r.item_id)).map((r) => r.id));
   const work = assumedWork(routines, day);
   const plan: PlanRoutine[] = [...routines.map((r) => ({ ...r, planned: past.get(r.id)!.planned, done: past.get(r.id)!.done })), ...work];
-  return { day, routines, past, work, plan };
+  return { day, routines, past, work, plan, paused, offWork: !!mode && MODE_RULES[mode.kind].offWork };
 }
 
 export async function rhythm(db: Db, ctx: Ctx): Promise<Rhythm> {
-  const { day, routines, past, work, plan } = await planned(db, ctx);
+  const { day, routines, past, work, plan, paused } = await planned(db, ctx);
   const [w] = work;
   const check = checkWeek(plan, day);
   // Something with no time yet isn't in the way of anything: the app asks when instead.
@@ -405,7 +417,7 @@ export async function rhythm(db: Db, ctx: Ctx): Promise<Rhythm> {
   return {
     day,
     assumedWork: w ? { time: w.time, end: day.workEnd, days: w.days, minutes: w.minutes } : null,
-    routines: routines.map((r) => { const h = past.get(r.id)!; return { ...r, doneToday: h.today, strip: h.strip, planned: h.planned, done: h.done }; }),
+    routines: routines.map((r) => { const h = past.get(r.id)!; return { ...r, doneToday: h.today, strip: h.strip, planned: h.planned, done: h.done, paused: paused.has(r.id) }; }),
     check,
   };
 }
@@ -436,7 +448,9 @@ export interface TodayRhythm extends TodayCheck {
   routines: { id: string; itemId: string | null; title: string; time: string; minutes: number; state: "done" | "skipped" | null }[];
 }
 export async function todayRhythm(db: Db, ctx: Ctx, calendar: CalEvent[] = []): Promise<TodayRhythm> {
-  const { day, routines, past, plan } = await planned(db, ctx);
+  const { day, routines, past, plan: normal, paused, offWork } = await planned(db, ctx);
+  // Paused routines aren't part of today, and nobody works on vacation or in bed with a fever.
+  const plan = normal.filter((r) => !paused.has(r.id) && !(offWork && r.kind === "block" && (r.id === WORK_ID || routines.find((x) => x.id === r.id)?.link === "work")));
   const today = localDate(ctx.now, ctx.tz);
   const wd = weekdayOf(today);
   const from = zonedInstant(today, "00:00", ctx.tz).getTime();
@@ -460,7 +474,7 @@ export async function todayRhythm(db: Db, ctx: Ctx, calendar: CalEvent[] = []): 
   });
   return {
     ...check,
-    routines: routines.filter((r) => r.kind === "routine" && r.days.includes(wd))
+    routines: routines.filter((r) => r.kind === "routine" && r.days.includes(wd) && !paused.has(r.id))
       .map((r) => ({ id: r.id, itemId: r.item_id, title: r.title, time: r.time, minutes: r.minutes, state: past.get(r.id)?.today ?? null })),
     blocks: plan.filter((r) => r.kind === "block" && r.days.includes(wd)).map((r) => {
       const end = toMin(r.time) + r.minutes;
@@ -537,12 +551,12 @@ export async function overfullLine(db: Db, day: string, tz: string): Promise<str
 
 /** Their normal week in a few lines, so Magnus can talk about it and see when it's too much. */
 export async function describeRhythm(db: Db, ctx: Ctx, opts: { today?: CalEvent[] } = {}): Promise<string> {
-  const { day, routines, plan, past } = await planned(db, ctx);
+  const { day, routines, plan, past, paused } = await planned(db, ctx);
   const check = checkWeek(plan, day);
   const line = (r: PlanRoutine & { needs_when?: boolean }) => {
     const h = past.get(r.id);
     return `- ${r.id === WORK_ID ? "" : `[${r.id}] `}${r.title}: ${describeDays(r.days)}, ${r.time}${r.kind === "block" ? ` for ${span(r.minutes)} (time taken)` : `, ${span(r.minutes)}, ${r.priority}`}` +
-      `${r.id === WORK_ID ? " (a guess from setup; they haven't said their hours)" : ""}${r.needs_when ? " (no time chosen yet: ask when)" : ""}${h && h.planned >= 4 ? `, done ${h.done} of the last ${h.planned}` : ""}`;
+      `${r.id === WORK_ID ? " (a guess from setup; they haven't said their hours)" : ""}${r.needs_when ? " (no time chosen yet: ask when)" : ""}${paused.has(r.id) ? " (paused by their mode)" : ""}${h && h.planned >= 4 ? `, done ${h.done} of the last ${h.planned}` : ""}`;
   };
   const t = opts.today ? await todayRhythm(db, ctx, opts.today) : null;
   const today = t ? [`Today, counting events and to-dos: ${t.line}${t.slip.length ? ` Softest things to let go: ${t.slip.map((s) => s.title).join(", ")}.` : ""}`] : [];

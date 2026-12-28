@@ -1,12 +1,12 @@
 import { File } from "expo-file-system";
 import * as Notifications from "expo-notifications";
-import { ApiError, isLimited, isOffline, request } from "./api";
+import { api, ApiError, isLimited, isOffline, request } from "./api";
 import { emit } from "./bus";
 import { enqueue, getKv, setKv } from "./db";
-import { closingDay, DEFAULT_NUDGE, nudgeText, nudgeTimes, type DayDigest, type EveningNudge } from "./evening";
+import { closingDay, DEFAULT_NUDGE, isHoliday, modeOn, nudgeText, nudgeTimes, type DayDigest, type EveningNudge, type ModeSpan } from "./evening";
 import { keepUnsent, refreshJournal, type Recall } from "./journal";
 import { addMoment } from "./moments";
-import { CAT_EVENING, CH } from "./notify";
+import { CAT_EVENING, CH, syncSweep } from "./notify";
 import type { SpendCategory } from "./spends";
 import { capture, newId } from "./sync";
 import type { Pillar } from "./theme";
@@ -113,9 +113,12 @@ export async function emptyHead(d: Pick<CloseDraft, "dump" | "dumpSpoken">): Pro
 // ---------- the evening nudge ----------
 export const eveningNudge = (): EveningNudge => getKv<EveningNudge>("evening.nudge") ?? DEFAULT_NUDGE;
 
+/** Modes on now or planned, kept so the nudge follows them with no signal. */
+const modes = () => getKv<ModeSpan[]>("evening.modes") ?? [];
+
 /** Ring over the next two weeks of evenings, leaving out a day already closed. Run on open and in the background task. */
 export async function scheduleEvening(now = new Date()) {
-  const want = new Map(nudgeTimes(now, eveningNudge(), closedDay()).map((n) => [`evening:${n.day}`, n]));
+  const want = new Map(nudgeTimes(now, eveningNudge(), closedDay(), 14, modes()).map((n) => [`evening:${n.day}`, n]));
   const have = await Notifications.getAllScheduledNotificationsAsync();
   for (const n of have) {
     if (n.identifier === "evening:later" && closedDay() !== closingDay(now)) continue;
@@ -123,15 +126,18 @@ export async function scheduleEvening(now = new Date()) {
     const old = n.identifier === "rhythm:shutdown" || n.identifier.startsWith("evening:");
     if (!old) continue;
     const keep = want.get(n.identifier);
-    if (keep && (n.content.data as Record<string, unknown> | undefined)?.at === keep.at.toISOString()) want.delete(n.identifier);
+    if (keep && (n.content.data as Record<string, unknown> | undefined)?.at === keep.at.toISOString() && isHoliday(n.content.body) === (modeOn(modes(), keep.day) === "away")) want.delete(n.identifier);
     else await Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {});
   }
   for (const [id, n] of want) await ring(id, n.at);
+  // The Sunday sweep is a weekly repeat, so a vacation or sick Sunday takes it off until that has passed.
+  const sunday = new Date(now); sunday.setDate(now.getDate() + ((7 - now.getDay()) % 7 || (now.getHours() >= 18 ? 7 : 0)));
+  await syncSweep(!["away", "sick", "low_mood"].includes(modeOn(modes(), closingDay(new Date(sunday.setHours(18, 0, 0, 0)))) ?? ""));
 }
 
 const ring = (identifier: string, at: Date) => Notifications.scheduleNotificationAsync({
   identifier,
-  content: { title: "Close the day", body: nudgeText(at), data: { url: "lifeos://close-day", at: at.toISOString() }, categoryIdentifier: CAT_EVENING },
+  content: { title: "Close the day", body: nudgeText(at, modeOn(modes(), closingDay(at))), data: { url: "lifeos://close-day", at: at.toISOString() }, categoryIdentifier: CAT_EVENING },
   trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CH.rhythm },
 });
 
@@ -159,6 +165,8 @@ export async function syncEvening() {
   try {
     if (getKv<boolean>("evening.unsaved")) await pushNudge();
     else setKv("evening.nudge", await dayApi.nudge());
+    const m = await api.activeMode();
+    setKv("evening.modes", [m.mode, m.next ?? null].flatMap((x): ModeSpan[] => (x ? [{ kind: x.kind, from: x.starts_on, to: x.ends_on }] : [])));
     const day = closingDay(new Date());
     if ((await dayApi.review(day)).closed) setKv("day.closed", day);
   } catch (e) {

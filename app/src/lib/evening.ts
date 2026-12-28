@@ -19,16 +19,16 @@ export const DEFAULT_NUDGE: EveningNudge = { on: true, time: "22:00" };
 /**
  * When the nudge rings over the next `days` evenings. A closed day doesn't ring. Set one by one rather than
  * as a daily repeat, so tonight's can be left out; opening the app tops them up. A time after midnight
- * belongs to the night before.
+ * belongs to the night before. Sick days are left alone.
  */
-export function nudgeTimes(now: Date, n: EveningNudge, closed: string | null, days = 14): { day: string; at: Date }[] {
+export function nudgeTimes(now: Date, n: EveningNudge, closed: string | null, days = 14, modes: ModeSpan[] = []): { day: string; at: Date }[] {
   if (!n.on) return [];
   const [h, m] = n.time.split(":").map(Number);
   const out: { day: string; at: Date }[] = [];
   for (let i = 0; i <= days && out.length < days; i++) {
     const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, h ?? 22, m ?? 0);
     const day = closingDay(at);
-    if (at.getTime() > now.getTime() + 5_000 && day !== closed) out.push({ day, at });
+    if (at.getTime() > now.getTime() + 5_000 && day !== closed && modeOn(modes, day) !== "sick") out.push({ day, at });
   }
   return out;
 }
@@ -38,7 +38,16 @@ const NUDGES = [
   "Three minutes to look back at today, then sleep.",
   "What was today about? Tell Magnus, then rest.",
 ];
-export const nudgeText = (at: Date) => NUDGES[at.getDate() % NUDGES.length]!;
+const HOLIDAY = ["One good thing from today? A line or a photo is enough.", "What will you remember from today?"];
+export const nudgeText = (at: Date, mode: string | null = null) => { const xs = mode === "away" ? HOLIDAY : NUDGES; return xs[at.getDate() % xs.length]!; };
+
+export const isHoliday = (body: string | null | undefined) => HOLIDAY.includes(body ?? "");
+
+/** A mode's days, as far as the evening nudge cares. */
+export interface ModeSpan { kind: string; from: string; to: string }
+/** The mode on a day; a later start wins, like on the server. */
+export const modeOn = (modes: ModeSpan[], day: string): string | null =>
+  modes.filter((m) => m.from <= day && m.to >= day).sort((a, b) => b.from.localeCompare(a.from))[0]?.kind ?? null;
 
 /** From two hours before the nudge (8 pm at the latest), Today puts closing the day up top. Until 4 in the morning. */
 export function isEvening(now: Date, n: Pick<EveningNudge, "time">): boolean {

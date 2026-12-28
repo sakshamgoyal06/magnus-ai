@@ -162,14 +162,17 @@ const SET_MODE = {
   name: "set_mode",
   description:
     "Turn on a life mode when the person says so: mvd (minimum viable day, just the essentials today), sick, crunch (work crunch), " +
-    "away (travel, with the place), low_mood. Every mode ends; use the date they said, or null for the default length.",
+    "away (vacation, holiday, a trip, time off; with the place), low_mood. It pauses routines and chores by itself, so don't pause items one by one. " +
+    "Every mode ends: ends_on is the last day they said, or null for the default length. starts_on only when it starts on a later day (\"Goa from Friday to Tuesday\"), else null. " +
+    "New dates for one that's on or planned: call it again with the right dates. off ends the one that's on, or cancels the planned one: \"I'm back\", \"feeling better now\", \"trip's cancelled\".",
   strict: true,
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["kind", "ends_on", "place"],
+    required: ["kind", "starts_on", "ends_on", "place"],
     properties: {
-      kind: { type: "string", enum: [...MODE_KINDS] },
+      kind: { type: "string", enum: [...MODE_KINDS, "off"] },
+      starts_on: nullable(date),
       ends_on: nullable(date),
       place: nullable(str),
     },
@@ -546,7 +549,7 @@ export class ClaudeBrain implements Brain {
     const context = [
       input.context?.name ? `Their name: ${input.context.name}.` : "",
       `Now: ${input.now} (${input.timeZone}). Today is ${input.today}.`,
-      input.activeMode ? `Active life mode: ${input.activeMode}.` : "No life mode is on.",
+      input.activeMode ? `Life mode: ${input.activeMode}` : "No life mode is on.",
       input.mood ? `From their journal, today feels ${input.mood}. Match your tone to that.` : "",
       input.context ? describeContext(input.context) : "",
       input.rhythm ?? "",

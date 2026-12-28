@@ -35,7 +35,7 @@ import {
 } from "./domain/journal.js";
 import { changeStatus, createItem, getItem, listItems, logProgress, restore, softDelete, updateItem } from "./domain/items.js";
 import { addMoment } from "./domain/moments.js";
-import { activeMode, endMode, ModeError, MODE_RULES, startMode } from "./domain/modes.js";
+import { activeMode, endMode, ModeError, MODE_RULES, nextMode, previewMode, startMode } from "./domain/modes.js";
 import { StatusError } from "./domain/status.js";
 import { addDays, localDate } from "./domain/time.js";
 import { buildToday, setHealthScore, TAP_SCORES } from "./domain/today.js";
@@ -593,12 +593,20 @@ export function createApp(deps: AppDeps) {
   }));
 
   r.get("/modes/active", h(async (_req, res) => {
-    const m = await activeMode(db, today());
-    res.json({ mode: m ? { ...m, label: MODE_RULES[m.kind].label } : null });
+    const [m, n] = await Promise.all([activeMode(db, today()), nextMode(db, today())]);
+    res.json({ mode: m ? { ...m, label: MODE_RULES[m.kind].label } : null, next: n ? { ...n, label: MODE_RULES[n.kind].label } : null });
+  }));
+
+  // What a mode would pause and what would still come up, so it can be changed before it starts.
+  r.get("/modes/preview", h(async (req, res) => {
+    const q = z.object({ kind: ModeKind, startsOn: date.optional(), endsOn: date }).parse(req.query);
+    const from = q.startsOn && q.startsOn > today() ? q.startsOn : today();
+    res.json(await previewMode(db, q.kind, from, q.endsOn, tz()));
   }));
 
   r.post("/modes", h(async (req, res) => {
-    const b = z.object({ kind: ModeKind, endsOn: date.optional(), place: z.string().optional(), note: z.string().optional() }).parse(req.body);
+    const b = z.object({ kind: ModeKind, startsOn: date.optional(), endsOn: date.optional(), place: z.string().optional(), note: z.string().optional(),
+      keep: z.array(z.uuid()).max(500).optional(), hold: z.array(z.uuid()).max(500).optional() }).parse(req.body);
     const out = await startMode(db, today(), b.kind, b);
     res.status(201).json({ ...out, mode: { ...out.mode, label: MODE_RULES[out.mode.kind].label } });
   }));

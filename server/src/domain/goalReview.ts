@@ -1,10 +1,10 @@
 import type { Db } from "../db/db.js";
 import { recordUsage } from "./usage.js";
 import { describeHealth, readHealthSummary, type HealthSummary } from "./health.js";
-import { activeMode, MODE_RULES } from "./modes.js";
+import { activeMode, MODE_RULES, type Mode } from "./modes.js";
 import { describeProfile, listProfile } from "./profile.js";
 import { addDays, daysBetween, localDate } from "./time.js";
-import type { Pillar } from "./types.js";
+import { MODE_KINDS, type Pillar } from "./types.js";
 
 /**
  * Goal check. Every few days (LIFEOS_REVIEW_EVERY_DAYS, default 3) Magnus reads the person's goals
@@ -238,7 +238,8 @@ export async function gatherReview(db: Db, opts: { today: string; timeZone: stri
     return { title: n.title, when: n.when, pillar: n.pillar ?? null, seen };
   });
 
-  const mode = await activeMode(db, today);
+  // One that ended inside the window explains it as much as one that is still on.
+  const modes = await modesSince(db, from, today, timeZone);
   const [me] = await db.query<{ name: string | null }>(`select name from users where id = lifeos_uid()`);
   const last = await latestReview(db);
 
@@ -246,10 +247,12 @@ export async function gatherReview(db: Db, opts: { today: string; timeZone: stri
     today, windowDays: opts.windowDays, name: me?.name ?? null, northStar: season?.north_star ?? null,
     profile: describeProfile(await listProfile(db)), day: season?.day ?? null, nonNegotiables, goals, activity,
     habits, lists, health, healthActiveDays: activeHealthDays(h?.summary ?? null, from),
-    schedule, overdue, journal, threads, said, activeMode: mode ? `${MODE_RULES[mode.kind].label} until ${mode.ends_on}` : null,
+    schedule, overdue, journal, threads, said, activeMode: modes.length ? modes.map((m) => `${MODE_RULES[m.kind].label}, ${m.starts_on} to ${m.ends_on}`).join("; ") : null,
     lastReview: last ? { run_on: last.run_on, headline: last.review.headline } : null, flags: [],
   };
-  input.flags = findGaps(input);
+  // Days a mode paused most things: an empty stretch isn't a gap.
+  const rested = modes.some((m) => MODE_RULES[m.kind].noGoalCheck);
+  input.flags = findGaps(rested ? { ...input, nonNegotiables: [], activity: {} as never, overdue: [] } : input);
   return input;
 }
 
@@ -322,11 +325,26 @@ export async function latestReview(db: Db): Promise<StoredReview | null> {
   return r ?? null;
 }
 
-/** Due when there are goals and the last check was everyDays or more ago. */
+const modesSince = (db: Db, from: string, today: string, tz: string) => db.query<Mode>(
+  `select * from modes where starts_on <= $2 and ends_on >= $1 and (ended_at is null or (ended_at at time zone $3)::date >= starts_on) order by starts_on`, [from, today, tz],
+);
+
+/**
+ * Due when there are goals and the last check was everyDays or more ago. On vacation, sick or in a low
+ * mood there is none, and after it the goals get everyDays of ordinary life before the next one.
+ */
 export async function reviewDue(db: Db, today: string, everyDays: number): Promise<boolean> {
   if (!(await reviewsReady(db))) return false;
   const [g] = await db.query<{ n: number }>(`select count(*)::int as n from goals where status in ('focus','waiting')`);
   if (!g?.n) return false;
+  const mode = await activeMode(db, today);
+  if (mode && MODE_RULES[mode.kind].noGoalCheck) return false;
+  const kinds = MODE_KINDS.filter((k) => MODE_RULES[k].noGoalCheck);
+  const [off] = await db.query<{ n: number }>(
+    `select count(*)::int as n from modes where kind = any($1) and starts_on <= $2 and ends_on <= $2 and ends_on > $2::date - $3::int
+       and ended_at is not null and ended_at::date >= starts_on and ends_on > starts_on`, [kinds, today, everyDays],
+  );
+  if (off?.n) return false;
   const last = await latestReview(db);
   return !last || daysBetween(last.run_on, today) >= everyDays;
 }

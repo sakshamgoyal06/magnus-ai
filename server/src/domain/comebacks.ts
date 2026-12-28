@@ -1,5 +1,6 @@
 import type { Db } from "../db/db.js";
 import { changeStatus, getItem } from "./items.js";
+import { activeMode, heldSoon, MODE_RULES, type Mode } from "./modes.js";
 import { resolvePerson } from "./people.js";
 import { clearRoutineItem, logRoutineItem, overfullLine, tickDay } from "./routines.js";
 import { addDays, localDate } from "./time.js";
@@ -252,7 +253,7 @@ export async function advanceRecurring(db: Db, c: Comeback, tz: string, now: Dat
     [c.id, next.toISOString(), (item.remind_at ?? now.toISOString()), acted ? 1 : 0],
   );
   const [row] = await db.query<Item>(
-    `update items set remind_at = $2, status = 'active', completed_at = $3,
+    `update items set remind_at = $2, status = case when status = 'paused' and pause_reason = 'mode' then status else 'active' end, completed_at = $3,
        due_date = case when due_date is null then null else $4::date end, updated_at = now() where id = $1 returning *`,
     [item.id, next.toISOString(), acted ? now.toISOString() : null, localDate(next, tz)],
   );
@@ -353,7 +354,7 @@ async function askedFor(db: Db, day: string, tz: string): Promise<Item[]> {
   );
 }
 
-async function nudgeCandidates(db: Db, day: string, tz: string, now: Date): Promise<Candidate[]> {
+async function nudgeCandidates(db: Db, day: string, tz: string, now: Date, mode: Mode | null): Promise<Candidate[]> {
   const [from, to] = dayBounds(day, tz);
   const out: Candidate[] = [];
 
@@ -392,7 +393,8 @@ async function nudgeCandidates(db: Db, day: string, tz: string, now: Date): Prom
     });
   }
 
-  for (const q of quiet) {
+  // On vacation, sick or having a hard time, "still want to bring this up?" can wait.
+  for (const q of mode && MODE_RULES[mode.kind].quiet ? [] : quiet) {
     if (usedUps.has(q.comeback_id)) continue;
     out.push({
       kind: "person", key: `person:${q.comeback_id}`, at: zonedInstant(day, PERSON_CHECK_TIME, tz),
@@ -431,12 +433,21 @@ async function somedayPick(db: Db, day: string, tz: string, at: Date): Promise<{
   return { item, comebackId: c!.id };
 }
 
-export interface Brief { day: string; at: string; title: string; lines: string[]; more: number }
+export interface Brief { day: string; at: string; title: string; lines: string[]; more: number; /** Nothing to say on a day a mode keeps quiet: no notification. */ silent?: boolean }
 
-/** The morning brief: at most BRIEF_MAX_LINES short lines, most time-bound first. */
-export async function buildBrief(db: Db, day: string, tz: string, opts: { folded?: Candidate[]; at?: Date } = {}): Promise<Brief> {
+const MODE_BRIEF = {
+  away: { title: "Enjoy the day", none: "Nothing needs you today." },
+  sick: { title: "Rest today", none: "Nothing to do but rest." },
+  low_mood: { title: "Go easy today", none: "Nothing pressing. One small kind thing is plenty." },
+  mvd: { title: "Just the essentials today", none: "Nothing pressing. Do one small thing and call it a day." },
+} as const;
+
+/** The morning brief: at most BRIEF_MAX_LINES short lines, most time-bound first. In a quiet mode, only what has a time or a day. */
+export async function buildBrief(db: Db, day: string, tz: string, opts: { folded?: Candidate[]; at?: Date; mode?: Mode | null } = {}): Promise<Brief> {
   const [from, to] = dayBounds(day, tz);
-  const [briefAt, events, due, [slipped]] = await Promise.all([
+  const mode = opts.mode === undefined ? await activeMode(db, day) : opts.mode;
+  const quiet = mode && MODE_RULES[mode.kind].quiet ? MODE_BRIEF[mode.kind as keyof typeof MODE_BRIEF] : null;
+  const [briefAt, events, dueRows, [slipped], soon] = await Promise.all([
   opts.at ? null : briefTime(db),
   db.query<Item>(
     `select * from items where deleted_at is null and status in ('active','doing') and event_start >= $1 and event_start < $2 order by event_start limit 6`,
@@ -453,7 +464,9 @@ export async function buildBrief(db: Db, day: string, tz: string, opts: { folded
        and coalesce(due_date, (remind_at at time zone $2)::date) < $1::date`,
     [day, tz],
   ),
+  heldSoon(db, mode),
   ]);
+  const due = dueRows.filter((i) => !soon.has(i.id));
   const at = opts.at ?? zonedInstant(day, briefAt!, tz);
   const lines: string[] = [];
   let more = 0;
@@ -462,15 +475,18 @@ export async function buildBrief(db: Db, day: string, tz: string, opts: { folded
   more += Math.max(0, events.length - 2);
   due.slice(0, 2).forEach((i) => push(i.remind_at ? `${i.title} (${localTime(new Date(i.remind_at), tz)})` : i.title));
   more += Math.max(0, due.length - 2);
-  const tooFull = await overfullLine(db, day, tz).catch(() => null);
+  const tooFull = quiet ? null : await overfullLine(db, day, tz).catch(() => null);
   if (tooFull) push(tooFull);
   for (const f of (opts.folded ?? []).slice(0, 1)) push(f.kind === "before_event" && f.body?.includes("Bring up:") ? `${f.title}: ${f.body.split("\n").pop()}` : f.title);
-  if (slipped?.n) push(`${slipped.n} slipped. Catch up takes a minute.`);
+  if (slipped?.n && !quiet) push(`${slipped.n} slipped. Catch up takes a minute.`);
   // Someday only when there's room: it's the gentlest line.
-  const someday = lines.length < BRIEF_MAX_LINES ? await somedayPick(db, day, tz, at) : null;
+  const someday = lines.length < BRIEF_MAX_LINES && !quiet && mode?.kind !== "crunch" ? await somedayPick(db, day, tz, at) : null;
   if (someday) push(`Someday: still want “${someday.item.title}”?`);
   const counts = [events.length ? `${events.length} event${events.length > 1 ? "s" : ""}` : null, due.length ? `${due.length} to do` : null].filter(Boolean);
   const title = counts.length ? `Your day: ${counts.join(", ")}` : "Your day is clear";
+  if (quiet) {
+    return { day, at: at.toISOString(), title: quiet.title, lines: lines.length ? lines : [quiet.none], more, silent: !lines.length };
+  }
   return { day, at: at.toISOString(), title, lines: lines.length ? lines : ["Nothing pressing. Pick one thing that matters."], more };
 }
 
@@ -479,8 +495,9 @@ export async function buildBrief(db: Db, day: string, tz: string, opts: { folded
  * stays, future ones are re-planned, and a nudge that no longer applies is taken off.
  */
 export async function planDay(db: Db, day: string, tz: string, now = new Date()): Promise<{ pings: Ping[]; brief: Brief; budget: number; asked: number }> {
+  const mode = await activeMode(db, day);
   const [cap, askedItems, nudges, existing] = await Promise.all([
-    budget(db), askedFor(db, day, tz), nudgeCandidates(db, day, tz, now), db.query<Ping>(`select * from pings where day = $1`, [day]),
+    budget(db), askedFor(db, day, tz), nudgeCandidates(db, day, tz, now, mode), db.query<Ping>(`select * from pings where day = $1`, [day]),
   ]);
   const asked = askedItems.length;
   const candidates = nudges.sort((a, b) => a.priority - b.priority || a.at.getTime() - b.at.getTime());
@@ -502,11 +519,11 @@ export async function planDay(db: Db, day: string, tz: string, now = new Date())
   }
   await Promise.all(writes);
 
-  const brief = await buildBrief(db, day, tz, { folded });
+  const brief = await buildBrief(db, day, tz, { folded, mode });
   const briefAt = new Date(brief.at);
-  keep.add("brief");
+  if (!brief.silent) keep.add("brief");
   const prevBrief = byKey.get("brief");
-  if (!prevBrief || (prevBrief.state === "planned" && Date.parse(prevBrief.at) > now.getTime())) {
+  if (brief.silent) { /* taken off below if it was planned */ } else if (!prevBrief || (prevBrief.state === "planned" && Date.parse(prevBrief.at) > now.getTime())) {
     const c: Candidate = {
       kind: "brief", key: "brief", at: briefAt, title: brief.title,
       body: [...brief.lines, ...(brief.more ? [`+${brief.more} more`] : [])].join("\n"), url: "lifeos://today?brief=1",

@@ -157,6 +157,8 @@ export function whatNow(items: Item[], ctx: WhatNowContext): Pick | null {
   const tasks = open
     .filter((i) => TASK_TYPES.has(i.type) && i.type !== "idea")
     .filter((i) => !lighter || isLight(i))
+    // On vacation a chore is only offered when it is due. Otherwise it's time for something from the Joy lists.
+    .filter((i) => ctx.mode !== "away" || i.pillar === "joy" || (!!i.due_date && i.due_date <= ctx.today))
     .map((i) => ({ i, ...scoreTask(i, ctx) }))
     .sort((a, b) => b.score - a.score || a.i.created_at.localeCompare(b.i.created_at));
 
@@ -191,7 +193,7 @@ export function whatNow(items: Item[], ctx: WhatNowContext): Pick | null {
     .sort((a, b) => b.s - a.s || a.i.created_at.localeCompare(b.i.created_at));
   if (!joy.length) return null;
   const j = joy[0];
-  const reasons = j.reasons.length ? j.reasons : ["your focus items are done; something for the tank"];
+  const reasons = j.reasons.length ? j.reasons : [ctx.mode === "away" ? "you're on vacation" : "your focus items are done; something for the tank"];
   return {
     item: j.i, minutes: estimateMinutes(j.i), score: j.s, kind: "joy", lighter, reasons, firstStep: null,
     why: reasons.slice(0, 2).join(", "), features: featuresOf(j.i, "joy", ctx), explore: false,

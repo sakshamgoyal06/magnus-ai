@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clockLabel, closingDay, digestLine, howItsGoing, isEvening, nudgeTimes } from "./evening.ts";
+import { clockLabel, closingDay, digestLine, howItsGoing, isEvening, isHoliday, nudgeText, nudgeTimes } from "./evening.ts";
 
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m);
 
@@ -54,4 +54,14 @@ test("a day in one line", () => {
   const money = (n: number) => `₹${n}`;
   assert.equal(digestLine({ done: 4, focusMinutes: 50, steps: 8200, trained: true, spent: 640 }, money), "4 done · 50 min focus · trained · 8,200 steps · ₹640 spent");
   assert.equal(digestLine({ done: 0, focusMinutes: 0, steps: null, trained: false, spent: 0 }, money), "");
+});
+
+test("sick evenings stay quiet, and a vacation asks for one good thing", () => {
+  const n = { on: true, time: "22:00" };
+  const sick = [{ kind: "sick", from: "2026-12-23", to: "2026-12-24" }];
+  assert.equal(nudgeTimes(at(23, 20), n, null, 14, sick)[0]!.day, "2026-12-25");
+  const both = [{ kind: "away", from: "2026-12-22", to: "2026-12-30" }, ...sick];
+  assert.equal(nudgeTimes(at(23, 20), n, null, 14, both)[0]!.day, "2026-12-25");
+  assert.ok(isHoliday(nudgeText(at(25, 22), "away")));
+  assert.ok(!isHoliday(nudgeText(at(25, 22))));
 });

@@ -1,6 +1,6 @@
 import type { Db } from "../db/db.js";
 import { currentSeason, goalGap, listGoals } from "./goals.js";
-import { activeMode, MODE_RULES, mvdStreak } from "./modes.js";
+import { activeMode, MODE_RULES, modeDays, mvdStreak, nextMode } from "./modes.js";
 import { runResumeTriggers } from "./resume.js";
 import { daysBetween } from "./time.js";
 import type { Item } from "./types.js";
@@ -29,7 +29,10 @@ export async function setHealthScore(db: Db, day: string, score: number, source:
 /**
  * Everything the Today tab shows, in one call. Resume triggers run first so items that came back
  * from a pause show up. After 3+ days away only today is shown: nothing overdue is counted, and
- * open todos older than the gap move quietly to Someday for the Sunday review.
+ * open todos older than the gap move quietly to Someday for the Sunday review. Not when a mode covered the
+ * gap: coming back from a vacation, nothing disappears.
+ *
+ * While a quiet mode is on (vacation, sick), what slipped is only counted, and shown again when it ends.
  */
 export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata") {
   const [resumed, [meta]] = await Promise.all([
@@ -38,7 +41,7 @@ export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata
   ]);
   const lastOpen = meta?.value.day ?? null;
   const daysAway = lastOpen ? daysBetween(lastOpen, today) : 0;
-  const comingBack = daysAway >= 3;
+  const comingBack = daysAway >= 3 && !(await modeDays(db, lastOpen!, today, timeZone)).size;
   if (comingBack) {
     await db.query(
       `update items set someday = true, updated_at = now()
@@ -56,11 +59,12 @@ export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata
   }
 
   // Everything below only reads, so it goes out together (one round trip to the database).
-  const [[log], mode, season, goals, streak, dueToday, overdue, focusItems, resumedItems] = await Promise.all([
+  const [[log], mode, next, season, goals, streak, dueToday, overdue, focusItems, resumedItems] = await Promise.all([
   db.query<{ health_score: number | null; day_mode: DayMode | null; approved_at: string | null; plan: unknown }>(
     `select health_score, day_mode, approved_at, plan from day_log where day = $1`, [today],
   ),
   activeMode(db, today),
+  nextMode(db, today),
   currentSeason(db),
   listGoals(db),
   mvdStreak(db, today),
@@ -90,6 +94,8 @@ export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata
   ),
   resumed.length ? db.query<Item>(`select * from items where id = any($1)`, [resumed]) : Promise.resolve([] as Item[]),
   ]);
+  const quiet = !!mode && MODE_RULES[mode.kind].quiet;
+  const slipped = new Set(overdue.map((i) => i.id));
   const focus = goals.filter((g) => g.status === "focus");
 
   return {
@@ -100,15 +106,19 @@ export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata
     dayMode: log?.day_mode ?? null,
     planApprovedAt: log?.approved_at ?? null,
     mode: mode ? { ...mode, label: MODE_RULES[mode.kind].label } : null,
+    /** A mode planned for later ("Vacation from Friday"). */
+    nextMode: next ? { ...next, label: MODE_RULES[next.kind].label } : null,
+    /** Slipped things a quiet mode is keeping off the screen. */
+    waiting: quiet && !comingBack ? overdue.length : 0,
     mvdStreak: streak,
     northStar: season?.north_star ?? null,
     pillarOrder: season?.pillar_order ?? ["wealth", "health", "wisdom", "joy"],
     focus: focus.map((g) => ({ ...g, gap: goalGap(g, today) })),
     // Max 4 on screen: one per pillar.
     focusItems: pickOnePerPillar(focusItems),
-    due: comingBack ? dueToday.filter((i) => i.due_date === today || i.remind_at) : dueToday,
+    due: comingBack ? dueToday.filter((i) => i.due_date === today || i.remind_at) : quiet ? dueToday.filter((i) => !slipped.has(i.id)) : dueToday,
     // After 3+ days away these were just moved to Someday, so there's nothing to catch up on.
-    overdue: comingBack ? [] : overdue,
+    overdue: comingBack || quiet ? [] : overdue,
     // Items back from a pause show once, at most 3 at a time.
     resumed: resumedItems.slice(0, 3),
     setupDone: !!season,

@@ -6,8 +6,9 @@ import { addToCalendar, askGoogle, cachedGoogle, removeFromCalendar } from "../l
 import { emit } from "../lib/bus";
 import { removeCachedItem } from "../lib/db";
 import { cancelReminder } from "../lib/notify";
-import { CHECK_LABEL, receiptLine, whenLabel } from "../lib/logic";
+import { CHECK_LABEL, receiptLine, whenLabel, ymd } from "../lib/logic";
 import { MODE_ICON } from "../lib/icons/pick";
+import { modeTitle } from "../lib/modeText";
 import { font, radius, useTheme } from "../lib/theme";
 import type { Card, Item } from "../lib/types";
 import { ROLE_LABEL, TYPE_LABEL as KIND_LABEL } from "../lib/types";
@@ -41,7 +42,7 @@ export function headline(c: Card): string {
     case "people": return c.changes.map((x) => `${x.added ? "" : "No longer: "}${x.name} ${ROLE_LABEL[x.role]}`).join(" · ");
     case "person": return c.created ? "New person" : "Updated person";
     case "updated": return ACTION_LABEL[c.action] ?? "Updated";
-    case "mode": return `${c.mode.label} until ${c.mode.ends_on}`;
+    case "mode": return c.ended ? `${c.mode.label} ended` : modeTitle(c.mode, ymd(new Date()));
     case "moment_fallback": return "Kept as a moment";
     case "journal": return "Kept in your journal";
     case "routine": return { created: c.routine.kind === "block" ? "Blocked in your week" : "In your week", updated: "Routine changed", stopped: "Routine stopped" }[c.action];
@@ -132,7 +133,8 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
       </Row>
       {card.kind === "journal" ? <Muted numberOfLines={3} style={{ textDecorationLine: undone ? "line-through" : "none" }}>“{card.text}”</Muted> : null}
       {card.kind === "place" || card.kind === "place_pin" || card.kind === "place_choices" ? <PlaceCardBody card={card} undone={!!undone} /> : null}
-      {card.kind === "mode" ? <Muted>{card.pausedCount ? `${card.pausedCount} item${card.pausedCount > 1 ? "s" : ""} paused till then.` : "Nothing needed pausing."}</Muted> : null}
+      {card.kind === "mode" ? <Muted>{card.ended ? (card.pausedCount ? `${card.pausedCount} thing${card.pausedCount > 1 ? "s are" : " is"} back.` : "Back to normal.")
+        : card.pausedCount ? `${card.pausedCount} thing${card.pausedCount > 1 ? "s pause" : " pauses"} and ${card.pausedCount > 1 ? "come" : "comes"} back when it ends.` : "Nothing needs pausing."}</Muted> : null}
       {card.kind === "duplicate" && !card.people ? <Muted>You already have “{card.existing.title}”.</Muted> : null}
       {card.kind === "duplicate" && card.people?.length ? <Muted>{card.people.map((p) => `${p.name} ${ROLE_LABEL[p.role]} it`).join(" · ")}</Muted> : null}
       {card.kind === "saved" && card.people?.length ? <Muted>{card.people.map((p) => `${ROLE_LABEL[p.role]} ${p.name}`).join(" · ")}</Muted> : null}
@@ -153,6 +155,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
             </>
           ) : null}
           {card.kind === "routine" ? <Link icon="pencil-simple" label="Edit" onPress={() => router.push("/routines")} /> : null}
+          {card.kind === "mode" ? <Link icon="pencil-simple" label="Edit" onPress={() => router.push("/modes")} /> : null}
           {card.kind === "journal" ? <Link label="Open journal" onPress={() => router.push("/journal")} /> : null}
           {item?.type === "moment" ? <Link label="See moments" onPress={() => router.push("/moments")} /> : null}
           {card.kind === "duplicate" && !card.people ? <Link label="Keep only the old one" onPress={() => void keepOriginal()} disabled={busy} /> : null}

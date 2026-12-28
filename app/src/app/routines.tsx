@@ -164,7 +164,7 @@ export default function Routines() {
                 <PillarMark pillar={r.pillar} size={22} />
                 <View style={{ flex: 1 }}>
                   <Body>{r.title}</Body>
-                  <Muted>{[describe(r), r.priority === "should" ? null : PRIORITY_LABEL[r.priority].toLowerCase(), r.remind ? null : "no ping"].filter(Boolean).join(" · ")}</Muted>
+                  <Muted>{[r.paused ? "Paused for now" : null, describe(r), r.priority === "should" ? null : PRIORITY_LABEL[r.priority].toLowerCase(), r.remind ? null : "no ping"].filter(Boolean).join(" · ")}</Muted>
                 </View>
                 {r.strip.some((x) => x !== "off") ? <Strip strip={r.strip} /> : null}
               </Pressable>

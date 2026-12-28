@@ -69,7 +69,7 @@ export type Card =
   | { kind: "people"; item: Item; changes: CardPerson[] }
   | { kind: "person"; person: Person; created: boolean }
   | { kind: "updated"; item: Item; action: string }
-  | { kind: "mode"; mode: { id: string; kind: ModeKind; ends_on: string; label: string }; pausedCount: number }
+  | { kind: "mode"; mode: { id: string; kind: ModeKind; starts_on?: string; ends_on: string; label: string }; pausedCount: number; ended?: boolean }
   | { kind: "moment_fallback"; item: Item }
   /** A write-up of their day, kept straight in the journal. */
   | { kind: "journal"; text: string }
@@ -110,7 +110,7 @@ export interface Mode { id: string; kind: ModeKind; starts_on: string; ends_on: 
 
 export interface Today {
   today: string; comingBack: boolean; daysAway: number; healthScore: number | null; dayMode: "push" | "steady" | "recover" | null;
-  planApprovedAt: string | null; mode: Mode | null; mvdStreak: number; northStar: string | null; pillarOrder: Pillar[];
+  planApprovedAt: string | null; mode: Mode | null; nextMode?: Mode | null; /** Slipped things a quiet mode keeps off the screen. */ waiting?: number; mvdStreak: number; northStar: string | null; pillarOrder: Pillar[];
   focus: Goal[]; focusItems: Item[]; due: Item[]; resumed: Item[]; setupDone: boolean;
   /** Past their day and still open (servers from 15 Dec 2026). */
   overdue?: Item[];
@@ -152,11 +152,11 @@ export const LIST_META: Record<StarterList, { label: string; pillar: Pillar; ver
 };
 
 export const MODE_META: Record<ModeKind, { label: string; days: number; blurb: string }> = {
-  mvd: { label: "Minimum viable day", days: 1, blurb: "Just today. Three small things, nothing else counts against you." },
-  sick: { label: "Sick", days: 3, blurb: "Health and study todos pause. Rest is the plan." },
-  crunch: { label: "Crunch", days: 5, blurb: "Only work and must-dos show. The rest waits." },
-  away: { label: "Away", days: 3, blurb: "Errands and gym pause. Reminders still come." },
+  away: { label: "Vacation", days: 3, blurb: "Routines, chores and work pause. No goal checks." },
+  sick: { label: "Sick", days: 3, blurb: "Routines and work pause, no evening nudge. Rest is the plan." },
   low_mood: { label: "Low mood", days: 2, blurb: "Lighter suggestions. Nothing far off nags you." },
+  crunch: { label: "Crunch", days: 5, blurb: "Work and must-dos only. Wisdom and Joy wait." },
+  mvd: { label: "Minimum viable day", days: 1, blurb: "Just today. Three small things, nothing else counts against you." },
 };
 
 export const PAUSE_LABEL: Record<PauseReason, string> = {

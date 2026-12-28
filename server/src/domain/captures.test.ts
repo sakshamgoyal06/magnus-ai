@@ -4,7 +4,7 @@ import type { Db } from "../db/db.js";
 import { createTestDb } from "../db/testDb.js";
 import { processCapture, undoCapture, type CaptureDeps } from "./captures.js";
 import { createItem, getItem, listItems } from "./items.js";
-import { activeMode } from "./modes.js";
+import { activeMode, startMode } from "./modes.js";
 
 const blank: SaveItem = {
   type: "todo", title: "", list: null, original_text: null, pillar: null, due_date: null, remind_at: null,
@@ -143,7 +143,7 @@ describe("capture pipeline", () => {
       reply: null, invalid: 0,
       actions: [
         { tool: "update_item", input: { item_id: book.id, action: "progress", rating: null, note: null, pause_reason: null, resume_on: null, resume_when_person: null, progress_add: 20, progress_set: null, progress_stage: null } },
-        { tool: "set_mode", input: { kind: "sick", ends_on: null, place: null } },
+        { tool: "set_mode", input: { kind: "sick", starts_on: null, ends_on: null, place: null } },
         { tool: "save_item", input: { ...blank, type: "moment", title: "Fever since morning" } },
       ],
     }));
@@ -156,6 +156,30 @@ describe("capture pipeline", () => {
     expect(await activeMode(db, "2026-12-03")).toBeNull();
     expect((await listItems(db)).map((i) => i.title)).toEqual(["Sapiens"]);
     expect(await undoCapture(db, r.captureId, "Asia/Kolkata", now())).toBe(false);
+  });
+
+  it("\"I'm back\" ends the mode, and Undo turns it on again", async () => {
+    const milk = await createItem(db, { type: "shopping", title: "Milk" });
+    await startMode(db, "2026-12-02", "away", { endsOn: "2026-12-06" });
+    const seen: (string | null)[] = [];
+    const brain = new FakeBrain((i) => { seen.push(i.activeMode); return { reply: "Welcome back.", invalid: 0, actions: [{ tool: "set_mode", input: { kind: "off", starts_on: null, ends_on: null, place: null } }] }; });
+    const r = await processCapture(deps(brain), { clientId: "back", kind: "text", text: "I'm back" });
+    expect(seen[0]).toContain("Vacation until 2026-12-06. They're off.");
+    expect(r.cards).toMatchObject([{ kind: "mode", ended: true, pausedCount: 1 }]);
+    expect((await getItem(db, milk.id))!.status).toBe("active");
+    await undoCapture(db, r.captureId, "Asia/Kolkata", now());
+    expect((await activeMode(db, "2026-12-02"))!.ends_on).toBe("2026-12-06");
+    expect((await getItem(db, milk.id))!.status).toBe("paused");
+  });
+
+  it("a mode that can't last that long says so and keeps the rest of the message", async () => {
+    const brain = new FakeBrain(() => ({ reply: "Rest up.", invalid: 0, actions: [
+      { tool: "set_mode", input: { kind: "sick", starts_on: null, ends_on: "2027-02-02", place: null } },
+      { tool: "save_item", input: { ...blank, type: "todo", title: "Book the doctor" } },
+    ] }));
+    const r = await processCapture(deps(brain), { clientId: "long", kind: "text", text: "sick till february, book the doctor" });
+    expect(r.reply).toBe("Sick can last at most 14 days.");
+    expect((await listItems(db)).map((i) => i.title)).toEqual(["Book the doctor"]);
   });
 
   it("coaches a task dump: asks first and saves nothing, then saves the plan once it's talked through", async () => {

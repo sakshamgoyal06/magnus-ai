@@ -8,7 +8,7 @@ import { shouldTidy, type VoiceTidier } from "../ai/tidy.js";
 import type { Db } from "../db/db.js";
 import { countAsks, isTaskDump, talksRoutine, wantsCoaching } from "../ai/router.js";
 import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete, updateItem } from "./items.js";
-import { activeMode, endMode, MODE_RULES, startMode } from "./modes.js";
+import { activeMode, describeMode, endMode, MODE_RULES, ModeError, nextMode, restoreMode, startMode, type Mode } from "./modes.js";
 import { resumeForPerson } from "./resume.js";
 import { createEntry, todayMood } from "./journal.js";
 import type { Journaler } from "../ai/journal.js";
@@ -69,7 +69,8 @@ export type Card =
   | { kind: "people"; item: Item; changes: CardPerson[] }
   | { kind: "person"; person: Person; created: boolean }
   | { kind: "updated"; item: Item; action: string }
-  | { kind: "mode"; mode: { id: string; kind: string; ends_on: string; label: string }; pausedCount: number }
+  /** ended: it is over (or a planned one was cancelled) and what it paused is back. */
+  | { kind: "mode"; mode: { id: string; kind: string; starts_on?: string; ends_on: string; label: string }; pausedCount: number; ended?: boolean }
   | { kind: "moment_fallback"; item: Item }
   /** A write-up of their day, kept straight in the journal. */
   | { kind: "journal"; text: string }
@@ -90,11 +91,13 @@ export type Card =
   | { kind: "place_choices"; query: string; near: string | null; choices: PlaceHit[]; itemId: string | null; itemTitle: string | null; error?: string | null };
 
 interface UndoStep {
-  op: "delete" | "restore_state" | "end_mode" | "spend_delete" | "spend_restore" | "spend_undelete"
+  op: "delete" | "restore_state" | "end_mode" | "mode_restore" | "spend_delete" | "spend_restore" | "spend_undelete"
     | "list_archive" | "person_delete" | "person_restore" | "untag" | "retag" | "placement" | "journal_delete"
     | "place_delete" | "place_restore" | "routine_delete" | "routine_restore" | "photos_detach";
   /** journal_delete: the entry's client id. */
   id: string;
+  /** mode_restore: the last day it had. */
+  endsOn?: string;
   state?: Partial<Item>;
   spend?: Spend;
   evidenceId?: string | null;
@@ -241,8 +244,9 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   const clock = { tz: deps.timeZone, now };
   // "Gym in the morning, read in the evening": how their days go, not today's list.
   const steady = !input.sharedUrl && talksRoutine(words);
-  const [mode, openItems, seeds, chosen, { preview, organize }, recallRows, mood, context, money, coaching, started, plateLoad, savedPlaces, week] = await Promise.all([
+  const [mode, planned, openItems, seeds, chosen, { preview, organize }, recallRows, mood, context, money, coaching, started, plateLoad, savedPlaces, week] = await Promise.all([
     activeMode(db, today),
+    nextMode(db, today),
     // Match before make: only the open items closest to these words, not every open item.
     closestOpen(db, words, today, deps.timeZone),
     db.query<{ title: string }>(
@@ -290,7 +294,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       now: describeNow(now, deps.timeZone),
       today,
       timeZone: deps.timeZone,
-      activeMode: mode ? `${MODE_RULES[mode.kind].label} until ${mode.ends_on}` : null,
+      activeMode: describeMode(mode, planned),
       openItems,
       poemSeeds: seeds.map((s) => s.title),
       mood,
@@ -562,13 +566,23 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
         }
       } else if (action.tool === "set_mode") {
         const a = action.input;
-        const r = await startMode(tx, today, a.kind, { endsOn: a.ends_on ?? undefined, place: a.place ?? undefined });
+        const card = (m: Mode) => ({ id: m.id, kind: m.kind, starts_on: m.starts_on, ends_on: m.ends_on, label: MODE_RULES[m.kind].label });
+        const before = (m: Mode) => undo.push({ op: "mode_restore", id: m.id, endsOn: m.ends_on });
+        if (a.kind === "off") {
+          const over = (await activeMode(tx, today)) ?? (await nextMode(tx, today));
+          if (!over) continue;
+          const { resumedIds } = await endMode(tx, over.id, today);
+          before(over);
+          cards.push({ kind: "mode", mode: card(over), pausedCount: resumedIds.length, ended: true });
+          continue;
+        }
+        // A date that can't work (too long, or the wrong way round) must not lose the rest of the message.
+        const r = await startMode(tx, today, a.kind, { startsOn: a.starts_on ?? undefined, endsOn: a.ends_on ?? undefined, place: a.place ?? undefined })
+          .catch((e) => { if (e instanceof ModeError) return e; throw e; });
+        if (r instanceof ModeError) { reply = r.message; continue; }
+        [...r.cancelled, ...(r.replaced ? [r.replaced] : [])].forEach(before);
         undo.push({ op: "end_mode", id: r.mode.id });
-        cards.push({
-          kind: "mode",
-          mode: { id: r.mode.id, kind: r.mode.kind, ends_on: r.mode.ends_on, label: MODE_RULES[r.mode.kind].label },
-          pausedCount: r.pausedIds.length,
-        });
+        cards.push({ kind: "mode", mode: card(r.mode), pausedCount: r.pausedIds.length });
       }
     }
 
@@ -865,6 +879,7 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
         await restoreSpend(tx, step.spend, step.evidenceId);
       }
       else if (step.op === "end_mode") await endMode(tx, step.id, today);
+      else if (step.op === "mode_restore" && step.endsOn) await restoreMode(tx, { id: step.id, ends_on: step.endsOn }, today);
       else if (step.op === "journal_delete") await deleteJournalByClientId(tx, step.id);
       else if (step.op === "routine_delete") await removeRoutine(tx, step.id);
       else if (step.op === "routine_restore" && step.routine) await restoreRoutine(tx, step.routine, { tz: timeZone, now });

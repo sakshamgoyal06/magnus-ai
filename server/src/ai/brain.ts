@@ -148,7 +148,9 @@ export const UpdateItem = z.object({
 export type UpdateItem = z.infer<typeof UpdateItem>;
 
 export const SetMode = z.object({
-  kind: z.enum(MODE_KINDS),
+  /** off: the current mode is over ("I'm back", "feeling better"). */
+  kind: z.enum([...MODE_KINDS, "off"]),
+  starts_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
   ends_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
   place: z.string().nullable(),
 });

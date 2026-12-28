@@ -5,16 +5,18 @@ import React, { useEffect, useRef, useState } from "react";
 import { Alert, BackHandler, Pressable, Text, TextInput, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { openPictures } from "../components/BoardBits";
 import { EveningNudgeCard } from "../components/EveningNudge";
 import { Icon, MagnusMark, Tile } from "../components/Icon";
+import { MAX_PHOTOS, PhotoPicker } from "../components/ItemPhotos";
 import { JournalCandidates } from "../components/JournalCandidates";
 import { LooseEnds } from "../components/LooseEnds";
 import { OffYourMind } from "../components/OffYourMind";
 import { CountUp, StampProgress } from "../components/NewYearBits";
 import { CategoryIcon } from "../components/SpendBits";
-import { Body, Button, Card, H1, H2, H3, IconButton, Label, Mono, Muted, PillarMark, Row, Screen } from "../components/ui";
+import { Body, Button, Card, Field, H1, H2, H3, IconButton, Label, Mono, Muted, PillarMark, Row, Screen } from "../components/ui";
 import { eventsBetween } from "../lib/calendar";
-import { closeDay, closeDraft, closedDay, dayApi, emptyHead, saveDraft, type CloseDraft, type Closing, type DayFacts, type DayReview } from "../lib/day";
+import { closeDay, closeDraft, closedDay, dayApi, emptyHead, keepPhotos, saveDraft, unsent, type CloseDraft, type Closing, type DayFacts, type DayReview } from "../lib/day";
 import { useDictation } from "../lib/dictation";
 import { closingDay, reviewLine } from "../lib/evening";
 import { useCached } from "../lib/hooks";
@@ -45,7 +47,7 @@ function CloseDay() {
   const review = data?.facts.day === day ? data : null;
   const [draft, setDraft] = useState<CloseDraft>(() => closeDraft(day));
   /** Closed on this phone already: go straight to what was said, unless words are half written. */
-  const [waiting, setWaiting] = useState(() => closedDay() === day && !draft.text.trim() && !draft.dump.trim());
+  const [waiting, setWaiting] = useState(() => closedDay() === day && !unsent(draft));
   const [step, setStep] = useState<Step>(waiting ? "review" : "look");
   const [closed, setClosed] = useState<Closing | null>(null);
   const [left, setLeft] = useState<number | null>(null);
@@ -64,7 +66,7 @@ function CloseDay() {
 
   // Closed on another phone, or read since: show what Magnus said, unless you've already moved on from here.
   useEffect(() => {
-    if (moved.current || !review?.closed || draft.text.trim() || draft.dump.trim()) return;
+    if (moved.current || !review?.closed || unsent(draft)) return;
     setClosed(review.closed);
     setWaiting(false);
     setStep("review");
@@ -88,6 +90,12 @@ function CloseDay() {
   async function close(words: Words) {
     setBusy(true);
     try {
+      const { photos, caption } = draft;
+      if (photos.length) {
+        // Out of the draft first, so trying again after a failed close never keeps them twice.
+        change({ photos: [], caption: "" });
+        await keepPhotos({ photos, caption });
+      }
       const done = await closeDay({ ...draft, ...words }, calendar);
       moved.current = true;
       setDumpId(await emptyHead(words));
@@ -255,7 +263,7 @@ function Figure({ n, label }: { n: string; label: string }) {
   return <View style={{ flex: 1 }}><Text style={{ fontFamily: font.headingBold, fontSize: 22, lineHeight: 30, color: t.ink, ...tabular }}>{n}</Text><Muted>{label}</Muted></View>;
 }
 
-/** Step 3: mood, energy, today's journal entry, and whatever else is in your head. Typed or spoken, all optional. */
+/** Step 3: mood, energy, today's journal entry, photos, and whatever else is in your head. Typed or spoken, all optional. */
 function HowWasIt({ draft: d, change, ask, entries, busy, onClose }: {
   draft: CloseDraft; change: (p: Partial<CloseDraft>) => void; ask: string; entries: DayFacts["entries"]; busy: boolean;
   onClose: (words: Words) => void;
@@ -276,7 +284,12 @@ function HowWasIt({ draft: d, change, ask, entries, busy, onClose }: {
   }
   async function finish() { onClose(words(dict.listening ? await dict.stop() : "")); }
   const said = entries.filter((e) => e.summary);
-  const nothing = !d.text.trim() && !d.dump.trim() && d.mood == null && !dict.listening;
+  async function addPhotos(from: "camera" | "gallery") {
+    if (dict.listening) change(words(await dict.stop()));
+    const uris = await openPictures(from, MAX_PHOTOS - d.photos.length);
+    if (uris.length) change({ photos: [...d.photos, ...uris].slice(0, MAX_PHOTOS) });
+  }
+  const nothing = !unsent(d) && d.mood == null && !dict.listening;
 
   return (
     <>
@@ -315,6 +328,15 @@ function HowWasIt({ draft: d, change, ask, entries, busy, onClose }: {
         </Card>
       ) : null}
       <JournalCandidates />
+
+      <Card style={{ gap: 12, marginTop: 4 }}>
+        <Row gap={12} style={{ alignItems: "flex-start" }}>
+          <Icon name="images" size={22} style={{ marginTop: 1 }} />
+          <View style={{ flex: 1, gap: 2 }}><H3>Photos from today</H3><Muted>Kept as a moment of the day, in your Journal.</Muted></View>
+        </Row>
+        <PhotoPicker photos={d.photos} onPick={(from) => void addPhotos(from)} onRemove={(u) => change({ photos: d.photos.filter((x) => x !== u) })} />
+        {d.photos.length ? <Field value={d.caption} onChangeText={(caption) => change({ caption })} accessibilityLabel="About the photos" placeholder="A line about it, if you like" /> : null}
+      </Card>
 
       <WordsCard title="Empty your head" line="To-dos, worries, ideas for tomorrow. Magnus files them, so you don't have to hold them overnight." hint="Call the bank, that trip idea…" label="Empty your head"
         value={d.dump} live={dict.listening && into === "dump" ? dict.live : null} onChange={(dump) => change({ dump })} onMic={() => void mic("dump")} icon="brain" />

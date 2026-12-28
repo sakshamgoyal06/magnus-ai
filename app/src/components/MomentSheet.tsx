@@ -5,11 +5,11 @@ import { Pressable, View } from "react-native";
 import { useDictation } from "../lib/dictation";
 import { hhmm } from "../lib/logic";
 import { addMoment } from "../lib/moments";
-import { PILLAR_LABEL, PILLARS, useTheme, type Pillar } from "../lib/theme";
+import { PILLAR_LABEL, PILLARS, type Pillar } from "../lib/theme";
 import type { Item } from "../lib/types";
 import { openPictures } from "./BoardBits";
 import { Icon } from "./Icon";
-import { MAX_PHOTOS, PhotoStrip } from "./ItemPhotos";
+import { MAX_PHOTOS, PhotoPicker, PhotoStrip } from "./ItemPhotos";
 import { Body, Button, Card, Chip, Field, Label, Muted, PillarMark, Row, Sheet } from "./ui";
 
 /**
@@ -53,14 +53,7 @@ export function MomentSheet({ visible, onClose }: { visible: boolean; onClose: (
       <Field value={dict.listening ? joined(dict.live) : text} onChangeText={setText} editable={!dict.listening} multiline autoFocus accessibilityLabel="Moment"
         placeholder={dict.listening ? "Listening…" : "Chai on the roof with Papa"} style={{ minHeight: 88, textAlignVertical: "top" }} />
       {dict.error ? <Muted>{dict.error.message}</Muted> : null}
-      <PhotoStrip item={{ id: "new", photos, photo_links: Object.fromEntries(photos.map((u) => [u, u])) }} onRemove={(u) => setPhotos((p) => p.filter((x) => x !== u))}>
-        {photos.length < MAX_PHOTOS ? (
-          <>
-            <PhotoTile icon="camera" label="Camera" onPress={() => void add("camera")} />
-            <PhotoTile icon="images" label="Gallery" onPress={() => void add("gallery")} />
-          </>
-        ) : null}
-      </PhotoStrip>
+      <PhotoPicker photos={photos} onPick={(from) => void add(from)} onRemove={(u) => setPhotos((p) => p.filter((x) => x !== u))} />
       <Label>Part of (if you like)</Label>
       <Row gap={8} style={{ flexWrap: "wrap" }}>
         {PILLARS.map((p) => <Chip key={p} label={PILLAR_LABEL[p]} icon={p} pillar={p} selected={pillar === p} onPress={() => setPillar(pillar === p ? null : p)} />)}
@@ -70,17 +63,6 @@ export function MomentSheet({ visible, onClose }: { visible: boolean; onClose: (
         <Button title="Keep it" disabled={!text.trim() && !dict.listening && !photos.length} onPress={() => void save()} style={{ flex: 1 }} />
       </Row>
     </Sheet>
-  );
-}
-
-function PhotoTile({ icon, label, onPress }: { icon: "camera" | "images"; label: string; onPress: () => void }) {
-  const t = useTheme();
-  return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={icon === "camera" ? "Take a photo" : "Add from gallery"}
-      style={({ pressed }) => ({ width: 72, height: 72, borderRadius: 12, borderWidth: 1.5, borderStyle: "dashed", borderColor: t.line, alignItems: "center", justifyContent: "center", gap: 2, opacity: pressed ? 0.6 : 1 })}>
-      <Icon name={icon} size={22} color={t.ink} />
-      <Muted style={{ fontSize: 12 }}>{label}</Muted>
-    </Pressable>
   );
 }
 

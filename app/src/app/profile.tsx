@@ -1,161 +1,66 @@
-import Constants from "expo-constants";
 import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { Alert, Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import type { IconName } from "../components/Icon";
-import { BackBar, Body, Button, Card, Chip, Field, H1, H2, Label, Mono, Muted, NavRow, Notice, Row, Screen, Sheet } from "../components/ui";
+import { BackBar, H1, Muted, NavRow, Panel, Row, Screen } from "../components/ui";
 import { getConnection } from "../lib/api";
-import { account, cachedUser, DELETE_PHRASE, deviceTimeZone, type Me } from "../lib/auth";
+import { account, cachedUser, type Me } from "../lib/auth";
 import { useTopic } from "../lib/bus";
-import { getKv, outboxCount } from "../lib/db";
-import { setVoiceLang, VOICE_LANGS, voiceLang, type VoiceLang } from "../lib/dictation";
-import { font, useTheme } from "../lib/theme";
+import { font, useTheme, type Tone } from "../lib/theme";
 
-/** Version from app.json; build is the GitHub Actions run number that made this APK (same as the APK's file name). */
-const APP_VERSION = Constants.expoConfig?.version ?? "?";
-const APP_BUILD = process.env.EXPO_PUBLIC_BUILD_NUMBER
-  ? `${process.env.EXPO_PUBLIC_BUILD_NUMBER} (code ${Constants.expoConfig?.android?.versionCode ?? "?"})`
-  : `dev (code ${Constants.expoConfig?.android?.versionCode ?? "?"})`;
-const APP_COMMIT = (process.env.EXPO_PUBLIC_COMMIT ?? "").slice(0, 7);
+type Href = "/about" | "/goals" | "/people" | "/spends" | "/places" | "/settings" | "/lessons" | "/knows" | "/routines" | "/modes" | "/account" | "/admin";
 
-const USAGE: [keyof Me["usage"]["today"], string][] = [["captures", "Captures"], ["journal", "Journal entries"], ["aiReads", "AI reads"], ["drafts", "Drafts"]];
-
-/** One menu for everything about you that isn't today: Magnus's picture of you, goals, people, money, settings. */
-const MENU: [IconName, string, string, "/about" | "/goals" | "/people" | "/spends" | "/places" | "/settings" | "/lessons" | "/knows" | "/routines" | "/modes"][] = [
-  ["identification-card", "What Magnus knows about you", "About you, and your goal and what matters for each pillar. Magnus reads this before every reply.", "/about"],
-  ["target", "Goals and season", "North star, one focus per pillar, non-negotiables, day times.", "/goals"],
-  ["repeat", "Routines and your week", "What you do on most days, work hours, and whether it all fits.", "/routines"],
-  ["suitcase-rolling", "Modes", "Vacation, sick and other days that aren't ordinary. Pauses what doesn't fit.", "/modes"],
-  ["users", "People", "Who Magnus knows about, birthdays, what they've seen and want.", "/people"],
-  ["wallet", "Money", "Spends from chat and bank emails, and what to check.", "/spends"],
-  ["map-pin", "Places", "Pins and places you picked, place reminders, today's route.", "/places"],
-  ["gear", "Settings and connections", "Google, calendars, health app, sync, widgets.", "/settings"],
-  ["magnus", "What Magnus learned", "Where things go, learned from your moves.", "/lessons"],
-  ["compass", "What What now has learned", "What you tend to start and skip, what it reads from your phone, and a way to forget it.", "/knows"],
+/** Everything about you that isn't today, in the four groups you'd look for it under. */
+const MENU: { title: string; icon: IconName; tone: Tone; rows: [IconName, string, Href][] }[] = [
+  { title: "Your life", icon: "target", tone: "time", rows: [
+    ["target", "Goals and season", "/goals"],
+    ["repeat", "Routines and your week", "/routines"],
+    ["suitcase-rolling", "Modes: vacation, sick and more", "/modes"],
+  ] },
+  { title: "Kept for you", icon: "hand-heart", tone: "wealth", rows: [
+    ["wallet", "Money", "/spends"],
+    ["users", "People", "/people"],
+    ["map-pin", "Places", "/places"],
+  ] },
+  { title: "What Magnus knows", icon: "magnus", tone: "mind", rows: [
+    ["identification-card", "About you", "/about"],
+    ["folder", "Where your things go", "/lessons"],
+    ["compass", "How What now picks for you", "/knows"],
+  ] },
+  { title: "App", icon: "gear", tone: "plain", rows: [
+    ["gear", "Settings and connections", "/settings"],
+    ["user", "Account, voice and your data", "/account"],
+  ] },
 ];
 
-/** You: who you are (Google), the menu, preferences, today's usage, sign out, export, delete. */
+/** You: who you are and the way to everything that isn't today. */
 export default function Profile() {
   const t = useTheme();
   useTopic("account");
-  const [me, setMe] = useState<Me | null>(() => { const u = cachedUser(); const usage = getKv<Me["usage"]>("auth.usage"); return u ? { user: u, usage: usage ?? (null as never) } : null; });
-  const [name, setName] = useState(me?.user.name ?? "");
-  const [tz, setTz] = useState(me?.user.timeZone ?? deviceTimeZone());
-  const [lang, setLang] = useState<VoiceLang>(voiceLang());
-  const [busy, setBusy] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const [typed, setTyped] = useState("");
-
-  useEffect(() => {
-    void account.me().then((m) => { setMe(m); setName(m.user.name ?? ""); setTz(m.user.timeZone ?? deviceTimeZone()); }).catch(() => {});
-  }, []);
-
-  const u = me?.user;
-  const dirty = !!u && (name.trim() !== (u.name ?? "") || tz.trim() !== (u.timeZone ?? ""));
-
-  async function save() {
-    setBusy("save");
-    try { const user = await account.update({ name: name.trim(), timeZone: tz.trim() }); setMe((m) => (m ? { ...m, user } : m)); }
-    catch (e) { Alert.alert("Couldn't save", e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(null); }
-  }
-
-  function signOut(everywhere: boolean) {
-    const waiting = outboxCount();
-    Alert.alert(everywhere ? "Sign out on every device?" : "Sign out of this phone?",
-      `${everywhere ? "Every phone signed in to this account is signed out. " : ""}Your data stays in your account.${waiting ? ` ${waiting} thing${waiting === 1 ? "" : "s"} not yet sent from this phone will be lost.` : ""}`, [
-      { text: "Cancel" },
-      { text: "Sign out", style: "destructive", onPress: () => void (everywhere ? account.signOutEverywhere() : account.signOut())
-        .catch((e) => Alert.alert("Couldn't sign out", e instanceof Error ? e.message : String(e))) },
-    ]);
-  }
-
-  async function deleteAccount() {
-    setBusy("delete");
-    try { await account.deleteAccount(typed.trim().toLowerCase()); setDeleting(false); }
-    catch (e) { Alert.alert("Couldn't delete", e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(null); }
-  }
-
-  const initial = (u?.name || u?.email || "Me").trim().charAt(0).toUpperCase();
+  const [user, setUser] = useState<Me["user"] | null>(() => cachedUser());
+  useEffect(() => { void account.me().then((m) => setUser(m.user)).catch(() => {}); }, []);
+  const initial = (user?.name || user?.email || "Me").trim().charAt(0).toUpperCase();
 
   return (
     <Screen header={<BackBar />}>
       <Row gap={14}>
-        <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: t.raised, alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ fontFamily: font.headingBold, fontSize: 28, lineHeight: 36, color: t.ink }}>{initial}</Text>
+        <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: t.raised, alignItems: "center", justifyContent: "center" }}>
+          <Text style={{ fontFamily: font.headingBold, fontSize: 24, lineHeight: 32, color: t.ink }}>{initial}</Text>
         </View>
         <View style={{ flex: 1 }}>
-          <H1 numberOfLines={1}>{u?.name || "Profile"}</H1>
-          <Muted numberOfLines={1}>{u?.email ?? (getConnection() ? "Owner connection, no Google account" : "Not signed in")}</Muted>
+          <H1 numberOfLines={1}>{user?.name || "Profile"}</H1>
+          <Muted numberOfLines={1}>{user?.email ?? (getConnection() ? "Owner connection, no Google account" : "Not signed in")}</Muted>
         </View>
       </Row>
 
-      {u ? (
-        <Card>
-          <Label>Account</Label>
-          <Row><Body style={{ flex: 1 }}>Signed in with</Body><Muted>Google</Muted></Row>
-          <Row><Body style={{ flex: 1 }}>Role</Body><Muted>{u.role === "admin" ? "Admin" : "Member"}</Muted></Row>
-          <Row><Body style={{ flex: 1 }}>User ID</Body><Mono selectable style={{ fontSize: 13 }}>{u.id}</Mono></Row>
-        </Card>
-      ) : null}
-
-      <Card>
-        {MENU.map(([icon, label, line, href]) => <NavRow key={href} icon={icon} label={label} line={line} onPress={() => router.push(href)} />)}
-      </Card>
-
-      <H2>Preferences</H2>
-      <Card>
-        <Field label="What Magnus calls you" value={name} onChangeText={setName} autoCapitalize="words" />
-        <Field label="Time zone" value={tz} onChangeText={setTz} autoCapitalize="none" autoCorrect={false} hint={`This phone says ${deviceTimeZone()}. Reminders, the brief and “today” follow this.`} />
-        {u ? <Button small title="Save" disabled={!dirty} busy={busy === "save"} onPress={() => void save()} /> : null}
-        <Label>Voice</Label>
-        <Row gap={8} style={{ flexWrap: "wrap" }}>
-          {VOICE_LANGS.map((l) => <Chip key={l.code} label={l.label} selected={lang === l.code} onPress={() => { setVoiceLang(l.code); setLang(l.code); }} />)}
-        </Row>
-      </Card>
-
-      {me?.usage ? (
-        <>
-          <H2>Today's usage</H2>
-          <Card>
-            {USAGE.map(([k, label]) => (
-              <Row key={k}><Body style={{ flex: 1 }}>{label}</Body><Muted>{me.usage.today[k] ?? 0} of {me.usage.limits[k] ?? "∞"}</Muted></Row>
-            ))}
-            <Muted>Limits reset at midnight in your time zone. Captures over the limit wait on this phone and send later.</Muted>
-          </Card>
-        </>
-      ) : null}
-
-      {u?.role === "admin" ? <Notice icon="shield-check" title="Admin" line="Users and invites" onPress={() => router.push("/admin")} /> : null}
-
-      <H2>Your data</H2>
-      <Card>
-        <Row gap={8} style={{ flexWrap: "wrap" }}>
-          <Button small kind="secondary" title="Export my data" busy={busy === "export"} onPress={() => {
-            setBusy("export");
-            void account.exportAll().catch((e) => Alert.alert("Couldn't export", e instanceof Error ? e.message : String(e))).finally(() => setBusy(null));
-          }} />
-          <Button small kind="ghost" title="Sign out" onPress={() => signOut(false)} />
-          {u ? <Button small kind="ghost" title="Sign out everywhere" onPress={() => signOut(true)} /> : null}
-        </Row>
-        {u ? <Button small kind="danger" title="Delete account" onPress={() => { setTyped(""); setDeleting(true); }} /> : null}
-      </Card>
-
-      <H2>About</H2>
-      <Card>
-        <Row><Body style={{ flex: 1 }}>Version</Body><Mono selectable>{APP_VERSION}</Mono></Row>
-        <Row><Body style={{ flex: 1 }}>Build</Body><Mono selectable>{APP_BUILD}</Mono></Row>
-        {APP_COMMIT ? <Row><Body style={{ flex: 1 }}>Code</Body><Mono selectable>{APP_COMMIT}</Mono></Row> : null}
-        <Button small kind="secondary" title="Replay onboarding" onPress={() => router.push("/onboarding")} />
-      </Card>
-
-      <Sheet visible={deleting} onClose={() => setDeleting(false)} title="Delete your account">
-        <Body>Everything is deleted from the server: items, lists, goals, journal, spends and your Google connection. This can't be undone. Export first if you want a copy.</Body>
-        <Field label={`Type “${DELETE_PHRASE}” to confirm`} value={typed} onChangeText={setTyped} autoCapitalize="none" autoCorrect={false} placeholder={DELETE_PHRASE} />
-        <Button kind="danger" title="Delete forever" busy={busy === "delete"} disabled={typed.trim().toLowerCase() !== DELETE_PHRASE} onPress={() => void deleteAccount()} />
-        <Button kind="ghost" title="Cancel" onPress={() => setDeleting(false)} />
-      </Sheet>
+      {MENU.map((g) => (
+        <Panel key={g.title} tone={g.tone} icon={g.icon} title={g.title}>
+          <View>
+            {g.rows.map(([icon, label, href]) => <NavRow key={href} tone={g.tone} icon={icon} label={label} onPress={() => router.push(href)} />)}
+            {g.title === "App" && user?.role === "admin" ? <NavRow icon="shield-check" label="Users and invites" onPress={() => router.push("/admin")} /> : null}
+          </View>
+        </Panel>
+      ))}
     </Screen>
   );
 }

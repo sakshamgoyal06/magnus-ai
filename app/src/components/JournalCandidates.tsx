@@ -3,7 +3,7 @@ import { View } from "react-native";
 import { emit } from "../lib/bus";
 import { useCached } from "../lib/hooks";
 import { journalApi } from "../lib/journal";
-import { Button, Card, H3, Muted, Row } from "./ui";
+import { Button, Muted, Panel, Row } from "./ui";
 
 type Data = Awaited<ReturnType<typeof journalApi.candidates>>;
 
@@ -22,9 +22,7 @@ export function JournalCandidates({ evening = false }: { evening?: boolean }) {
   }
 
   return (
-    <Card>
-      <H3>Keep these in your journal?</H3>
-      <Muted>Things you said in chat today that sounded like your day, not a task.</Muted>
+    <Panel tone="mind" icon="chat-circle" title="Keep these?" line="Things you said in chat today that sounded like your day, not a task.">
       {list.map((c) => (
         <View key={`${c.captureId}.${c.index}`} style={{ gap: 6, paddingTop: 8 }}>
           <Muted style={{ fontStyle: "italic" }}>“{c.text}”</Muted>
@@ -34,6 +32,6 @@ export function JournalCandidates({ evening = false }: { evening?: boolean }) {
           </Row>
         </View>
       ))}
-    </Card>
+    </Panel>
   );
 }

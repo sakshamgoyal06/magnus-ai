@@ -3,7 +3,7 @@ import React, { useEffect, useState } from "react";
 import { RefreshControl, View } from "react-native";
 import { Icon } from "../../components/Icon";
 import { ItemRow } from "../../components/ItemRow";
-import { Body, Button, Card, H1, H2, Label, Mono, Muted, PillarMark, ProgressBar, Row, Screen } from "../../components/ui";
+import { Body, Button, Few, H1, Mono, Muted, Panel, PillarMark, ProgressBar, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { markDone } from "../../lib/actions";
 import { api } from "../../lib/api";
@@ -41,15 +41,14 @@ export default function Week() {
       {offline ? <Muted>Offline · showing saved copy</Muted> : null}
 
       {focusGoals.length ? (
-        <Card>
-          <Label>This season's focus</Label>
+        <Panel icon="target" title="This season's focus">
           {focusGoals.map((g) => (
             <View key={g.id} style={{ gap: 4 }}>
               <Row><PillarMark pillar={g.pillar} /><Body style={{ flex: 1 }}>{g.title}</Body>{g.target ? <Mono>{g.current ?? 0}/{g.target}{g.unit ? ` ${g.unit}` : ""}</Mono> : null}</Row>
               {g.target ? <ProgressBar value={(g.current ?? 0) / g.target} color={t.pillar[g.pillar]} /> : null}
             </View>
           ))}
-        </Card>
+        </Panel>
       ) : null}
 
       {days.map((d) => {
@@ -59,11 +58,10 @@ export default function Week() {
         const [y, m, dd] = d.split("-").map(Number);
         const label = d === today ? "Today" : d === addDaysYmd(today, 1) ? "Tomorrow" : new Date(y!, m! - 1, dd!).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short" });
         return (
-          <View key={d} style={{ gap: 6 }}>
-            <H2>{label}</H2>
-            <Card>
+          <Panel key={d} tone={d === today ? "time" : "plain"} title={label}>
+            <View>
               {evs.map((e) => (
-                <Row key={e.id} gap={12} style={{ paddingVertical: 2 }}>
+                <Row key={e.id} gap={12} style={{ minHeight: 40 }}>
                   <Mono style={{ width: 48 }}>{e.allDay ? "all day" : hhmm(e.start)}</Mono>
                   <Icon name="calendar-dots" size={18} color={t.muted} />
                   <Body style={{ flex: 1 }} numberOfLines={1}>{e.title}</Body>
@@ -71,30 +69,25 @@ export default function Week() {
               ))}
               {its.map((i) => <ItemRow key={i.id} item={i} onCheck={() => void markDone(i)} />)}
               {!evs.length && !its.length ? <Muted>Open day.</Muted> : null}
-            </Card>
-          </View>
+            </View>
+          </Panel>
         );
       })}
 
       {data?.waiting.length ? (
-        <View style={{ gap: 6 }}>
-          <H2>Waiting on</H2>
-          <Card>{data.waiting.map((i) => <ItemRow key={i.id} item={i} />)}</Card>
-        </View>
+        <Panel icon="hourglass-medium" title="Waiting on" right={String(data.waiting.length)}>
+          <Few items={data.waiting} max={4}>{(i) => <ItemRow key={i.id} item={i} />}</Few>
+        </Panel>
       ) : null}
 
-      <View style={{ gap: 6 }}>
-        <H2>Last 7 days</H2>
-        <Card>
-          <Body>{data?.done.length ?? 0} things done.</Body>
+        <Panel icon="chart-bar" title="Last 7 days" line={`${data?.done.length ?? 0} things done`}>
           {PILLARS.map((p) => (
             <View key={p} style={{ gap: 4 }}>
               <Row><PillarMark pillar={p} /><Body style={{ flex: 1 }}>{PILLAR_LABEL[p]}</Body><Mono>{Math.round(minutes(p))} min focus</Mono></Row>
               <ProgressBar value={minutes(p) / maxMin} color={t.pillar[p]} />
             </View>
           ))}
-        </Card>
-      </View>
+        </Panel>
       <Button title="Sunday review" kind="secondary" onPress={() => router.push("/review")} />
     </Screen>
   );

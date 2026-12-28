@@ -1,15 +1,11 @@
 import React, { useState } from "react";
-import { Pressable, View } from "react-native";
 import { eveningNudge, setEveningNudge } from "../lib/day";
 import { clockLabel, type EveningNudge } from "../lib/evening";
 import { hhmm, pickTime } from "../lib/pickTime";
-import { useTheme } from "../lib/theme";
-import { Tile } from "./Icon";
-import { Card, H3, Muted, Row, Toggle } from "./ui";
+import { Button, Panel, Toggle } from "./ui";
 
-/** When the evening nudge rings. Tap the time to change it. */
+/** When the evening nudge rings. The switch turns it off. */
 export function EveningNudgeCard() {
-  const t = useTheme();
   const [n, setN] = useState(eveningNudge);
   const save = (next: EveningNudge) => { setN(next); void setEveningNudge(next); };
   async function change() {
@@ -18,17 +14,9 @@ export function EveningNudgeCard() {
     if (at) save({ on: true, time: hhmm(at) });
   }
   return (
-    <Card>
-      <Row gap={14}>
-        <Pressable onPress={() => void change()} accessibilityRole="button" accessibilityLabel={`Evening nudge at ${clockLabel(n.time)}. Change the time`} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 14 }}>
-          <Tile name="bell" size={44} />
-          <View style={{ flex: 1 }}>
-            <H3 color={n.on ? t.ink : t.muted}>{n.on ? `Every evening at ${clockLabel(n.time)}` : "Evening nudge is off"}</H3>
-            <Muted>To journal and close the day. Tap to change the time.</Muted>
-          </View>
-        </Pressable>
-        <Toggle label="Evening nudge" value={n.on} onValueChange={(on) => save({ ...n, on })} />
-      </Row>
-    </Card>
+    <Panel icon="moon-stars" title="Evening nudge" line={n.on ? `Every evening at ${clockLabel(n.time)}, to journal and close the day.` : "Off. It asks you to journal and close the day."}
+      right={<Toggle label="Evening nudge" value={n.on} onValueChange={(on) => save({ ...n, on })} />}>
+      <Button small kind="secondary" title="Change the time" onPress={() => void change()} />
+    </Panel>
   );
 }

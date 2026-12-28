@@ -3,23 +3,29 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, Text, View } from "react-native";
 import { Tile, type IconName } from "../../components/Icon";
 import { ItemRow } from "../../components/ItemRow";
-import { Body, Button, Card, Chip, Field, H1, H2, H3, Muted, NavRow, Notice, Row, Screen, Sheet } from "../../components/ui";
+import { Body, Button, Chip, Few, Field, H1, Label, Muted, Panel, Row, Screen, Sheet } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { api } from "../../lib/api";
 import { useTopic } from "../../lib/bus";
 import { cachedItems } from "../../lib/db";
 import { useCached } from "../../lib/hooks";
-import { font, radius, tabular, useTheme } from "../../lib/theme";
-import { listMeta, rememberLists } from "../../lib/lists";
+import { font, useTheme, type Tone } from "../../lib/theme";
+import { listMeta, rememberLists, TEMPLATE_TONE } from "../../lib/lists";
 import { emit } from "../../lib/bus";
 import { LISTS, type Item, type ListTemplate } from "../../lib/types";
-
-const tile = { width: "48%", flexGrow: 1, borderRadius: radius, padding: 14, minHeight: 128, justifyContent: "space-between", gap: 10 } as const;
 
 type Summary = Awaited<ReturnType<typeof api.lists>>;
 /** Things you keep that aren't lists: who's who, moments from chat, and notes. */
 const KEPT: [IconName, string, "/mind" | "/people" | "/moments" | "/kind/notes"][] = [
   ["brain", "On my mind", "/mind"], ["users", "People", "/people"], ["flower", "Moments", "/moments"], ["note", "Notes", "/kind/notes"],
+];
+/** Lists that are for the same kind of moment sit together, so you look in one place and not through all of them. */
+const GROUPS: { template: ListTemplate; title: string; icon: IconName }[] = [
+  { template: "media", title: "Watch, read, hear", icon: "play" },
+  { template: "place", title: "Go and eat", icon: "map-pin" },
+  { template: "shopping", title: "Buy", icon: "shopping-cart" },
+  { template: "checklist", title: "Checklists", icon: "list-checks" },
+  { template: "notes", title: "Ideas and writing", icon: "lightbulb" },
 ];
 const TEMPLATES: [ListTemplate, string, IconName][] = [
   ["media", "Things to watch, read or hear", "play"], ["place", "Places to go", "map-pin"], ["shopping", "Things to buy", "shopping-cart"],
@@ -27,7 +33,6 @@ const TEMPLATES: [ListTemplate, string, IconName][] = [
 ];
 
 export default function Lists() {
-  const t = useTheme();
   const { data, loading, refresh } = useCached<Summary>("lists.all", () => api.lists(), ["items", "lists"]);
   useTopic("items");
   useTopic("lists");
@@ -46,60 +51,62 @@ export default function Lists() {
     const mine = local.filter((i) => i.list === l && !i.parent_id);
     return { want: mine.filter((i) => i.status === "active").length, doing: mine.filter((i) => i.status === "doing").length, done_this_year: 0 };
   };
-  const doingNow = local.filter((i) => i.list && i.status === "doing" && !i.parent_id).slice(0, 5);
+  const doingNow = local.filter((i) => i.list && i.status === "doing" && !i.parent_id);
 
   return (
     <Screen inTabs refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
-      <Row style={{ justifyContent: "space-between", marginTop: 8 }}>
-        <H1>Lists</H1>
+      <Row gap={8} style={{ marginTop: 8 }}>
+        <H1 style={{ flex: 1 }}>Lists</H1>
+        <Button small kind="secondary" icon="plus" title="New list" onPress={() => setNewOpen(true)} />
         <ProfileButton />
       </Row>
-      <Notice icon="popcorn" title="Free time?" line="Three things from your lists that fit" onPress={() => setFreeOpen(true)} />
 
-      {doingNow.length ? (
-        <View style={{ gap: 8 }}>
-          <H2>In progress</H2>
-          <Card style={{ paddingVertical: 8 }}>{doingNow.map((i) => <ItemRow key={i.id} item={i} />)}</Card>
-        </View>
-      ) : null}
+      <Panel icon="popcorn" title="Free time?" line="Three things from your lists that fit" onPress={() => setFreeOpen(true)}>
+        {doingNow.length ? <View><Label>In progress</Label><Few items={doingNow} max={2}>{(i) => <ItemRow key={i.id} item={i} />}</Few></View> : null}
+      </Panel>
 
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-        {slugs.map((l) => {
-          const c = counts(l);
-          const meta = listMeta(l);
-          return (
-            <Pressable key={l} onPress={() => router.push(`/list/${l}`)} accessibilityRole="button" accessibilityLabel={`${meta.label}: ${c.want} waiting${c.doing ? `, ${c.doing} on` : ""}`}
-              style={({ pressed }) => [tile, { backgroundColor: pressed ? t.sunk : t.surface, borderWidth: t.dark ? 0 : 1, borderColor: t.line }]}>
-              <Row style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-                <Tile name={meta.icon} pillar={meta.pillar} kind="solid" size={46} />
-                <Text style={{ fontFamily: font.headingBold, fontSize: 24, lineHeight: 30, color: c.want ? t.ink : t.muted, ...tabular }}>{c.want}</Text>
-              </Row>
-              <View>
-                <H3 numberOfLines={1}>{meta.label}</H3>
-                <Muted numberOfLines={1}>{[c.doing ? `${c.doing} on` : null, c.done_this_year ? `${c.done_this_year} done this year` : null].filter(Boolean).join(" · ") || (c.want ? "Waiting" : "Empty")}</Muted>
-              </View>
-            </Pressable>
-          );
-        })}
-        <Pressable onPress={() => setNewOpen(true)} accessibilityRole="button" accessibilityLabel="New list"
-          style={({ pressed }) => [tile, { borderWidth: 1.5, borderColor: t.line, opacity: pressed ? 0.7 : 1 }]}>
-          <Tile name="plus" size={46} />
-          <View>
-            <H3>New list</H3>
-            <Muted numberOfLines={1}>Gifts for Maa, Goa trip…</Muted>
-          </View>
-        </Pressable>
-      </View>
+      {GROUPS.map((g) => {
+        const tone = TEMPLATE_TONE[g.template];
+        const mine = slugs.filter((l) => (live?.find((x) => x.slug === l)?.template ?? listMeta(l).template) === g.template);
+        if (!mine.length) return null;
+        return (
+          <Panel key={g.template} tone={tone} icon={g.icon} title={g.title}>
+            <Cells>{mine.map((l) => {
+              const c = counts(l);
+              const meta = listMeta(l);
+              return <Cell key={l} icon={meta.icon} tone={tone} label={meta.label} line={[c.want ? `${c.want} waiting` : null, c.doing ? `${c.doing} on` : null].filter(Boolean).join(" · ") || (c.done_this_year ? `${c.done_this_year} done` : "Empty")} onPress={() => router.push(`/list/${l}`)} />;
+            })}</Cells>
+          </Panel>
+        );
+      })}
+
+      <Panel tone="mind" icon="hand-heart" title="Kept">
+        <Cells>{KEPT.map(([icon, label, href]) => <Cell key={href} icon={icon} tone="mind" label={label} onPress={() => router.push(href)} />)}</Cells>
+      </Panel>
       {hidden.length ? <Muted>Empty for now: {hidden.join(", ")}. Say “add … to {hidden[0]!.toLowerCase()}” and it shows up here.</Muted> : null}
-
-      <H2 style={{ marginTop: 6 }}>Kept</H2>
-      <Card style={{ paddingVertical: 6 }}>
-        {KEPT.map(([icon, label, href]) => <NavRow key={href} icon={icon} label={label} onPress={() => router.push(href)} />)}
-      </Card>
-      <Muted>Everything you want to watch, read, hear, try and make. Say “add … to watch” or share it from any app. Name a new list and Magnus makes it.</Muted>
       <FreeTime open={freeOpen} onClose={() => setFreeOpen(false)} />
       <NewList open={newOpen} onClose={() => setNewOpen(false)} onMade={() => void refresh()} />
     </Screen>
+  );
+}
+
+/** Two to a line. */
+function Cells({ children }: { children: React.ReactNode }) {
+  return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{children}</View>;
+}
+
+/** One list or place to go: its icon, its name and how much is on it. */
+function Cell({ icon, tone, label, line, onPress }: { icon: IconName; tone: Tone; label: string; line?: string; onPress: () => void }) {
+  const t = useTheme();
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={line ? `${label}: ${line}` : label}
+      style={({ pressed }) => ({ width: "48%", flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 58, padding: 9, borderRadius: 14, backgroundColor: pressed ? t.tone[tone].edge : t.wash })}>
+      <Tile name={icon} tone={tone} kind="solid" size={36} />
+      <View style={{ flex: 1 }}>
+        <Text numberOfLines={1} style={{ fontFamily: font.bodySemi, fontSize: 16, lineHeight: 21, color: t.ink }}>{label}</Text>
+        {line ? <Muted numberOfLines={1} style={{ fontSize: 13 }}>{line}</Muted> : null}
+      </View>
+    </Pressable>
   );
 }
 

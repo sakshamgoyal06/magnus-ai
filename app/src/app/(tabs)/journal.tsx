@@ -1,17 +1,17 @@
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { RefreshControl, View } from "react-native";
-import { Icon } from "../../components/Icon";
+import { Pressable, RefreshControl, View } from "react-native";
+import { Icon, Tile } from "../../components/Icon";
 import { JournalCandidates } from "../../components/JournalCandidates";
-import { EntryCard, JournalComposer, MagnusSays, MoodStrip, type ComposerHandle } from "../../components/Journal";
-import { Button, Card, Empty, H1, H2, H3, Muted, NavRow, Row, Screen } from "../../components/ui";
+import { EntryInDay, JournalComposer, MagnusSays, MoodStrip, type ComposerHandle } from "../../components/Journal";
+import { Body, Button, Divider, Empty, Few, H1, Muted, Panel, Row, Screen } from "../../components/ui";
 import { MomentSheet, MomentsOfDay } from "../../components/MomentSheet";
 import { ProfileButton } from "../../components/ProfileButton";
 import { useTopic } from "../../lib/bus";
 import { dayApi, type Closing } from "../../lib/day";
 import { closingDay, digestLine, howItsGoing } from "../../lib/evening";
 import { useCached } from "../../lib/hooks";
-import { entryDay, localEntries, moodDays, refreshJournal, type LocalEntry } from "../../lib/journal";
+import { entryDay, localEntries, moodDays, moodIcon, moodLabel, refreshJournal, type LocalEntry } from "../../lib/journal";
 import { ymd } from "../../lib/logic";
 import { localMoments, momentDay, refreshMomentPhotos } from "../../lib/moments";
 import { rupees } from "../../lib/spends";
@@ -32,8 +32,12 @@ function byDay(entries: LocalEntry[], moments: Item[], closings: Closing[]): Day
   return [...days.values()].sort((a, b) => b.day.localeCompare(a.day));
 }
 
-/** Journal: talk or type at the top, add a moment or close the day, how it's going, then your days, newest first. */
+/** The newest days are open; the ones before are a line each. */
+const OPEN_DAYS = 2;
+
+/** Journal: talk, type, add a moment or close the day in one panel, how it's going, then your days, newest first. */
 export default function JournalTab() {
+  const t = useTheme();
   useTopic("journal", "items");
   const composer = useRef<ComposerHandle>(null);
   const params = useLocalSearchParams<{ voice?: string; write?: string }>();
@@ -66,25 +70,26 @@ export default function JournalTab() {
         <ProfileButton />
       </Row>
 
-      <JournalComposer ref={composer} />
-
-      <Row gap={8}>
-        <Button kind="secondary" icon="flower" title="Add a moment" onPress={() => setAdding(true)} style={{ flex: 1, paddingHorizontal: 8 }} />
-        <Button kind="secondary" icon="moon-stars" title="Close the day" onPress={() => router.push("/close-day")} style={{ flex: 1, paddingHorizontal: 8 }} />
-      </Row>
+      <JournalComposer ref={composer}>
+        <Row gap={8}>
+          <Button small kind="secondary" icon="flower" title="Add a moment" onPress={() => setAdding(true)} style={{ flex: 1, minHeight: 46, paddingHorizontal: 8 }} />
+          <Button small kind="secondary" icon="moon-stars" title="Close the day" onPress={() => router.push("/close-day")} style={{ flex: 1, minHeight: 46, paddingHorizontal: 8 }} />
+        </Row>
+      </JournalComposer>
       <MomentSheet visible={adding} onClose={() => setAdding(false)} />
 
       <JournalCandidates />
 
       {entries.length ? <HowItsGoing entries={entries} /> : null}
 
-      {days.map((d) => <DayGroup key={d.day} d={d} />)}
+      {days.slice(0, OPEN_DAYS).map((d) => <Panel key={d.day} title={dayName(d.day)} line={dayLine(d)} right={d.closing ? <Icon name="moon-stars" size={18} color={t.muted} /> : null}><DayBody d={d} /></Panel>)}
+      {days.length > OPEN_DAYS ? <Earlier days={days.slice(OPEN_DAYS)} /> : null}
 
       {!days.length ? (
         <Empty icon="notebook" title="Nothing here yet, and that's fine" line="Say how today went in a few words. Magnus answers, and remembers what's weighing on you and what you got past." />
       ) : null}
 
-      {moments.length ? <Card style={{ paddingVertical: 6 }}><NavRow icon="flower" label="All moments" line={`${moments.length} kept`} onPress={() => router.push("/moments")} /></Card> : null}
+      {moments.length ? <Panel tone="mind" icon="flower" title="All moments" right={`${moments.length} kept`} onPress={() => router.push("/moments")} /> : null}
       {entries.length ? <View style={{ paddingVertical: 8 }}><Muted style={{ textAlign: "center" }}>The last 60 days are kept on this phone. Older entries stay on your server.</Muted></View> : null}
     </Screen>
   );
@@ -92,20 +97,12 @@ export default function JournalTab() {
 
 /** How often you've written lately and how it has felt. Opens the patterns. */
 function HowItsGoing({ entries }: { entries: LocalEntry[] }) {
-  const t = useTheme();
   const days = moodDays(entries);
   const { count, line } = howItsGoing(days, new Date());
   return (
-    <Card onPress={() => router.push("/patterns")} style={{ gap: 12 }}>
-      <Row>
-        <View style={{ flex: 1 }}>
-          <H3>{count ? `${count} of the last 14 days` : "The last 14 days"}</H3>
-          <Muted>{line}</Muted>
-        </View>
-        <Icon name="caret-right" size={18} color={t.muted} />
-      </Row>
+    <Panel icon="chart-bar" title={count ? `${count} of the last 14 days` : "The last 14 days"} line={line} onPress={() => router.push("/patterns")}>
       <MoodStrip days={days} />
-    </Card>
+    </Panel>
   );
 }
 
@@ -117,22 +114,49 @@ function dayName(day: string): string {
   return new Date(`${day}T12:00:00`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short" });
 }
 
-/** One day: what it held (once it's closed), Magnus's look back, the entries and the moments. */
-function DayGroup({ d }: { d: Day }) {
-  const t = useTheme();
+/** What a closed day held: things done, steps, money. */
+const dayLine = (d: Day) => (d.closing ? digestLine(d.closing.digest, rupees) || null : null);
+
+/** One day: Magnus's look back, the entries, then the moments. */
+function DayBody({ d }: { d: Day }) {
   const c = d.closing;
-  const line = c ? digestLine(c.digest, rupees) : "";
   // The entry written while closing already carries the same answer.
   const told = !!c && d.entries.some((e) => e.view?.entry.reply === c.review);
   return (
-    <View style={{ gap: 8, marginTop: 4 }}>
-      <View>
-        <Row gap={8}><H2 style={{ flex: 1 }}>{dayName(d.day)}</H2>{c ? <Icon name="moon-stars" size={18} color={t.muted} /> : null}</Row>
-        {line ? <Muted>{line}</Muted> : null}
-      </View>
+    <>
       {c && !told ? <MagnusSays text={c.review} /> : null}
-      {d.entries.map((e) => <EntryCard key={e.clientId} e={e} inDay />)}
-      {d.moments.length ? <MomentsOfDay items={d.moments} /> : null}
-    </View>
+      {d.entries.map((e, i) => <React.Fragment key={e.clientId}>{i ? <Divider /> : null}<EntryInDay e={e} /></React.Fragment>)}
+      {d.moments.length ? <>{d.entries.length ? <Divider /> : null}<MomentsOfDay items={d.moments} /></> : null}
+    </>
+  );
+}
+
+/** Older days, a line each: how it felt and what it was about. Tap one to open it here. */
+function Earlier({ days }: { days: Day[] }) {
+  const t = useTheme();
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <Panel icon="calendar-dots" title="Earlier">
+      <Few items={days} max={7}>{(d) => {
+        const e = d.entries[0];
+        const mood = d.closing?.mood ?? e?.view?.entry.mood ?? e?.mood ?? null;
+        const about = e?.view?.entry.summary ?? e?.words ?? d.moments[0]?.title ?? (mood != null ? moodLabel(mood) : dayLine(d));
+        const on = open === d.day;
+        return (
+          <View key={d.day}>
+            <Pressable onPress={() => setOpen(on ? null : d.day)} accessibilityRole="button" accessibilityState={{ expanded: on }}
+              style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 6, opacity: pressed ? 0.6 : 1 })}>
+              <Tile name={mood != null ? moodIcon(mood) : d.moments.length ? "flower" : "notebook"} tone="mind" size={36} />
+              <View style={{ flex: 1 }}>
+                <Muted>{dayName(d.day)}</Muted>
+                <Body numberOfLines={1}>{about}</Body>
+              </View>
+              <Icon name={on ? "caret-up" : "caret-down"} size={14} color={t.muted} />
+            </Pressable>
+            {on ? <View style={{ gap: 10, paddingBottom: 12 }}>{dayLine(d) ? <Muted>{dayLine(d)}</Muted> : null}<DayBody d={d} /><Divider /></View> : null}
+          </View>
+        );
+      }}</Few>
+    </Panel>
   );
 }

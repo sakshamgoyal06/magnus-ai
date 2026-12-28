@@ -188,6 +188,7 @@ function App() {
         <Stack.Screen name="sort" />
         <Stack.Screen name="admin" />
         <Stack.Screen name="profile" />
+        <Stack.Screen name="account" />
         <Stack.Screen name="auth" options={{ animation: "none" }} />
         <Stack.Screen name="google" options={{ presentation: "transparentModal", animation: "none" }} />
       </Stack>

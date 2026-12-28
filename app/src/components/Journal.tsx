@@ -12,15 +12,15 @@ import {
 import { mmss } from "../lib/logic";
 import type { MoodDay } from "../lib/evening";
 import { font, useTheme } from "../lib/theme";
-import { Body, Button, Card, Chip, H3, Label, Muted, Pill, Row } from "./ui";
+import { Body, Button, Card, Chip, H3, IconButton, Label, Muted, Panel, Pill, Row } from "./ui";
 
 export interface ComposerHandle { startVoice(): void; focusText(): void }
 
 /**
  * Talk or type. One tap starts recording and one tap stops and sends, so a long vent needs no
- * holding. A row of mood dots logs just a feeling, no words needed.
+ * holding. A row of mood dots logs just a feeling, no words needed. `children` go at the bottom of the panel.
  */
-export const JournalComposer = forwardRef<ComposerHandle, { onSent?: () => void }>(function JournalComposer({ onSent }, ref) {
+export const JournalComposer = forwardRef<ComposerHandle, { onSent?: () => void; children?: React.ReactNode }>(function JournalComposer({ onSent, children }, ref) {
   const t = useTheme();
   const [text, setText] = useState("");
   const dict = useDictation();
@@ -75,22 +75,16 @@ export const JournalComposer = forwardRef<ComposerHandle, { onSent?: () => void 
   }
 
   return (
-    <Card style={{ gap: 12 }}>
-      <Row gap={12}>
-        <Pressable onPress={() => void start()} accessibilityLabel="Record a journal voice note"
-          style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: t.action, alignItems: "center", justifyContent: "center" }}>
-          <Icon name="microphone" size={30} color={t.actionInk} />
-        </Pressable>
-        <View style={{ flex: 1, gap: 2 }}>
-          <H3>How's it going?</H3>
-          <Muted>Tap to talk, or write below. Magnus reads it and answers.</Muted>
-        </View>
-      </Row>
+    <Panel tone="mind" icon="notebook" title="How's it going?" line="Magnus reads it and answers.">
       <Row gap={8} style={{ alignItems: "flex-end" }}>
+        <Pressable onPress={() => void start()} accessibilityRole="button" accessibilityLabel="Record a journal voice note"
+          style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: t.action, alignItems: "center", justifyContent: "center" }}>
+          <Icon name="microphone" size={24} color={t.actionInk} />
+        </Pressable>
         <TextInput
           ref={input} value={text} onChangeText={setText} multiline placeholder="Aaj kaisa raha…" placeholderTextColor={t.muted}
-          style={{ flex: 1, minHeight: 44, maxHeight: 160, paddingHorizontal: 14, paddingTop: 11, paddingBottom: 11, borderRadius: 14,
-            backgroundColor: t.bg, borderWidth: 1, borderColor: t.line, color: t.ink, fontFamily: font.body, fontSize: 16 }}
+          style={{ flex: 1, minHeight: 48, maxHeight: 160, paddingHorizontal: 14, paddingTop: 13, paddingBottom: 13, borderRadius: 14,
+            backgroundColor: t.bg, borderWidth: 1, borderColor: t.tone.mind.edge, color: t.ink, fontFamily: font.body, fontSize: 16 }}
           accessibilityLabel="Journal entry"
         />
         {text.trim() ? (
@@ -103,13 +97,14 @@ export const JournalComposer = forwardRef<ComposerHandle, { onSent?: () => void 
       <Row gap={6}>
         {[-2, -1, 0, 1, 2].map((m) => (
           <Pressable key={m} onPress={() => void mood(m)} accessibilityRole="button" accessibilityLabel={`Mood ${moodLabel(m)}`}
-            style={({ pressed }) => ({ flex: 1, alignItems: "center", gap: 4, paddingVertical: 10, borderRadius: 14, backgroundColor: pressed ? t.raised : t.sunk })}>
+            style={({ pressed }) => ({ flex: 1, alignItems: "center", gap: 4, paddingVertical: 10, borderRadius: 14, backgroundColor: pressed ? t.tone.mind.edge : t.wash })}>
             <Icon name={moodIcon(m)} size={26} />
             <Text style={{ fontFamily: font.bodyMedium, fontSize: 13, color: t.muted }}>{moodLabel(m)}</Text>
           </Pressable>
         ))}
       </Row>
-    </Card>
+      {children}
+    </Panel>
   );
 });
 
@@ -142,22 +137,25 @@ export function MoodStrip({ days }: { days: MoodDay[] }) {
 export function MagnusSays({ text }: { text: string }) {
   const t = useTheme();
   return (
-    <View style={{ flexDirection: "row", gap: 10, backgroundColor: t.sunk, borderRadius: 14, padding: 12 }}>
-      <View style={{ marginTop: 3 }}><MagnusMark size={18} /></View>
+    <View style={{ flexDirection: "row", gap: 10, backgroundColor: t.tone.mind.bg, borderRadius: 14, padding: 12 }}>
+      <View style={{ marginTop: 3 }}><MagnusMark size={18} color={t.tone.mind.fg} /></View>
       <Body style={{ flex: 1 }}>{text}</Body>
     </View>
   );
 }
 
-/** One entry with what Magnus understood. Edit opens the entry; Undo removes it. `inDay`: the day is already in the heading. */
-export function EntryCard({ e, full, inDay }: { e: LocalEntry; full?: boolean; inDay?: boolean }) {
+/**
+ * One entry inside its day: when and how it felt, your words in a line, and what Magnus said. Tapping it opens the
+ * whole entry, with its themes. The pencil edits it, the arrow undoes it.
+ */
+export function EntryInDay({ e }: { e: LocalEntry }) {
   const t = useTheme();
   const [busy, setBusy] = useState<string | null>(null);
   const v = e.view;
   const entry = v?.entry;
   const words = e.words ?? entry?.original_text ?? entry?.transcript;
   const when = new Date(e.createdAt);
-  const time = when.toLocaleString(undefined, { ...(inDay ? {} : { weekday: "short", day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit" });
+  const time = when.toLocaleString(undefined, { hour: "2-digit", minute: "2-digit" });
   const mood = entry?.mood ?? e.mood;
 
   async function solve(threadId: string) {
@@ -176,17 +174,20 @@ export function EntryCard({ e, full, inDay }: { e: LocalEntry; full?: boolean; i
   }
 
   return (
-    <Card onPress={entry ? () => router.push(`/entry/${entry.id}`) : undefined}>
-      <Row style={{ justifyContent: "space-between" }}>
+    <Pressable onPress={entry ? () => router.push(`/entry/${entry.id}`) : undefined} accessibilityRole={entry ? "button" : undefined} style={{ gap: 8 }}>
+      <Row style={{ minHeight: 44 }}>
         <Muted>{time}</Muted>
         {e.state === "sending" ? <ActivityIndicator size="small" color={t.muted} />
           : e.state === "queued" ? <Pill text="Waiting to send" />
           : e.state === "failed" ? <Pill text="Not sent" color={t.critical} />
-          : <Pill icon={mood == null ? undefined : moodIcon(mood)} text={moodLabel(mood)} />}
+          : mood != null ? <Pill icon={moodIcon(mood)} text={moodLabel(mood)} /> : null}
+        <View style={{ flex: 1 }} />
+        {entry ? <IconButton icon="pencil-simple" label="Edit this entry" size={18} color={t.muted} onPress={() => router.push(`/entry/${entry.id}`)} /> : null}
+        {entry || e.state === "failed" ? <IconButton icon="arrow-counter-clockwise" label="Undo this entry" size={18} color={t.muted} onPress={undo} /> : null}
       </Row>
       {e.kind === "mood" ? <Body>Logged a mood: {moodLabel(mood)}</Body> : null}
       {entry?.summary ? <H3>{entry.summary}</H3> : null}
-      {words && (full || !entry?.summary) ? <Body numberOfLines={full ? undefined : 4}>{words}</Body> : null}
+      {words && !entry?.summary ? <Body numberOfLines={4}>{words}</Body> : null}
       {e.state === "queued" && e.kind === "voice" && !words ? <Muted>Voice note saved. It'll be written up when you're online.</Muted> : null}
       {v?.welcomeBack ? <Body color={t.muted}>Good to hear from you again.</Body> : null}
       {entry?.reply ? <MagnusSays text={entry.reply} />
@@ -199,7 +200,6 @@ export function EntryCard({ e, full, inDay }: { e: LocalEntry; full?: boolean; i
           {entry.struggles.map((s, i) => <Row key={`s${i}`} gap={8} style={{ alignItems: "flex-start" }}><Icon name="wind" size={16} color={t.muted} style={{ marginTop: 4 }} /><Body color={t.muted} style={{ flex: 1 }}>{s}</Body></Row>)}
         </View>
       ) : null}
-      {entry?.themes.length ? <Row gap={6} style={{ flexWrap: "wrap" }}>{entry.themes.map((th) => <Pill key={th} text={th} />)}</Row> : null}
 
       {v?.threads.length ? (
         <Row gap={6} style={{ flexWrap: "wrap" }}>
@@ -225,13 +225,7 @@ export function EntryCard({ e, full, inDay }: { e: LocalEntry; full?: boolean; i
         </Row>
       ))}
 
-      {entry || e.state === "failed" ? (
-        <Row gap={8}>
-          {entry ? <Button small kind="secondary" title="Edit" onPress={() => router.push(`/entry/${entry.id}`)} /> : null}
-          <Button small kind="ghost" title="Undo" onPress={undo} />
-        </Row>
-      ) : null}
-    </Card>
+    </Pressable>
   );
 }
 

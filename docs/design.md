@@ -10,15 +10,27 @@ that make the fonts, icons and app icon).
 
 ## The one colour rule
 
-**A colour names a pillar of life, or it warns you. Nothing else is coloured.**
+**A colour says which section you are in. Nothing else is coloured.**
 
-Before, amber was the button colour, the mic, your own chat bubble *and* Wealth, so it meant nothing. Now yellow only
-ever means Wealth, and buttons, the mic and your messages are ink. Consequences worth knowing before adding anything:
+The first version let only the four pillars and warnings have colour. With a real day in it every page became one
+long column of the same dark cards, and you couldn't see where one thing ended and the next began (Saksham, 28 Dec
+2026). So every section now has a colour of its own, and it always means the same thing (`tone` in `theme.ts`):
 
-- No accent colour, gradient, glow or coloured edge on a card.
+| Tone | Colour | What it holds |
+|---|---|---|
+| the four pillars | below | goals, focus, money, lists |
+| `time` | teal `#4CC3C4` | your day, dates, places, what's ahead |
+| `mind` | violet `#C49BF5` | journal, moments, people, what Magnus says |
+| `alert` | coral `#FF7A5C` | what slipped or needs a look, never a decoration |
+| `plain` | the surface itself | everything else, and the page's quieter half |
+
+Consequences worth knowing before adding anything:
+
+- Buttons, the mic and your own messages are ink. No accent colour, gradient or glow.
 - Success is not green (green is Health). Done is a tick.
 - Mood is weather (storm to sun), never a colour: a bad day is not a red mark.
-- `critical` is only for things that went wrong or slipped, and always has an icon beside it.
+- If nothing slipped, there is no coral on the page.
+- Inside a panel, quiet buttons and blocks use `wash`, which is see-through, so they take the panel's colour.
 - Two exceptions, both somebody else's colour: a Google calendar's own dot in Settings, and your pictures.
 
 | | Dye (flat fields, both themes) | On dark | On light | Stamp |
@@ -30,7 +42,7 @@ ever means Wealth, and buttons, the mic and your messages are ink. Consequences 
 
 Grounds are warm and nearly black (`#181416`) or nearly white (`#F6F5F2`), so the dyes look like cloth and not like
 a dashboard. Text meets WCAG AA on every ground it is used on (lowest: 4.5 to 1 in light, 4.7 in dark; ink on a dye is
-6.8 or more).
+6.8 or more). The same holds for text on every tinted panel.
 
 Some of the four are close for a colour-blind eye, so a pillar never relies on colour alone: it has its stamp, its
 name, or both next to it wherever the pillar itself matters.
@@ -56,6 +68,19 @@ heading cuts are wide, the text cuts are not.
 - No emoji or typed symbols (✦ ● → ★) as icons. They look different on every phone and a screen reader reads them out.
 - An icon has to say something the word beside it doesn't say faster. Sub-lines, paragraphs and plain settings have none.
 
+## A page
+
+- **One section, one `Panel`.** Its name sits inside its edge, with an icon in its colour. Rows go inside; never a
+  Card in a Panel, and never a heading floating between two cards.
+- **A section stays the same size however much is in it.** `Few` shows the first few and folds the rest behind "Show 8
+  more". `Segments` shows one view at a time (Today, Coming up, Waiting on) with a count on each.
+- **Open things where they are.** A category in Money shows its spends under it; an older journal day opens in the list.
+- **Nothing twice.** A focus step without a time is in Focus, not in the day as well.
+- **No sentence that repeats the title.** A line under a title says something you don't know yet, or isn't there.
+
+The order on Today is: needs you, your day (with What now?, Pomodoro and Route), focus, journal, then On my mind,
+Routines and Modes. Preferences, usage, data and the version live on Account (`account.tsx`), away from the You menu.
+
 ## Parts
 
 - `Tile`: an icon on a small block. `solid` leads a card or a list, `soft` sits in a row, no pillar is plain cloth.
@@ -63,8 +88,8 @@ heading cuts are wide, the text cuts are not.
 - The next thing on Today is the one full block of colour on the screen, because it is the one thing to look at.
 - `TapRow`: equal taps with icon over word, for a handful of answers to one question (Done, Tomorrow, Next week, Let go).
 - `Notice`: something that wants you once. `NavRow`: somewhere to go.
-- Cards have no outline in dark and a hairline in light, where white on white needs it.
-- Radius: 20 for cards, 12 to 16 for things you tap. Targets are at least 36 high, 44 for bare icons.
+- `Panel` has a hairline in its own colour in both themes. A plain `Card` is for a page with a single thing on it.
+- Radius: 24 for panels, 20 for cards, 12 to 16 for things you tap. Targets are at least 36 high, 44 for bare icons.
 
 ## New Year
 

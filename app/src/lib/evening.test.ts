@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clockLabel, closingDay, digestLine, howItsGoing, isEvening, isHoliday, nudgeText, nudgeTimes } from "./evening.ts";
+import { clockLabel, closingDay, digestLine, howItsGoing, isEvening, isHoliday, nudgeText, nudgeTimes, timeOnDay } from "./evening.ts";
 
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m);
 
@@ -8,6 +8,13 @@ test("the day runs until 4 in the morning", () => {
   assert.equal(closingDay(at(23, 22)), "2026-12-23");
   assert.equal(closingDay(at(24, 0, 40)), "2026-12-23");
   assert.equal(closingDay(at(24, 4)), "2026-12-24");
+});
+
+test("a photo added to a day's page lands on that day", () => {
+  assert.deepEqual(timeOnDay("2026-12-23", at(23, 22), at(23, 9)), at(23, 22));
+  assert.deepEqual(timeOnDay("2026-12-23", at(24, 1), at(23, 9)), at(24, 1));
+  assert.deepEqual(timeOnDay("2026-12-23", at(26, 10), at(24, 0, 30)), at(24, 0, 30));
+  assert.deepEqual(timeOnDay("2026-12-23", at(26, 10), at(25, 9)), at(23, 12));
 });
 
 test("the nudge rings every evening at the time set, but not for a day already closed", () => {

@@ -28,6 +28,10 @@ Saksham, 23 Dec 2026: the journal went unseen, an entry got no real answer, noth
   about them if you like. They are kept as one moment when the day is closed (same path as "Add a moment"), before
   Magnus writes the review, so the review can mention it. Until then they wait in the draft on the phone.
 
+- **Photos on an entry's page** (Saksham, 28 Dec). "Photos from this day" shows every photo kept with that day's moments,
+  with Camera and Gallery beside them. New ones join the day's photo-only moment, or start one dated to that day, so they
+  also show in the Journal. Removing the last photo of a photo-only moment removes the moment.
+
 ## How it works
 
 - `server/src/domain/dayReview.ts` collects one day by code: done, focus, events, the health summary LifeOS

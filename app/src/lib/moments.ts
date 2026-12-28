@@ -1,8 +1,8 @@
 import { api } from "./api";
 import { emit } from "./bus";
-import { cachedItems, cacheItems, getKv, setKv, waitingPhotos } from "./db";
-import { closingDay } from "./evening";
-import { call, flush, newId, queueItemPhoto } from "./sync";
+import { cachedItem, cachedItems, cacheItems, getKv, inOutbox, outboxDone, patchCachedItem, removeCachedItem, setKv, waitingPhotos } from "./db";
+import { closingDay, timeOnDay } from "./evening";
+import { call, cancelItemPhoto, flush, newId, queueItemPhoto } from "./sync";
 import type { Pillar } from "./theme";
 import type { Item } from "./types";
 
@@ -38,10 +38,10 @@ export const momentDay = (i: Pick<Item, "created_at">) => closingDay(new Date(i.
  * Keep a moment: on the phone at once, then on the server (or from the outbox when there's a connection).
  * The id is made here, so sending twice never makes two, and its photos follow by that id.
  */
-export async function addMoment(m: { text: string; pillar: Pillar | null; photos?: string[] }): Promise<void> {
+export async function addMoment(m: { text: string; pillar: Pillar | null; photos?: string[]; at?: Date }): Promise<void> {
   const text = m.text.trim(), photos = m.photos ?? [];
   if (!text && !photos.length) return;
-  const id = newId(), at = new Date().toISOString();
+  const id = newId(), at = (m.at ?? new Date()).toISOString();
   cacheItems([{
     id, capture_id: null, type: "moment", list: null, title: text.split("\n")[0]!.slice(0, 120) || "Photo", original_text: text || null, notes: null, pillar: m.pillar,
     status: "active", someday: false, progress: null, pause_reason: null, pause_note: null, resume_trigger: null, paused_at: null, due_date: null,
@@ -56,4 +56,34 @@ export async function addMoment(m: { text: string; pillar: Pillar | null; photos
   await sent;
   // The photos follow on their own; nothing has to wait for the uploads.
   if (photos.length) void flush();
+}
+
+export const momentsOn = (day: string) => localMoments().filter((m) => momentDay(m) === day);
+
+/** Only photos, no words: made by adding photos to a day. */
+const photosOnly = (m: Item) => m.title === "Photo" && !m.original_text;
+
+/** Photos added to a day's page. They join that day's photo-only moment while it has room (`max` each), else start one. */
+export async function addDayPhotos(day: string, written: Date, photos: string[], max: number): Promise<void> {
+  if (!photos.length) return;
+  const into = momentsOn(day).find((m) => photosOnly(m) && (m.photos?.length ?? 0) + photos.length <= max);
+  if (!into) return addMoment({ text: "", pillar: null, photos, at: timeOnDay(day, new Date(), written) });
+  for (const uri of photos) queueItemPhoto(into.id, uri);
+  emit("items", "outbox");
+  void flush();
+}
+
+/** Take a photo off its moment, sent or still waiting. A moment that was only that photo goes with it. */
+export async function removeMomentPhoto(id: string, path: string): Promise<void> {
+  const waiting = waitingPhotos().find((w) => w.itemId === id && w.uri === path);
+  if (waiting) cancelItemPhoto(waiting.id, waiting.uri);
+  else patchCachedItem(await api.removeItemPhoto(id, path));
+  const m = cachedItem(id);
+  if (m && photosOnly(m) && !withWaitingPhotos([m])[0]!.photos?.length) {
+    removeCachedItem(id);
+    // Never sent: nothing to delete on the server.
+    if (inOutbox(id)) outboxDone(id);
+    else await call({ method: "DELETE", path: `/v1/items/${id}` });
+  }
+  emit("items", "outbox");
 }

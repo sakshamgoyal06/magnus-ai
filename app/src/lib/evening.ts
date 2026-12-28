@@ -13,6 +13,12 @@ export function closingDay(now: Date): string {
   return ymd(d);
 }
 
+/** When something added to a day's page happened: now while that day still runs, else when its entry was written, else noon that day. */
+export function timeOnDay(day: string, now: Date, written: Date): Date {
+  if (closingDay(now) === day) return now;
+  return closingDay(written) === day ? written : new Date(`${day}T12:00:00`);
+}
+
 export interface EveningNudge { on: boolean; time: string }
 export const DEFAULT_NUDGE: EveningNudge = { on: true, time: "22:00" };
 

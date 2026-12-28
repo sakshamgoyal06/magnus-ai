@@ -4,11 +4,11 @@ import { ActivityIndicator, Alert, Pressable, View } from "react-native";
 import { api } from "../lib/api";
 import { emit, useTopic } from "../lib/bus";
 import { cachedItem, patchCachedItem, waitingPhotos } from "../lib/db";
-import { withWaitingPhotos } from "../lib/moments";
+import { addDayPhotos, momentsOn, refreshMomentPhotos, removeMomentPhoto, withWaitingPhotos } from "../lib/moments";
 import { cancelItemPhoto, newId } from "../lib/sync";
 import { useTheme } from "../lib/theme";
 import type { Item } from "../lib/types";
-import { friendlyError, pickPictures } from "./BoardBits";
+import { friendlyError, openPictures, pickPictures } from "./BoardBits";
 import { PhotoViewer } from "./ChatParts";
 import { Icon } from "./Icon";
 import { Card, Label, Muted, Row } from "./ui";
@@ -125,6 +125,43 @@ export function ItemPhotosCard({ item, onChange }: { item: Item; onChange: (i: I
             {adding ? <ActivityIndicator color={t.muted} /> : <Icon name="camera" size={24} color={t.ink} />}
           </Pressable>
         ) : null}
+      </PhotoStrip>
+    </Card>
+  );
+}
+
+/** A day's photos on its journal entry: every moment's from that day, with Camera and Gallery to add more. */
+export function DayPhotosCard({ day, written }: { day: string; written: Date }) {
+  useTopic("items", "outbox");
+  const [removing, setRemoving] = useState<string | null>(null);
+  useEffect(() => { void refreshMomentPhotos().catch(() => {}); }, []);
+  const moments = momentsOn(day);
+  const photos = moments.flatMap((m) => m.photos ?? []);
+  const links = Object.assign({}, ...moments.map((m) => m.photo_links)) as Record<string, string>;
+
+  async function add(from: "camera" | "gallery") {
+    await addDayPhotos(day, written, await openPictures(from, MAX_PHOTOS), MAX_PHOTOS);
+  }
+  function remove(path: string) {
+    const m = moments.find((x) => x.photos?.includes(path));
+    if (!m) return;
+    Alert.alert("Remove this photo?", "It's deleted from LifeOS. The one in your gallery stays.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Remove", style: "destructive", onPress: () => {
+        setRemoving(path);
+        void removeMomentPhoto(m.id, path)
+          .catch((e) => Alert.alert("Couldn't remove it", friendlyError(e)))
+          .finally(() => setRemoving(null));
+      } },
+    ]);
+  }
+
+  return (
+    <Card>
+      <Label>Photos from this day</Label>
+      <PhotoStrip item={{ id: day, photos, photo_links: links }} onRemove={remove} busy={removing}>
+        <PhotoTile icon="camera" label="Camera" onPress={() => void add("camera")} />
+        <PhotoTile icon="images" label="Gallery" onPress={() => void add("gallery")} />
       </PhotoStrip>
     </Card>
   );

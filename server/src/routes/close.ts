@@ -11,7 +11,7 @@ import { addDays } from "../domain/time.js";
 
 type Handler = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) => void;
 
-export interface CloseRouteDeps { db: Db; today: () => string; timeZone: () => string; now: () => Date; journal: () => JournalDeps; allowAi: () => Promise<boolean> }
+export interface CloseRouteDeps { db: Db; today: () => string; timeZone: () => string; now: () => Date; journal: (req: Request) => JournalDeps; allowAi: () => Promise<boolean> }
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const five = z.number().int().min(-2).max(2).nullish();
@@ -36,7 +36,7 @@ export function closeRoutes(r: Router, h: Handler, { db, today, timeZone, now, j
       clientId: z.string().min(8).max(100), day: ymd.optional(), kind: z.enum(["voice", "text"]).default("text"),
       text: z.string().max(50_000).nullish(), mood: five, energy: five, calendar: z.array(z.string().max(200)).max(20).optional(),
     }).parse(req.body);
-    res.json(await closeDay({ ...journal(), allowAi }, { ...b, day: dayOf(b.day) }));
+    res.json(await closeDay({ ...journal(req), allowAi }, { ...b, day: dayOf(b.day) }));
   }));
 
   r.get("/day/closings", h(async (_req, res) => { res.json({ closings: await listClosings(db) }); }));

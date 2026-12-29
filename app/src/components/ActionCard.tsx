@@ -16,6 +16,7 @@ import { listLabel } from "../lib/lists";
 import { describe } from "../lib/rhythm";
 import { MoveSheet } from "./MoveSheet";
 import { CATEGORY_META, rupees, shortDate, spendsApi } from "../lib/spends";
+import { CountedCard } from "./Counted";
 import { Icon, Tile, type IconName } from "./Icon";
 import { itemIcon } from "./ItemRow";
 import { PhotoStrip } from "./ItemPhotos";
@@ -132,6 +133,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
         </View>
       </Row>
       {card.kind === "journal" ? <Muted numberOfLines={3} style={{ textDecorationLine: undone ? "line-through" : "none" }}>“{card.text}”</Muted> : null}
+      {card.kind === "journal" && card.entryId && card.counted?.length && !undone ? <CountedCard entryId={card.entryId} counted={card.counted} /> : null}
       {card.kind === "place" || card.kind === "place_pin" || card.kind === "place_choices" ? <PlaceCardBody card={card} undone={!!undone} /> : null}
       {card.kind === "mode" ? <Muted>{card.ended ? (card.pausedCount ? `${card.pausedCount} thing${card.pausedCount > 1 ? "s are" : " is"} back.` : "Back to normal.")
         : card.pausedCount ? `${card.pausedCount} thing${card.pausedCount > 1 ? "s pause" : " pauses"} and ${card.pausedCount > 1 ? "come" : "comes"} back when it ends.` : "Nothing needs pausing."}</Muted> : null}

@@ -4,12 +4,13 @@ import { api, ApiError, isLimited, isOffline, request } from "./api";
 import { emit } from "./bus";
 import { enqueue, getKv, setKv } from "./db";
 import { closingDay, DEFAULT_NUDGE, isHoliday, modeOn, nudgeText, nudgeTimes, type DayDigest, type EveningNudge, type ModeSpan } from "./evening";
-import { journal, keepUnsent, refreshJournal, type Recall } from "./journal";
+import { journal, keepUnsent, refreshCounted, refreshJournal, type Recall } from "./journal";
 import { addDayPhotos, addMoment } from "./moments";
 import { CAT_EVENING, CH, syncSweep } from "./notify";
 import type { SpendCategory } from "./spends";
 import { capture, newId } from "./sync";
 import type { Pillar } from "./theme";
+import type { Counted } from "./weekBook";
 
 /** Close the day: what the server knows about today, saving how it was, and the evening nudge. */
 export interface DayFacts {
@@ -32,7 +33,7 @@ export interface DayFacts {
 }
 export interface Closing {
   day: string; closedAt: string; mood: number | null; energy: number | null; review: string; by: "magnus" | "code";
-  entryId: string | null; clientId: string; digest: DayDigest; recall?: Recall | null;
+  entryId: string | null; clientId: string; digest: DayDigest; recall?: Recall | null; counted?: Counted[];
 }
 export interface DayReview { facts: DayFacts; ask: string; closed: Closing | null }
 
@@ -99,6 +100,7 @@ export async function closeDay(d: CloseDraft, calendar: string[]): Promise<Closi
   saveDraft(null);
   setKv("day.closed", d.day);
   emit("journal", "today", "outbox");
+  if (closing?.counted?.length) void refreshCounted();
   if (closing) void refreshJournal().catch(() => {});
   void scheduleEvening().catch(() => {});
   return closing;

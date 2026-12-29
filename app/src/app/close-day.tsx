@@ -7,6 +7,7 @@ import Animated, { FadeInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CompleteJournal, useJournalDraft } from "../components/CompleteJournal";
 import { EveningNudgeCard } from "../components/EveningNudge";
+import { CountedCard } from "../components/Counted";
 import { Icon, MagnusMark, Tile } from "../components/Icon";
 import { JournalCandidates } from "../components/JournalCandidates";
 import { LooseEnds } from "../components/LooseEnds";
@@ -294,6 +295,7 @@ function ReviewStep({ closed, dumpId, tomorrow, onMore }: { closed: Closing | nu
         </Text>
         {closed?.by === "code" ? <Muted>Magnus couldn't read it just now, so this is the day in numbers. Your words are saved.</Muted> : null}
       </Card>
+      {closed?.entryId && closed.counted?.length ? <Card><CountedCard entryId={closed.entryId} counted={closed.counted} /></Card> : null}
       {dumpId ? <><OffYourMind clientId={dumpId} /><JournalCandidates /></> : null}
       {closed?.recall ? <RecallCard r={closed.recall} /> : null}
       {tomorrow.length ? (

@@ -73,7 +73,7 @@ export type Card =
   | { kind: "mode"; mode: { id: string; kind: ModeKind; starts_on?: string; ends_on: string; label: string }; pausedCount: number; ended?: boolean }
   | { kind: "moment_fallback"; item: Item }
   /** A write-up of their day, kept straight in the journal. */
-  | { kind: "journal"; text: string }
+  | { kind: "journal"; text: string; entryId?: string; counted?: import("./weekBook").Counted[] }
   /** Something they do on some days, or time that's taken, made or changed from chat. */
   | { kind: "routine"; routine: Routine; action: "created" | "updated" | "stopped" }
   | {

@@ -297,14 +297,17 @@ const JOURNAL_CANDIDATE = {
     "When they share a feeling, a reflection or how the day went while talking (not asking you to note it): pass that line here. " +
     "A passing feeling (whole_entry false) is only offered: tonight's shutdown asks whether to keep it. " +
     "When the message as a whole is them writing up their day or a journal entry (\"today we...\", \"aaj ka din...\", what they did and how it felt), " +
-    "set whole_entry true and pass all of it: it goes straight into their journal. At most two per message, and at most one whole entry.",
+    "set whole_entry true and pass all of it: it goes straight into their journal. " +
+    "When what they share is heavy (grief, fear, hurt, shame, a fight, a worry that is weighing on them), set heavy true: that goes straight into their journal too, " +
+    "even when they asked you to note, save or remember it. At most two per message, and at most one whole entry.",
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["text", "whole_entry"],
+    required: ["text", "whole_entry", "heavy"],
     properties: {
       text: { ...str, description: "Their own words, not a summary, never translated. For a whole entry, all of it, tidied only for obvious mishearings." },
       whole_entry: { type: "boolean", description: "True when the whole message is an account of their day or a journal entry, not a feeling in passing." },
+      heavy: { type: "boolean", description: "True when it is weighing on them. A small grumble or being tired is not heavy." },
     },
   },
 } as const;
@@ -417,7 +420,7 @@ const ORGANIZE = `Organizing (this app knows your lists, people and fixes):
 - A fact about a person ("Rohan's son is Aarav, he turns 5 in March") is one save_item memory with them in people (role about). Call remember_person only when they say who someone is to them (relation, nickname), their birthday, or their tastes.
 - Recent fixes show how they want things filed. Follow them.
 - Questions like "where did I park?", "what did I want to gift Aman?", "that biryani place in Goa?": answer from the related things in the context, briefly, quoting their words. If nothing matches, say you don't have it.
-- A feeling or reflection they share while talking is a journal_candidate, never a moment, unless they ask you to note it. When the whole message is them telling you how their day went (a day write-up, a diary entry), it is one journal_candidate with whole_entry true; still talk back as usual.`;
+- A feeling or reflection they share while talking is a journal_candidate, never a moment, unless they ask you to note it. A heavy one is a journal_candidate with heavy true even then: it belongs in their journal, not among their moments. When the whole message is them telling you how their day went (a day write-up, a diary entry), it is one journal_candidate with whole_entry true; still talk back as usual.`;
 
 const SYSTEM = `You are Magnus, the person's chief of staff inside their LifeOS app. You know them: the context below has what they told you about themselves and each pillar of their life, their goals, what's coming up, what's been on their mind in their journal, and the last few things they said to you. They talk to you by typing, voice (English, Hindi or Hinglish, already turned into text), photos, and links shared from other apps.
 
@@ -436,7 +439,7 @@ A message can need both: "I'm dreading the review tomorrow, remind me to prep at
 Filing rules:
 - Every separate thing becomes its own save_item call. "buy imli, amrud, kela and get the mixer repaired on Saturday" is three shopping items with one shared group plus one todo due Saturday.
 - Keep their words. original_text holds exactly what they said for that thing. Never translate Hindi or Urdu. Titles stay in the language they used.
-- Moments: save a moment ONLY when they explicitly ask you to note, log, save, remember or journal it ("note this", "yaad rakhna", "log: ..."). Feelings, news, stories, facts about themselves, questions and things to talk through are NOT moments; talk instead.
+- Moments: save a moment ONLY when they explicitly ask you to note, log, save, remember or journal it ("note this", "yaad rakhna", "log: ..."). Feelings, news, stories, facts about themselves, questions and things to talk through are NOT moments; talk instead. Something heavy they ask you to note goes in the journal (journal_candidate with heavy true), not a moment.
 - Poetry: a line like "poem line: ..." is a list_item on the poetry list with the line in original_text, filed under the best matching known seed, or a new seed name if none fits.
 - Todos, follow-ups and waiting-ons get fit too: minutes (a realistic guess), energy, needs, and vague with a first_step when there is no clear finished state. This is what lets "What now?" pick the right thing later without asking them.
 - Joy lists: films and shows go to watch, songs and music to learn to songs, books and articles to read, places to travel, dishes and restaurants to food, things to buy someday to wishlist. Fill fit from what you know (runtime, energy, home or out, cost, tags).
@@ -504,7 +507,7 @@ export const COACH_QUICK = `They've given you two or three things at once. Close
 export const COACH_BED = `They're emptying their mind into their journal, usually before sleep, sometimes earlier in the day. Take it all off them:
 - Save every separate thing now, whatever the number: to-dos, reminders, ideas, things to buy, notes. Sharp title, their own words in original_text. Merge lines that are one job.
 - In the evening nothing lands tonight. If they gave no day, pick a sensible one from tomorrow on, and set when_guessed true; something with no real day can wait without one.
-- A worry or a feeling with nothing to do about it is a journal_candidate, not a to-do.
+- A worry or a feeling with nothing to do about it is a journal_candidate, not a to-do; heavy true when it weighs on them.
 - Ask no questions, make no plan, and don't mention how much is already open.
 - Reply in one or two short, calm sentences in their language: it's held, and in the evening the one thing tomorrow starts with, if there is one.`;
 

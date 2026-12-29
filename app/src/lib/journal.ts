@@ -5,7 +5,8 @@ import type { MultipartPart } from "./logic";
 import { emit } from "./bus";
 import { enqueue, local } from "./db";
 import { closingDay, type MoodDay } from "./evening";
-import { flush, newId } from "./sync";
+import { flush, newId, refreshItems } from "./sync";
+import type { Counted } from "./weekBook";
 
 /**
  * The journal on the phone. Every entry goes to the outbox first (works offline), and the phone
@@ -38,6 +39,7 @@ export interface JournalEntry {
     solvedSuggestions: { id: string; title: string }[];
     recall: Recall | null;
     welcomeBack: boolean;
+    counted?: Counted[];
   } | null;
 }
 
@@ -49,6 +51,7 @@ export interface EntryView {
   solvedSuggestions: { id: string; title: string }[];
   recall: Recall | null;
   welcomeBack: boolean;
+  counted?: Counted[];
 }
 
 export interface Thread {
@@ -122,6 +125,7 @@ export const journalApi = {
   edit: (id: string, b: Partial<Pick<JournalEntry, "mood" | "energy" | "feelings" | "themes" | "wins" | "struggles" | "gratitude" | "people" | "summary">>) =>
     request<JournalEntry>(`/v1/journal/entries/${id}`, { method: "PATCH", json: b }),
   remove: (id: string) => request<{ ok: boolean }>(`/v1/journal/entries/${id}`, { method: "DELETE" }),
+  uncount: (id: string, countId: string) => request<EntryView>(`/v1/journal/entries/${id}/uncount`, { method: "POST", json: { countId } }),
   threads: () => request<{ threads: Thread[] }>("/v1/journal/threads"),
   thread: (id: string) => request<ThreadDetail>(`/v1/journal/threads/${id}`),
   solve: (id: string, entryId?: string) => request<ThreadDetail>(`/v1/journal/threads/${id}/solve`, { method: "POST", json: { entryId: entryId ?? null } }),
@@ -194,11 +198,27 @@ export function patchLocalEntry(entry: JournalEntry) {
   putLocal({ ...e, view: e.view ? { ...e.view, entry } : { entry, threads: [], solvedSuggestions: [], recall: null, welcomeBack: false } });
 }
 
+/** Something ticked or moved from the journal: lists, Today, routines and goals show it, and reminders move with it. */
+export async function refreshCounted() {
+  await refreshItems().catch(() => {});
+  emit("items", "today", "rhythm", "paths");
+}
+
+/** Undo one thing an entry counted. The entry stays. */
+export async function uncountEntry(entryId: string, countId: string): Promise<{ counted: Counted[] }> {
+  const view = await journalApi.uncount(entryId, countId);
+  patchLocalEntry(view.entry);
+  emit("journal");
+  void refreshCounted();
+  return { counted: view.entry.structured?.counted ?? [] };
+}
+
 export function onJournalSent(u: JournalUpload, view: EntryView) {
   const e = localEntry(u.clientId);
   putLocal({
     clientId: u.clientId, state: "sent", createdAt: u.capturedAt, view, words: e?.words ?? u.text ?? null, kind: u.kind, mood: view.entry.mood,
   });
+  if (view.entry.structured?.counted?.length) void refreshCounted();
   if (u.audioUri?.includes("/outbox/")) { try { new File(u.audioUri).delete(); } catch { /* gone */ } }
 }
 

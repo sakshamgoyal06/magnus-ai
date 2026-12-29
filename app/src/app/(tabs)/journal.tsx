@@ -6,6 +6,7 @@ import { Icon, Tile } from "../../components/Icon";
 import { JournalCandidates } from "../../components/JournalCandidates";
 import { CompleteJournal, useJournalDraft, type JournalHandle } from "../../components/CompleteJournal";
 import { EntryInDay, MagnusSays, MoodStrip } from "../../components/Journal";
+import { YourWeek } from "../../components/BookPage";
 import { Body, Button, Divider, Empty, Few, H1, Muted, Panel, Row, Screen } from "../../components/ui";
 import { MomentsOfDay } from "../../components/MomentsOfDay";
 import { OffYourMind } from "../../components/OffYourMind";
@@ -18,6 +19,8 @@ import { entryDay, localEntries, moodDays, moodIcon, moodLabel, refreshJournal, 
 import { ymd } from "../../lib/logic";
 import { localMoments, momentDay, photosOnly, refreshMomentPhotos } from "../../lib/moments";
 import { rupees } from "../../lib/spends";
+import { isNews, weekTitle, type Shelf } from "../../lib/weekBook";
+import { bookApi } from "../../lib/weekBookApi";
 import { useTheme } from "../../lib/theme";
 import type { Item } from "../../lib/types";
 
@@ -45,6 +48,7 @@ export default function JournalTab() {
   const composer = useRef<JournalHandle>(null);
   const params = useLocalSearchParams<{ voice?: string; write?: string }>();
   const closings = useCached<{ closings: Closing[] }>("day.closings", () => dayApi.closings(), ["journal"]);
+  const shelf = useCached<Shelf>("journal.shelf", () => bookApi.shelf(), ["journal"]);
   const [refreshing, setRefreshing] = useState(false);
   const entries = localEntries(120);
   // The same 60 days as entries; older ones are under All moments.
@@ -74,9 +78,15 @@ export default function JournalTab() {
 
   async function pull() {
     setRefreshing(true);
-    await Promise.all([refreshJournal().catch(() => {}), closings.refresh()]);
+    await Promise.all([refreshJournal().catch(() => {}), closings.refresh(), shelf.refresh()]);
     setRefreshing(false);
   }
+
+  // A week that just ended comes first; by Thursday it makes room for what you're writing.
+  const today = closingDay(new Date());
+  const week = shelf.data?.latest ?? null;
+  const news = !!week && isNews(week, today);
+  const yourWeek = week ? <YourWeek s={week} title={weekTitle(week, today)} /> : null;
 
   return (
     <Screen inTabs refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void pull()} />}>
@@ -84,6 +94,8 @@ export default function JournalTab() {
         <H1>Journal</H1>
         <ProfileButton />
       </Row>
+
+      {news ? yourWeek : null}
 
       <CompleteJournal ref={composer} draft={draft} change={change} foot={({ empty, settle }) => (
         <Row gap={8} style={{ marginTop: 4 }}>
@@ -96,6 +108,7 @@ export default function JournalTab() {
       <JournalCandidates />
 
       {entries.length ? <HowItsGoing entries={entries} /> : null}
+      {news ? null : yourWeek}
 
       {days.slice(0, OPEN_DAYS).map((d) => <Panel key={d.day} title={dayName(d.day)} line={dayLine(d)} right={d.closing ? <Icon name="moon-stars" size={18} color={t.muted} /> : null}><DayBody d={d} /></Panel>)}
       {days.length > OPEN_DAYS ? <Earlier days={days.slice(OPEN_DAYS)} /> : null}
@@ -104,6 +117,7 @@ export default function JournalTab() {
         <Empty icon="notebook" title="Nothing here yet, and that's fine" line="Say how today went in a few words. Magnus answers, and remembers what's weighing on you and what you got past." />
       ) : null}
 
+      {shelf.data?.weeks.length ? <Panel tone="mind" icon="calendar-dots" title="Weeks and trips" right={shelf.data.trips[0]?.title} onPress={() => router.push("/weeks")} /> : null}
       {moments.length ? <Panel tone="mind" icon="flower" title="All moments" right={`${moments.length} kept`} onPress={() => router.push("/moments")} /> : null}
       {entries.length ? <View style={{ paddingVertical: 8 }}><Muted style={{ textAlign: "center" }}>The last 60 days are kept on this phone. Older entries stay on your server.</Muted></View> : null}
     </Screen>

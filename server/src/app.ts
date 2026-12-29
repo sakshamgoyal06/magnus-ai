@@ -30,7 +30,7 @@ import { latestReview, markReviewSeen, runGoalReview, unseenReviews, type Review
 import { closeGoal, currentSeason, goalGap, listGoals, saveSeason, setFocus, upsertGoal } from "./domain/goals.js";
 import { handOut } from "./domain/handOut.js";
 import {
-  createEntry, deleteAllJournal, deleteEntry, editEntry, exportJournal, getEntry, getThread, listEntries, listThreads,
+  createEntry, uncount, deleteAllJournal, deleteEntry, editEntry, exportJournal, getEntry, getThread, listEntries, listThreads,
   mergeThreads, nextReflection, patterns, reactReflection, renameThread, reopenThread, solveThread, ThreadError,
 } from "./domain/journal.js";
 import { changeStatus, createItem, getItem, listItems, logProgress, restore, softDelete, updateItem } from "./domain/items.js";
@@ -57,6 +57,7 @@ import type { LinkPreview } from "./domain/linkPreview.js";
 import { guessShareList, shareLists } from "./domain/share.js";
 import { listLists } from "./domain/lists.js";
 import { closeRoutes } from "./routes/close.js";
+import { weekBookRoutes } from "./routes/weekBook.js";
 import { yearRoutes } from "./routes/newYear.js";
 import { pathRoutes } from "./routes/path.js";
 import { pathsReady, syncPaths } from "./domain/path.js";
@@ -185,6 +186,8 @@ export function createApp(deps: AppDeps) {
   const organizeOn = (req: Request) => /\borganize\b/.test(req.get("x-lifeos-features") ?? "");
   /** Newer apps send x-lifeos-features: journal and show a "Kept in your journal" card; older ones would show a blank card, so they get none. */
   const journalCardOn = (req: Request) => /\bjournal\b/.test(req.get("x-lifeos-features") ?? "");
+  /** Newer apps send x-lifeos-features: counts and show what an entry counted, with an Undo; for older ones nothing is counted. */
+  const countsOn = (req: Request) => /\bcounts\b/.test(req.get("x-lifeos-features") ?? "");
   /** Newer apps send x-lifeos-features: routines and show routine cards; older ones get the routine's item as a normal card. */
   const routineCardOn = (req: Request) => /\broutines\b/.test(req.get("x-lifeos-features") ?? "");
   /** Apps with maps send x-lifeos-features: places and show pin and "Is it this one?" cards; older ones get neither. */
@@ -362,7 +365,7 @@ export function createApp(deps: AppDeps) {
     const audio = files.audio?.[0];
     const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
     const result = await processCapture(
-      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), photos: { store: deps.photos ?? null, userId: me().id } },
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), photos: { store: deps.photos ?? null, userId: me().id } },
       {
         ...body, bedtime: !!body.bedtime,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
@@ -427,7 +430,7 @@ export function createApp(deps: AppDeps) {
     try {
       res.write(sse("start", {}));
       const result = await processCapture(
-        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), routineCard: routineCardOn(req), places: capturePlaces(req) },
+        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req) },
         { ...body, audio: null, images: [] },
         {
           signal: stop.signal,
@@ -805,7 +808,7 @@ export function createApp(deps: AppDeps) {
     if (!seen && b.kind !== "mood") await limit("journal");
     const audio = req.file;
     const view = await createEntry(
-      { db, journaler: deps.journaler, transcriber: deps.transcriber, timeZone: tz(), now: deps.now },
+      { db, journaler: deps.journaler, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, counts: countsOn(req) },
       { ...b, audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null },
     );
     res.status(view.entry.status === "failed" ? 503 : 200).json(view);
@@ -825,7 +828,7 @@ export function createApp(deps: AppDeps) {
     if (!text || !cap) { res.json({ entry: null }); return; }
     if (!b.keep) { res.json({ entry: null }); return; }
     const view = await createEntry(
-      { db, journaler: deps.journaler, transcriber: deps.transcriber, timeZone: tz(), now: deps.now },
+      { db, journaler: deps.journaler, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, counts: countsOn(req) },
       { clientId: `chat-${captureId}-${index}`, kind: "text", text, capturedAt: new Date(cap.created_at).toISOString() },
     );
     res.json({ entry: view.entry });
@@ -860,7 +863,15 @@ export function createApp(deps: AppDeps) {
   }));
 
   r.delete("/journal/entries/:id", h(async (req, res) => {
-    res.status((await deleteEntry(db, String(req.params.id))) ? 200 : 404).json({ ok: true });
+    res.status((await deleteEntry(db, String(req.params.id), { tz: tz(), now: now() })) ? 200 : 404).json({ ok: true });
+  }));
+
+  /** Undo under "Counted": one thing, or everything the entry counted. */
+  r.post("/journal/entries/:id/uncount", h(async (req, res) => {
+    const b = z.object({ countId: z.string().max(80).nullish() }).parse(req.body ?? {});
+    const v = await uncount(db, String(req.params.id), b.countId ?? null, { tz: tz(), now: now() });
+    if (!v) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(v);
   }));
 
   r.get("/journal/threads", h(async (_req, res) => { res.json({ threads: await listThreads(db, today()) }); }));
@@ -988,9 +999,10 @@ export function createApp(deps: AppDeps) {
   comebackRoutes(r, h, { db, today, tz, now });
   rhythmRoutes(r, h, { db, tz, now });
   placeRoutes(r, h, { db, finder: deps.maps ?? null, today, tz, now, limit: mapLimit });
+  weekBookRoutes(r, h, { db, photos: deps.photos ?? null, tz, now });
   closeRoutes(r, h, {
     db, today, timeZone: tz, now,
-    journal: () => ({ db, journaler: deps.journaler, transcriber: deps.transcriber, timeZone: tz(), now: deps.now }),
+    journal: (req) => ({ db, journaler: deps.journaler, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, counts: countsOn(req) }),
     // At the limit the day still closes, with a review by code.
     allowAi: () => limit("journal").then(() => true, (e) => { if (e instanceof LimitError) return false; throw e; }),
   });

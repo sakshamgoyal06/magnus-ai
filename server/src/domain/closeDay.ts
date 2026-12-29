@@ -1,7 +1,8 @@
 import type { Journaler } from "../ai/journal.js";
+import type { Counted } from "./counting.js";
 import type { Db } from "../db/db.js";
 import { dayFacts, describeFacts, digestOf, plainReview, type DayDigest } from "./dayReview.js";
-import { createEntry, type JournalDeps, type Recall } from "./journal.js";
+import { createEntry, getEntry, type JournalDeps, type Recall } from "./journal.js";
 import { describeNow, localDate } from "./time.js";
 import { recordUsage } from "./usage.js";
 
@@ -23,6 +24,8 @@ export interface Closing {
   clientId: string;
   digest: DayDigest;
   recall?: Recall | null;
+  /** What the words counted, for the review on screen. The entry holds the real one, so it isn't kept here. */
+  counted?: Counted[];
 }
 
 const KEY = "day_close:";
@@ -57,7 +60,9 @@ export async function closeDay(deps: JournalDeps & { allowAi?: () => Promise<boo
   const { db } = deps;
   const now = deps.now?.() ?? new Date();
   const before = await getClosing(db, input.day);
-  if (before && (before.clientId === input.clientId || (!input.text?.trim() && input.mood == null))) return before;
+  if (before && (before.clientId === input.clientId || (!input.text?.trim() && input.mood == null))) {
+    return { ...before, counted: before.entryId ? (await getEntry(db, before.entryId))?.structured?.counted ?? [] : [] };
+  }
 
   const calendar = (input.calendar ?? []).slice(0, 10);
   const words = input.text?.trim() || null;
@@ -66,6 +71,7 @@ export async function closeDay(deps: JournalDeps & { allowAi?: () => Promise<boo
   let entryId: string | null = null;
   let recall: Recall | null = null;
   let mood = input.mood ?? null;
+  let counted: Counted[] = [];
 
   if (words || mood != null) {
     const view = await createEntry(
@@ -75,6 +81,7 @@ export async function closeDay(deps: JournalDeps & { allowAi?: () => Promise<boo
     entryId = view.entry.id;
     mood = view.entry.mood;
     recall = view.recall;
+    counted = view.counted;
     if (words) review = view.entry.reply;
   }
 
@@ -102,7 +109,7 @@ export async function closeDay(deps: JournalDeps & { allowAi?: () => Promise<boo
      on conflict (user_id, key) do update set value = excluded.value, updated_at = now()`,
     [KEY + input.day, JSON.stringify(closing)],
   );
-  return closing;
+  return { ...closing, counted };
 }
 
 /** Over today's AI limit: the words are still saved, unread, and the hourly job reads them later. */

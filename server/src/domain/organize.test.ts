@@ -189,6 +189,20 @@ describe("capture with organize", () => {
     expect(await db.query(`select 1 from journal_entries`)).toHaveLength(0);
   });
 
+  it("puts something heavy in the journal even when asked to note it, and only there", async () => {
+    const words = "note this: I miss him a lot today";
+    const brain = new FakeBrain(() => ({
+      actions: [
+        { tool: "save_item", input: { type: "moment", title: "I miss him a lot today", original_text: "I miss him a lot today" } as never },
+        { tool: "journal_candidate", input: { text: "I miss him a lot today", whole_entry: false, heavy: true } },
+      ], reply: "I'm here.", invalid: 0,
+    }));
+    const r = await processCapture({ ...deps(brain), journalCard: true }, { clientId: `c-${++n}`, kind: "text", text: words });
+    expect(r.cards).toEqual([{ kind: "journal", text: "I miss him a lot today" }]);
+    expect(await listItems(db)).toHaveLength(0);
+    expect(await db.query(`select 1 from journal_entries`)).toHaveLength(1);
+  });
+
   it("files the day write-up for older apps too, without a card they can't show", async () => {
     const brain = new FakeBrain(() => ({
       actions: [{ tool: "journal_candidate", input: { text: "long day, but good", whole_entry: true } }], reply: "Glad.", invalid: 0,

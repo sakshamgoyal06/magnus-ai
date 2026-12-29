@@ -3,7 +3,9 @@ import { recordUsage } from "./usage.js";
 import { ENERGIES, MOODS, scale, type Journaler, type Structured } from "../ai/journal.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import type { Db } from "../db/db.js";
+import { applyCounts, countables, sure, takeBack, type Counted } from "./counting.js";
 import { closingDay, dayFacts, describeFacts } from "./dayReview.js";
+import { userTimeZone } from "./comebacks.js";
 import { addDays, daysBetween, describeNow } from "./time.js";
 
 /**
@@ -19,6 +21,8 @@ export interface JournalDeps {
   transcriber: Transcriber | null;
   timeZone: string;
   now?: () => Date;
+  /** The app shows what an entry counted, with an Undo (it sends x-lifeos-features: counts). Without it nothing is counted. */
+  counts?: boolean;
 }
 
 export interface EntryInput {
@@ -66,6 +70,10 @@ interface EntryMeta {
   solvedSuggestions: { id: string; title: string }[];
   recall: Recall | null;
   welcomeBack: boolean;
+  /** Counting was asked for when the words were saved, so a later try at reading them counts too. */
+  count?: boolean;
+  /** Routines ticked, to-dos done and pages read, from the words. */
+  counted?: Counted[];
 }
 
 export interface Recall {
@@ -96,6 +104,7 @@ export interface EntryView {
   solvedSuggestions: { id: string; title: string }[];
   recall: Recall | null;
   welcomeBack: boolean;
+  counted: Counted[];
   error?: string;
 }
 
@@ -147,6 +156,7 @@ async function viewOf(db: Db, entry: Entry): Promise<EntryView> {
     solvedSuggestions: meta?.solvedSuggestions ?? [],
     recall: meta?.recall ?? null,
     welcomeBack: meta?.welcomeBack ?? false,
+    counted: meta?.counted ?? [],
   };
 }
 
@@ -167,10 +177,11 @@ export async function createEntry(deps: JournalDeps, input: EntryInput): Promise
 
   if (!entry) {
     [entry] = await db.query<Entry>(
-      `insert into journal_entries (client_id, entry_date, kind, original_text, mood, captured_at, energy)
-       values ($1, $2, $3, $4, $5, coalesce($6::timestamptz, now()), $7) returning ${entryCols}`,
+      `insert into journal_entries (client_id, entry_date, kind, original_text, mood, captured_at, energy, structured)
+       values ($1, $2, $3, $4, $5, coalesce($6::timestamptz, now()), $7, $8::jsonb) returning ${entryCols}`,
       [input.clientId, today, input.kind, input.text?.trim() || null, input.mood ?? (input.kind === "mood" ? 0 : null),
-       input.capturedAt ?? null, input.energy ?? null],
+       input.capturedAt ?? null, input.energy ?? null,
+       deps.counts ? JSON.stringify({ createdThreadIds: [], solvedSuggestions: [], recall: null, welcomeBack, count: true }) : null],
     );
   }
 
@@ -219,11 +230,15 @@ export async function createEntry(deps: JournalDeps, input: EntryInput): Promise
   // What they tapped themselves, kept through a retry.
   const own = { mood: entry.mood, energy: entry.energy };
 
+  const count = !!entry.structured?.count;
+  // Said in Chat, Magnus may have moved the book on already while answering.
+  const list = count ? await countables(db, today, { tz: deps.timeZone, now }, { progress: !input.clientId.startsWith("chat-") }) : [];
+
   let out;
   try {
     out = await deps.journaler.structure({
       text: words, today, now: describeNow(now, deps.timeZone), candidates, facts: describeFacts(facts, input.calendar), earlier,
-      closing: !!input.closing, ratedMood: own.mood,
+      closing: !!input.closing, ratedMood: own.mood, countable: list,
     });
   } catch (err) {
     return fail(err instanceof Error ? err.message : String(err));
@@ -279,7 +294,43 @@ export async function createEntry(deps: JournalDeps, input: EntryInput): Promise
     );
     return e;
   });
-  return viewOf(db, final);
+  const picks = sure(s.did ?? [], list, words);
+  if (!picks.length) return viewOf(db, final);
+  try {
+    return viewOf(db, await db.transaction(async (tx) => {
+      const counted = await applyCounts(tx, picks, today, { tz: deps.timeZone, now });
+      return setCounted(tx, final.id, counted);
+    }));
+  } catch (err) {
+    // The entry is safe either way; nothing is half counted.
+    console.error("journal counting failed", err instanceof Error ? err.message : "");
+    return viewOf(db, final);
+  }
+}
+
+async function setCounted(db: Db, entryId: string, counted: Counted[]): Promise<Entry> {
+  const [e] = await db.query<Entry>(
+    `update journal_entries set structured = coalesce(structured, '{}'::jsonb) || $2::jsonb where id = $1 returning ${entryCols}`,
+    [entryId, JSON.stringify({ counted })],
+  );
+  return e!;
+}
+
+/** Undo under "Counted": one thing, or all of them when no id is given. The entry itself stays. */
+export async function uncount(db: Db, entryId: string, countId: string | null, ctx: { tz: string; now: Date }): Promise<EntryView | null> {
+  return db.transaction(async (tx) => {
+    // Locked, so two taps in a row take it back once.
+    await tx.query(`select 1 from journal_entries where id = $1 for update`, [entryId]);
+    const entry = await getEntry(tx, entryId);
+    if (!entry) return null;
+    const counted = entry.structured?.counted ?? [];
+    for (const c of counted) {
+      if (c.undone || (countId && c.id !== countId)) continue;
+      await takeBack(tx, c, ctx);
+      c.undone = true;
+    }
+    return viewOf(tx, await setCounted(tx, entryId, counted));
+  });
 }
 
 function dedupeThreads(threads: Structured["threads"]) {
@@ -334,11 +385,14 @@ const monthName = (d: string) =>
   new Date(`${d}T00:00:00Z`).toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 
 /** Undo for an entry: removes it, and any thread it started that nothing else mentions. */
-export async function deleteEntry(db: Db, id: string): Promise<boolean> {
+export async function deleteEntry(db: Db, id: string, ctx?: { tz: string; now: Date }): Promise<boolean> {
   const entry = await getEntry(db, id);
   if (!entry) return false;
   await db.transaction(async (tx) => {
     const created = entry.structured?.createdThreadIds ?? [];
+    // What it counted goes back too.
+    const clock = ctx ?? { tz: await userTimeZone(tx), now: new Date() };
+    for (const c of entry.structured?.counted ?? []) await takeBack(tx, c, clock);
     await tx.query(`delete from journal_entries where id = $1`, [id]);
     // A day closed with these words opens again: its review was about them.
     await tx.query(`delete from app_meta where left(key, 10) = 'day_close:' and value ->> 'entryId' = $1`, [id]);
@@ -576,34 +630,6 @@ export async function todayMood(db: Db, today: string): Promise<string | null> {
   return d.mood <= -1 ? "low" : d.mood < 0 ? "a bit low" : d.mood >= 1 ? "good" : "okay";
 }
 
-/** Sunday: a short note on the week, from structured fields only. Skipped on quiet weeks. */
-export async function weeklyReflection(db: Db, journaler: Journaler, today: string): Promise<boolean> {
-  if (!journaler.weeklyNote) return false;
-  const from = addDays(today, -6);
-  const rows = await db.query<{ entry_date: string; mood: number | null; summary: string | null; themes: string[] }>(
-    `select entry_date, mood, summary, themes from journal_entries
-     where entry_date between $1 and $2 and status = 'structured' and kind <> 'mood' order by captured_at`,
-    [from, today],
-  );
-  if (rows.length < 3) return false;
-  const byDay = new Map<string, { day: string; mood: number | null; summaries: string[]; themes: string[] }>();
-  for (const r of rows) {
-    const d = byDay.get(r.entry_date) ?? { day: r.entry_date, mood: null, summaries: [], themes: [] };
-    if (r.summary) d.summaries.push(r.summary);
-    d.themes.push(...r.themes);
-    byDay.set(r.entry_date, d);
-  }
-  const days = await db.query<{ day: string; mood: number | null }>(
-    `select day, mood from journal_days where day between $1 and $2`, [from, today],
-  );
-  for (const d of days) if (byDay.has(d.day)) byDay.get(d.day)!.mood = d.mood;
-  const p = await patterns(db, today);
-  const text = await journaler.weeklyNote({ week: [...byDay.values()], themeMood: [...p.best, ...p.low] });
-  if (!text) return false;
-  await db.query(`insert into journal_reflections (kind, text) values ('weekly', $1)`, [text]);
-  return true;
-}
-
 export async function exportJournal(db: Db) {
   return {
     entries: await db.query(`select * from journal_entries order by captured_at`),
@@ -611,6 +637,8 @@ export async function exportJournal(db: Db) {
     mentions: await db.query(`select * from journal_mentions order by created_at`),
     reflections: await db.query(`select * from journal_reflections order by created_at`),
     closedDays: (await db.query<{ value: unknown }>(`select value from app_meta where left(key, 10) = 'day_close:' order by key`)).map((r) => r.value),
+    weeks: (await db.query<{ value: unknown }>(`select value from app_meta where left(key, 13) = 'journal_week:' order by key`)).map((r) => r.value),
+    trips: (await db.query<{ value: unknown }>(`select value from app_meta where left(key, 13) = 'journal_trip:' order by key`)).map((r) => r.value),
   };
 }
 
@@ -620,6 +648,6 @@ export async function deleteAllJournal(db: Db) {
     await tx.query(`delete from journal_mentions`);
     await tx.query(`delete from journal_threads`);
     await tx.query(`delete from journal_entries`);
-    await tx.query(`delete from app_meta where left(key, 10) = 'day_close:'`);
+    await tx.query(`delete from app_meta where left(key, 10) = 'day_close:' or left(key, 13) in ('journal_week:', 'journal_trip:')`);
   });
 }

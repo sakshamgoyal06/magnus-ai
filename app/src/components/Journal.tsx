@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import React, { useState } from "react";
 import { ActivityIndicator, Alert, Pressable, Text, View } from "react-native";
+import { CountedCard } from "./Counted";
 import { Icon, MagnusMark } from "./Icon";
 import { emit } from "../lib/bus";
 import {
@@ -95,6 +96,8 @@ export function EntryInDay({ e }: { e: LocalEntry }) {
       {entry?.reply ? <MagnusSays text={entry.reply} />
         : e.state === "sending" && words ? <Muted>Magnus is reading it…</Muted>
         : entry?.status === "failed" && e.kind !== "mood" ? <Muted>Your words are saved. Magnus hasn't read them yet, and will try again within the hour.</Muted> : null}
+
+      {entry?.structured?.counted?.length ? <CountedCard entryId={entry.id} counted={entry.structured.counted} /> : null}
 
       {entry && (entry.wins.length || entry.struggles.length) ? (
         <View style={{ gap: 4 }}>

@@ -5,7 +5,7 @@ import type { Db } from "../db/db.js";
 import { createTestDb } from "../db/testDb.js";
 import {
   createEntry, deleteEntry, editEntry, keywordsOf, listThreads, mergeThreads, nextReflection, patterns, reactReflection,
-  reopenThread, solveThread, weeklyReflection,
+  reopenThread, solveThread,
 } from "./journal.js";
 
 // Made-up entries only: no real journal text in tests.
@@ -19,7 +19,6 @@ let next: (i: JournalInput) => Partial<Structured>;
 let seen: JournalInput[];
 const journaler: Journaler = {
   async structure(i) { seen.push(i); return { structured: { ...base, ...next(i) }, model: "test" }; },
-  async weeklyNote() { return "Gym days were your best days."; },
 };
 let clock = new Date("2026-08-01T10:00:00Z");
 const deps = () => ({ db, journaler, transcriber: null, timeZone: "Asia/Kolkata", now: () => clock });
@@ -97,7 +96,7 @@ describe("journal", () => {
     expect(await listThreads(db, "2026-08-01")).toHaveLength(0);
   });
 
-  it("edits, merges, reopens, patterns and the weekly note", async () => {
+  it("edits, merges, reopens, and patterns", async () => {
     next = () => ({ mood: "good", themes: ["gym"], threads: [{ match_id: null, title: "knee pain", kind: "problem", feeling: "low", quote: null, looks_solved: false }] });
     const a = await write("gym day");
     next = () => ({ mood: "good", themes: ["gym"], threads: [{ match_id: null, title: "knee", kind: "problem", feeling: "low", quote: null, looks_solved: false }] });
@@ -121,9 +120,6 @@ describe("journal", () => {
     const p = await patterns(db, "2026-08-03");
     expect(p.days).toHaveLength(3);
     expect(p.best[0].theme).toBe("gym");
-
-    expect(await weeklyReflection(db, journaler, "2026-08-03")).toBe(true);
-    expect((await patterns(db, "2026-08-03")).weekly?.text).toContain("Gym");
   });
 
   it("a one-tap mood is an entry with no AI call", async () => {

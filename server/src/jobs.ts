@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import type { Journaler } from "./ai/journal.js";
 import { scopedDb, type Db } from "./db/db.js";
 import { REVIEW_FROM_HOUR, REVIEW_UNTIL_HOUR, reviewDue, runGoalReview, type Reviewer } from "./domain/goalReview.js";
-import { retryUnread, weeklyReflection } from "./domain/journal.js";
+import { retryUnread } from "./domain/journal.js";
+import { weekToWrite, writeWeek } from "./domain/weekBook.js";
 import { nightlySweep, rollOver } from "./domain/comebacks.js";
 import { runResumeTriggers } from "./domain/resume.js";
 import { checkGmail, checkNewSpends } from "./domain/moneyAlerts.js";
@@ -54,11 +55,17 @@ export async function runUserJobs(root: Db, u: { id: string; time_zone: string; 
 
   const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", hour12: false }).format(now));
   const weekday = new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short" }).format(now);
-  // Sunday evening (after 18:00 their time), once: a short note on the week's journal.
-  if (weekday === "Sun" && hour >= 18 && (await claim("journal_weekly"))) await weeklyReflection(db, deps.journaler, today);
-
   // Journal entries Claude couldn't read at the time, hourly, a few at a go.
   if (await claim(`journal_unread_${hour}`)) await retryUnread({ db, journaler: deps.journaler, transcriber: null, timeZone: tz, now: () => now });
+
+  // The week's page, once Sunday is closed, or on Monday when it wasn't. After the unread entries, so their
+  // words are in it. If Claude can't be reached it tries again in a few hours.
+  try {
+    const sunday = await weekToWrite(db, now, tz);
+    if (sunday && (await claim(`journal_week_${Math.floor(hour / 3)}`))) await writeWeek(db, deps.journaler, sunday, { tz, now });
+  } catch (e) {
+    console.error("week page", e instanceof Error ? e.message : e);
+  }
 
   // Goal check every few days, in the day (9:00–21:00 their time). Claimed per day, so a failed
   // model call isn't retried every 10 minutes; it tries again tomorrow.

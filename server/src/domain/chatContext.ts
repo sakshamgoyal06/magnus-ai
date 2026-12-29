@@ -20,6 +20,8 @@ export interface ChatTurn {
 export interface ChatContext {
   turns: ChatTurn[];
   journal: { day: string; summary: string; mood: number | null }[];
+  /** Moments they kept in the last week, in their words. */
+  moments?: { day: string; text: string; photos: number }[];
   threads: { title: string; kind: string; status: string; days: number }[];
   upcoming: { when: string; type: string; title: string }[];
   goals: {
@@ -45,7 +47,7 @@ const MAX_TURNS = 8;
 export async function chatContext(db: Db, opts: { today: string; timeZone: string; excludeCaptureId?: string }): Promise<ChatContext> {
   // Every read here is independent, so they go out together: on the server they share one
   // connection and are pipelined, which costs one round trip to the database instead of a dozen.
-  const [caps, journal, threads, rows, goalRows, last, seasons, mes, bringUpRows, profile] = await Promise.all([
+  const [caps, journal, moments, threads, rows, goalRows, last, seasons, mes, bringUpRows, profile] = await Promise.all([
   db.query<{ text: string | null; transcript: string | null; shared_url: string | null; reply: string | null; cards: { kind: string; item?: { type: string; title: string }; spend?: { amount: number; merchant: string | null }; outcome?: string }[] | null }>(
     `select text, transcript, shared_url, reply, result -> 'cards' as cards from captures
      where status = 'processed' and undone_at is null and captured_at > now() - ($1 || ' hours')::interval
@@ -58,6 +60,14 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
      from journal_entries where entry_date >= $1::date and kind <> 'mood'
        and coalesce(summary, original_text, transcript) is not null
      order by captured_at desc limit 6`,
+    [addDays(opts.today, -7)],
+  ),
+  db.query<{ created_at: string; text: string; photos: number }>(
+    `select i.created_at, left(coalesce(nullif(i.original_text, ''), i.title), 200) as text, coalesce(jsonb_array_length(nullif(to_jsonb(i) -> 'photos', 'null'::jsonb)), 0) as photos
+     from items i where i.deleted_at is null and i.type = 'moment' and i.created_at > $1::date
+       -- Words that are in the journal too are already above.
+       and not exists (select 1 from journal_entries e where e.created_at > $1::date - 1 and i.original_text <> '' and position(lower(i.original_text) in lower(coalesce(e.original_text, e.transcript, ''))) > 0)
+     order by i.created_at desc limit 8`,
     [addDays(opts.today, -7)],
   ),
   db.query<{ title: string; kind: string; status: string; days: number }>(
@@ -115,7 +125,7 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
   // health_link.sql not run yet, or no copy: just no health lines.
   const h = await readHealthSummary(db).catch(() => null);
   const health = h ? describeHealth(h.summary, h.fetchedAt) : null;
-  return { name: me?.name ?? null, bringUps, health, turns, journal, threads, upcoming, goals, review, northStar: season?.north_star ?? null, profile };
+  return { name: me?.name ?? null, bringUps, health, turns, journal, moments: moments.map((m) => ({ day: localDate(new Date(m.created_at), opts.timeZone), text: m.text, photos: m.photos })), threads, upcoming, goals, review, northStar: season?.north_star ?? null, profile };
 }
 
 /** The context as plain lines for the system prompt. Empty sections are left out. */
@@ -143,6 +153,9 @@ export function describeContext(c: ChatContext): string {
   }
   if (c.journal.length) {
     out.push("Recent journal entries:", ...c.journal.map((j) => `- ${j.day}${j.mood != null ? ` (mood ${j.mood})` : ""}: ${j.summary}`));
+  }
+  if (c.moments?.length) {
+    out.push("Moments they kept this week (their words):", ...c.moments.map((m) => `- ${m.day}: ${m.text}${m.photos ? ` [${m.photos} photo${m.photos === 1 ? "" : "s"}]` : ""}`));
   }
   return out.join("\n");
 }

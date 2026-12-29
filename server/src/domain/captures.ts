@@ -10,7 +10,8 @@ import { countAsks, isTaskDump, talksRoutine, wantsCoaching } from "../ai/router
 import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete, updateItem } from "./items.js";
 import { activeMode, describeMode, endMode, MODE_RULES, ModeError, nextMode, restoreMode, startMode, type Mode } from "./modes.js";
 import { resumeForPerson } from "./resume.js";
-import { createEntry, todayMood } from "./journal.js";
+import { createEntry, deleteEntry, todayMood } from "./journal.js";
+import type { Counted } from "./counting.js";
 import type { Journaler } from "../ai/journal.js";
 import { chatContext } from "./chatContext.js";
 import { askEverything, describeRecall, looksLikeQuestion, type AskResult } from "./ask.js";
@@ -73,7 +74,7 @@ export type Card =
   | { kind: "mode"; mode: { id: string; kind: string; starts_on?: string; ends_on: string; label: string }; pausedCount: number; ended?: boolean }
   | { kind: "moment_fallback"; item: Item }
   /** A write-up of their day, kept straight in the journal. */
-  | { kind: "journal"; text: string }
+  | { kind: "journal"; text: string; entryId?: string; counted?: Counted[] }
   | {
       kind: "spend"; spend: Spend; outcome: "added" | "merged" | "possible_duplicate" | "edited" | "deleted";
       /** merged: what the bank said vs what they said, and which bank */
@@ -142,6 +143,8 @@ export interface CaptureDeps {
   journaler?: Journaler | null;
   /** The app shows a "Kept in your journal" card (it sends x-lifeos-features: journal). Older apps get the entry only. */
   journalCard?: boolean;
+  /** The app shows what an entry counted, with an Undo (it sends x-lifeos-features: counts). */
+  counts?: boolean;
   /** The app shows routine cards (it sends x-lifeos-features: routines). Older apps get the routine's item as a normal card. */
   routineCard?: boolean;
   /**
@@ -362,6 +365,8 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   );
 
   const journalCandidates: { text: string; state: "pending" | "kept" }[] = [];
+  // Words going into the journal aren't kept a second time as a moment.
+  const journalled = actions.flatMap((a) => (a.tool === "journal_candidate" && (a.input.whole_entry || a.input.heavy) ? [plainWords(a.input.text)] : []));
   const canCreateLists = !!organize?.canCreateLists;
   const peopleUndo = (itemId: string, changes: PeopleChange[]) => {
     for (const c of changes) {
@@ -375,6 +380,8 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   await db.transaction(async (tx) => {
     for (const action of actions) {
       if (action.tool === "save_item") {
+        const own = plainWords(action.input.original_text || action.input.title);
+        if (action.input.type === "moment" && !photoPaths.length && own && journalled.some((j) => j.includes(own))) continue;
         // Every action gets a when: a todo or reminder said without one gets a sensible date.
         const { item: a, guessed: whenGuessed } = await sensibleTime(tx, ensureWhen(action.input, today), words, clock);
         // Where it goes: with organize, any of their lists or one they just named; otherwise a starter list.
@@ -555,8 +562,8 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
         undo.push(r.before ? { op: "person_restore", id: r.person.id, person: r.before } : { op: "person_delete", id: r.person.id });
         cards.push({ kind: "person", person: r.person, created: !r.before });
       } else if (action.tool === "journal_candidate") {
-        // A write-up of the day goes straight into the journal; a feeling in passing waits for tonight's keep-or-skip.
-        const whole = !!action.input.whole_entry && !journalCandidates.some((c) => c.state === "kept");
+        // A write-up of the day, or something heavy, goes straight into the journal; a feeling in passing waits for tonight's keep-or-skip.
+        const whole = !!action.input.heavy || (!!action.input.whole_entry && !journalCandidates.some((c) => c.state === "kept"));
         if (journalCandidates.length < 3) {
           journalCandidates.push({ text: action.input.text, state: whole ? "kept" : "pending" });
           if (whole) {
@@ -690,10 +697,16 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     const clientId = journalClientId(capture.id, index);
     try {
       if (deps.journaler) {
-        await createEntry(
-          { db, journaler: deps.journaler, transcriber: null, timeZone: deps.timeZone, now: deps.now },
+        const view = await createEntry(
+          { db, journaler: deps.journaler, transcriber: null, timeZone: deps.timeZone, now: deps.now, counts: deps.counts },
           { clientId, kind: "text", text: c.text, capturedAt: now.toISOString() },
         );
+        // Everything Magnus changed shows on the card, with an Undo.
+        const card = cards.find((x) => x.kind === "journal" && x.text === c.text);
+        if (view.counted.length && card?.kind === "journal") {
+          Object.assign(card, { entryId: view.entry.id, counted: view.counted });
+          await db.query(`update captures set result = jsonb_set(result, '{cards}', $2::jsonb) where id = $1`, [capture.id, JSON.stringify(cards)]);
+        }
       } else {
         await db.query(
           `insert into journal_entries (client_id, entry_date, kind, original_text, captured_at)
@@ -880,7 +893,7 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
       }
       else if (step.op === "end_mode") await endMode(tx, step.id, today);
       else if (step.op === "mode_restore" && step.endsOn) await restoreMode(tx, { id: step.id, ends_on: step.endsOn }, today);
-      else if (step.op === "journal_delete") await deleteJournalByClientId(tx, step.id);
+      else if (step.op === "journal_delete") await deleteJournalByClientId(tx, step.id, { tz: timeZone, now });
       else if (step.op === "routine_delete") await removeRoutine(tx, step.id);
       else if (step.op === "routine_restore" && step.routine) await restoreRoutine(tx, step.routine, { tz: timeZone, now });
       else if (step.op === "photos_detach" && step.paths) await detachPhotos(tx, step.id, step.paths);
@@ -927,23 +940,13 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
 }
 
 /** The journal entry a chat message's candidate becomes: the same id a keep tap would use. */
+const plainWords = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 export const journalClientId = (captureId: string, index: number) => `chat-${captureId}-${index}`;
 
 /** Removes an entry by its client id, and any thread it started that nothing else mentions. */
-async function deleteJournalByClientId(tx: Db, clientId: string) {
-  const [e] = await tx.query<{ id: string; structured: { createdThreadIds?: string[] } | null }>(
-    `select id, structured from journal_entries where client_id = $1`, [clientId],
-  );
-  if (!e) return;
-  await tx.query(`delete from journal_entries where id = $1`, [e.id]);
-  const created = e.structured?.createdThreadIds ?? [];
-  if (created.length) {
-    await tx.query(
-      `delete from journal_threads t where t.id = any($1::uuid[])
-       and not exists (select 1 from journal_mentions m where m.thread_id = t.id)`,
-      [created],
-    );
-  }
+async function deleteJournalByClientId(tx: Db, clientId: string, ctx: { tz: string; now: Date }) {
+  const [e] = await tx.query<{ id: string }>(`select id from journal_entries where client_id = $1`, [clientId]);
+  if (e) await deleteEntry(tx, e.id, ctx);
 }
 
 /** Kinds that are "the thing itself" (go on the picked list); reminders, todos and events stay as they are. */

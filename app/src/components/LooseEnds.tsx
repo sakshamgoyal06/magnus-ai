@@ -3,13 +3,14 @@ import React, { useEffect, useState } from "react";
 import { View } from "react-native";
 import { ItemRow } from "./ItemRow";
 import { UnsortedTray } from "./UnsortedTray";
-import { Body, Button, Card, H2, Muted, Notice, Row, TapRow } from "./ui";
+import { Body, Button, Card, Few, Muted, Notice, Panel, Row, TapRow } from "./ui";
 import type { IconName } from "./Icon";
 import { dropItem, editItem, markDone, moveToSomeday, reopenItem } from "../lib/actions";
 import { api } from "../lib/api";
 import { useCached } from "../lib/hooks";
 import { addDaysYmd, pushToDay } from "../lib/logic";
 import { scheduleReminder } from "../lib/notify";
+import type { Tone } from "../lib/theme";
 import type { Item, Today, Week } from "../lib/types";
 
 type Choice = "done" | "tomorrow" | "next_week" | "drop" | "someday" | "keep";
@@ -78,14 +79,10 @@ export function LooseEnds({ day: today, evening, onLeft }: { day: string; evenin
     </View>
   );
 
-  const section = (title: string, items: Item[], set: Choice[], line?: string) => items.length ? (
-    <View style={{ gap: 6 }}>
-      <H2>{title}</H2>
-      {line ? <Muted>{line}</Muted> : null}
-      <Card>
-        {items.map((i) => <View key={i.id} style={{ gap: 4 }}><ItemRow item={i} />{buttons(i, set)}</View>)}
-      </Card>
-    </View>
+  const section = (tone: Tone, icon: IconName, title: string, items: Item[], set: Choice[], line?: string) => items.length ? (
+    <Panel tone={tone} icon={icon} title={title} line={line} right={String(items.length)}>
+      <Few items={items} max={4}>{(i) => <View key={i.id} style={{ gap: 4 }}><ItemRow item={i} />{buttons(i, set)}</View>}</Few>
+    </Panel>
   ) : null;
 
   return (
@@ -102,12 +99,12 @@ export function LooseEnds({ day: today, evening, onLeft }: { day: string; evenin
       {sunday ? (
         <Notice icon="broom" title="Sunday sweep, 5 minutes" line="The whole week: what's open, what's coming back, and anything else on your mind." onPress={() => router.push("/sweep")} />
       ) : null}
-      {section("Slipped", slipped, ["done", "tomorrow", "next_week", "drop"])}
-      {section("Still open today", stillOpen, ["done", "tomorrow", "someday"])}
+      {section("alert", "tray", "Slipped", slipped, ["done", "tomorrow", "next_week", "drop"])}
+      {section("time", "sun", "Still open today", stillOpen, ["done", "tomorrow", "someday"])}
       <UnsortedTray />
-      {section("Moved 3+ times", moved, ["keep", "someday", "drop"], "Still want these? Someday is fine.")}
-      {section("Waiting on", waiting, ["done", "keep"], "Did they get back to you?")}
-      {section("From Someday", someday, ["tomorrow", "keep", "drop"])}
+      {section("plain", "calendar-dots", "Moved 3+ times", moved, ["keep", "someday", "drop"], "Still want these? Someday is fine.")}
+      {section("plain", "hourglass-medium", "Waiting on", waiting, ["done", "keep"], "Did they get back to you?")}
+      {section("wisdom", "cloud", "From Someday", someday, ["tomorrow", "keep", "drop"])}
 
       {!data ? <Muted>Loading…</Muted> : null}
     </>

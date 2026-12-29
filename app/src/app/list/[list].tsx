@@ -5,15 +5,15 @@ import { FlatList, Linking, Pressable, RefreshControl, Text, View } from "react-
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, Tile, type IconName } from "../../components/Icon";
 import { itemSubtitle } from "../../components/ItemRow";
-import { BackBar, Button, Card, Chip, Field, H1, H3, Muted, Row } from "../../components/ui";
+import { BackBar, Button, Chip, Field, H1, IconButton, Muted, Panel, Row, Segments, Sheet } from "../../components/ui";
 import { markDone, startItem } from "../../lib/actions";
 import { api, isOffline } from "../../lib/api";
 import { useTopic } from "../../lib/bus";
 import { cacheItems, cachedItems, getKv, setKv } from "../../lib/db";
 import { askGoogle, cachedGoogle } from "../../lib/google";
 import { call } from "../../lib/sync";
-import { font, useTheme, type Pillar } from "../../lib/theme";
-import { listMeta } from "../../lib/lists";
+import { font, useTheme, type Tone } from "../../lib/theme";
+import { listMeta, TEMPLATE_TONE } from "../../lib/lists";
 import type { Item, ItemPerson, JoyList, ListName, Person, YouTubeStatus } from "../../lib/types";
 
 type View_ = "mine" | "together" | "recommend";
@@ -26,6 +26,9 @@ export default function ListScreen() {
   const { list } = useLocalSearchParams<{ list: ListName }>();
   const meta = listMeta(list);
   const media = meta.template === "media";
+  const tone = TEMPLATE_TONE[meta.template];
+  const youtube = list === "watch" || list === "songs" ? list : null;
+  const [menu, setMenu] = useState(false);
   const [view, setView] = useState<View_>("mine");
   const [people, setPeople] = useState<Person[]>([]);
   const [who, setWho] = useState<string | null>(null);
@@ -57,7 +60,8 @@ export default function ListScreen() {
   const whoName = people.find((p) => p.id === who)?.name ?? "them";
 
   const all = cachedItems(list).filter((i) => !i.parent_id && !i.deleted_at);
-  const shown = all.filter((i) => tab === "want" ? (i.status === "active" || i.status === "paused") : tab === "doing" ? i.status === "doing" : i.status === "done")
+  const inTab = (k: Tab) => all.filter((i) => k === "want" ? i.status === "active" || i.status === "paused" : i.status === k);
+  const shown = inTab(tab)
     .sort((a, b) => (b.completed_at ?? b.updated_at).localeCompare(a.completed_at ?? a.updated_at));
   const data = view === "mine" ? shown : viewItems ?? [];
 
@@ -82,56 +86,46 @@ export default function ListScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top }}>
-      <BackBar />
-      <View style={{ paddingHorizontal: 16, gap: 10, paddingBottom: 8 }}>
+      <BackBar right={youtube ? <IconButton icon="dots-three-vertical" label={`${meta.label} on YouTube`} onPress={() => setMenu(true)} /> : null} />
+      <View style={{ paddingHorizontal: 16, gap: 12, paddingBottom: 12 }}>
         <Row gap={12}>
-          <Tile name={meta.icon} pillar={meta.pillar} kind="solid" size={46} />
+          <Tile name={meta.icon} tone={tone} kind="solid" size={46} />
           <H1 style={{ flex: 1 }}>{meta.label}</H1>
         </Row>
-        <Row gap={8}>
-          <Button small kind="secondary" icon="dice-five" title="Surprise me" onPress={() => void surpriseMe()} />
-          {list === "watch" || list === "songs" ? <Button small icon="play" kind="secondary" title="Play something" onPress={() => router.push({ pathname: "/joy", params: { list } })} /> : null}
+        <Row gap={8} style={{ flexWrap: "wrap" }}>
+          <Chip icon="dice-five" label="Surprise me" onPress={() => void surpriseMe()} />
+          {youtube ? <Chip icon="play" label="Play" onPress={() => router.push({ pathname: "/joy", params: { list } })} /> : null}
+          {media && people.length ? <Chip icon="users" label="With someone" selected={view !== "mine"} onPress={() => setView(view === "mine" ? "together" : "mine")} /> : null}
         </Row>
         {surprise ? (
-          <Card onPress={() => router.push(`/item/${surprise.id}`)}>
-            <Muted>How about</Muted>
-            <H3>{surprise.title}</H3>
+          <Panel tone={tone} icon="dice-five" title={surprise.title} line="How about this one?" onPress={() => router.push(`/item/${surprise.id}`)}>
             <Row gap={8}>
               <Button small title={meta.verb === "Watching" ? "Watch now" : "Start"} onPress={() => void startItem(surprise.id).then(() => setSurprise(null))} />
               <Button small kind="secondary" title="Another" onPress={() => void surpriseMe()} />
             </Row>
-          </Card>
+          </Panel>
         ) : null}
-        {list === "watch" || list === "songs" ? <YouTubeBar list={list} onChanged={() => void load()} /> : null}
-        <Row gap={8}>
-          <View style={{ flex: 1 }}><Field value={adding} onChangeText={setAdding} placeholder={`Add to ${meta.label}`} onSubmitEditing={() => void add()} returnKeyType="done" /></View>
-          <Button title="Add" icon="plus" onPress={() => void add()} disabled={!adding.trim()} />
-        </Row>
-        {media && people.length ? (
-          <View style={{ gap: 8 }}>
-            <Row gap={8} style={{ flexWrap: "wrap" }}>
-              <Chip label="Mine" selected={view === "mine"} onPress={() => setView("mine")} />
-              <Chip label="Together" selected={view === "together"} onPress={() => setView("together")} />
-              <Chip label="For someone" selected={view === "recommend"} onPress={() => setView("recommend")} />
+        {view === "mine" ? (
+          <>
+            <Segments<Tab> value={tab} onChange={setTab} options={[
+              { key: "want", label: "Want", count: inTab("want").length }, { key: "doing", label: meta.verb, count: inTab("doing").length }, { key: "done", label: "Done", count: inTab("done").length },
+            ]} />
+            <Row gap={8}>
+              <View style={{ flex: 1 }}><Field value={adding} onChangeText={setAdding} placeholder={`Add to ${meta.label}`} onSubmitEditing={() => void add()} returnKeyType="done" /></View>
+              <Button title="Add" icon="plus" onPress={() => void add()} disabled={!adding.trim()} />
             </Row>
-            {view !== "mine" ? (
-              <>
-                {people.length > 1 ? (
-                  <Row gap={8} style={{ flexWrap: "wrap" }}>
-                    {people.map((p) => <Chip key={p.id} label={p.name} selected={who === p.id} onPress={() => setWho(p.id)} />)}
-                  </Row>
-                ) : null}
-                <Muted>{view === "together" ? `Things ${whoName} hasn't seen. What ${whoName} wants comes first.` : `Things you finished that ${whoName} hasn't seen. Your favourites first.`}</Muted>
-              </>
+          </>
+        ) : (
+          <>
+            <Segments<"together" | "recommend"> value={view} onChange={setView} options={[{ key: "together", label: "Together" }, { key: "recommend", label: "For them" }]} />
+            {people.length > 1 ? (
+              <Row gap={8} style={{ flexWrap: "wrap" }}>
+                {people.map((p) => <Chip key={p.id} label={p.name} selected={who === p.id} onPress={() => setWho(p.id)} />)}
+              </Row>
             ) : null}
-          </View>
-        ) : null}
-        {view === "mine" ? <Row>
-          {(["want", "doing", "done"] as Tab[]).map((k) => (
-            <Chip key={k} label={`${k === "want" ? "Want" : k === "doing" ? meta.verb : "Done"} · ${all.filter((i) => k === "want" ? i.status === "active" || i.status === "paused" : k === "doing" ? i.status === "doing" : i.status === "done").length}`}
-              selected={tab === k} onPress={() => setTab(k)} />
-          ))}
-        </Row> : null}
+            <Muted>{view === "together" ? `Things ${whoName} hasn't seen. What ${whoName} wants comes first.` : `Things you finished that ${whoName} hasn't seen. Your favourites first.`}</Muted>
+          </>
+        )}
       </View>
       <FlatList
         data={data}
@@ -141,23 +135,24 @@ export default function ListScreen() {
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 + insets.bottom, gap: 10 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
         ListEmptyComponent={<Muted style={{ paddingVertical: 24 }}>{view !== "mine" ? (viewItems ? `Nothing fits yet. Tell Magnus who has seen what, like “${whoName} has seen it”.` : "Loading…") : tab === "want" ? `Nothing here yet. Share from any app or say “add … to ${meta.label.toLowerCase()}”.` : tab === "doing" ? "Nothing in progress." : "Nothing finished yet."}</Muted>}
-        renderItem={({ item }) => <Cover item={item} icon={meta.icon} pillar={meta.pillar} onDone={() => void markDone(item)} />}
+        renderItem={({ item }) => <Cover item={item} icon={meta.icon} tone={tone} onDone={() => void markDone(item)} />}
       />
+      {youtube ? <Sheet visible={menu} onClose={() => setMenu(false)} title="On YouTube"><YouTubeBar list={youtube} onChanged={() => void load()} /></Sheet> : null}
     </View>
   );
 }
 
-/** One thing on the list: its picture when it has one, otherwise its name printed on the list's own icon. */
-function Cover({ item, icon, pillar, onDone }: { item: Item; icon: IconName; pillar: Pillar; onDone: () => void }) {
+/** One thing on the list: its picture when it has one, otherwise its name with the list's icon small in the corner. */
+function Cover({ item, icon, tone, onDone }: { item: Item; icon: IconName; tone: Tone; onDone: () => void }) {
   const t = useTheme();
   const sub = itemSubtitle(item, new Date()).split(" · ").filter((b) => b !== listMeta(item.list ?? "").label).join(" · ") || (item.fit?.with ? `with ${item.fit.with}` : item.source_detail ?? "");
   const done = item.status === "done";
   return (
     <Pressable onPress={() => router.push(`/item/${item.id}`)} accessibilityRole="button"
-      style={({ pressed }) => ({ flex: 1, maxWidth: "50%", backgroundColor: t.surface, borderRadius: 18, borderWidth: t.dark ? 0 : 1, borderColor: t.line, overflow: "hidden", opacity: pressed ? 0.8 : 1 })}>
+      style={({ pressed }) => ({ flex: 1, maxWidth: "50%", backgroundColor: t.tone[tone].bg, borderRadius: 18, borderWidth: 1, borderColor: t.tone[tone].edge, overflow: "hidden", opacity: pressed ? 0.8 : 1 })}>
       {item.cover_url ? <Image source={{ uri: item.cover_url }} style={{ width: "100%", aspectRatio: 1.5 }} contentFit="cover" />
-        : <View pointerEvents="none" style={{ position: "absolute", right: -14, bottom: -16, opacity: 0.16 }}><Icon name={icon} size={92} color={t.pillar[pillar]} /></View>}
-      <View style={{ padding: 14, gap: 4, minHeight: item.cover_url ? 0 : 116, justifyContent: "space-between" }}>
+        : <View pointerEvents="none" style={{ position: "absolute", right: 12, bottom: 12 }}><Icon name={icon} size={18} color={t.tone[tone].fg} /></View>}
+      <View style={{ padding: 14, gap: 4, minHeight: item.cover_url ? 0 : 92, justifyContent: "space-between" }}>
         <Text numberOfLines={3} style={{ fontFamily: font.bodySemi, fontSize: 17, lineHeight: 22, color: done ? t.muted : t.ink }}>{item.title}</Text>
         <View style={{ gap: 6 }}>
           {sub ? <Muted numberOfLines={2}>{sub}</Muted> : null}

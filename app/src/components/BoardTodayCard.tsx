@@ -1,19 +1,17 @@
 import { router } from "expo-router";
 import React, { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { boardApi, planLine, type BoardCard } from "../lib/board";
 import { useCached } from "../lib/hooks";
 import { request } from "../lib/api";
-import { font, useTheme } from "../lib/theme";
 import { CardPicture } from "./BoardBits";
-import { Body, Button, Card, Field, Label, Mono, Row } from "./ui";
+import { Button, Divider, Field, H3, Mono, Muted, Row } from "./ui";
 
 /**
- * One card from the Board on Today: the picture, its if-then line, and Did a step / Not today.
+ * One card from the Board, inside Today's Focus: the picture, its if-then line, and Did a step / Not today.
  * Nothing shows when there are no cards, in minimum viable day mode, or once it's answered today.
  */
 export function BoardTodayCard() {
-  const t = useTheme();
   const { data, setData } = useCached<{ card: BoardCard | null }>("board.today", () => boardApi.today(), ["board", "today"]);
   const [stepOpen, setStepOpen] = useState(false);
   const [step, setStep] = useState("");
@@ -29,32 +27,34 @@ export function BoardTodayCard() {
   const g = card.goal;
 
   return (
-    <Card style={{ padding: 0, overflow: "hidden", gap: 0 }}>
-      <Pressable onPress={() => router.push({ pathname: "/board/[id]", params: { id: card.id } })} accessibilityRole="button" accessibilityLabel={`Open ${card.title} on your board`}>
-        <CardPicture card={card} rounded={0} style={{ height: card.imageUrl || card.image_path ? 150 : 84 }} />
-      </Pressable>
-      <View style={{ padding: 16, gap: 8 }}>
-        <Row style={{ justifyContent: "space-between" }}>
-          <Label>From your board</Label>
-          {g?.target ? <Mono>{g.current ?? 0} / {g.target}{g.unit ? ` ${g.unit}` : ""}</Mono> : null}
-        </Row>
-        <Text style={{ fontFamily: font.heading, fontSize: 19, lineHeight: 26, color: t.ink }}>{card.title}</Text>
-        {line ? <Body>{line}</Body> : <Body style={{ color: t.muted }}>No plan yet. Open it to add one in two taps.</Body>}
-        {stepOpen ? (
-          <View style={{ gap: 8 }}>
-            <Field value={step} onChangeText={setStep} placeholder="What did you do? (optional)" maxLength={300} />
-            <Row gap={8}>
-              <Button title="Save" style={{ flex: 1 }} onPress={() => answer("did", step)} />
-              <Button title="Cancel" kind="ghost" onPress={() => setStepOpen(false)} />
-            </Row>
-          </View>
-        ) : (
-          <Row gap={8}>
-            <Button title="Did a step" style={{ flex: 1 }} onPress={() => setStepOpen(true)} />
-            <Button title="Not today" kind="secondary" style={{ flex: 1 }} onPress={() => answer("not_today")} />
+    <View style={{ gap: 10 }}>
+      <Divider />
+      <Pressable onPress={() => router.push({ pathname: "/board/[id]", params: { id: card.id } })} accessibilityRole="button" accessibilityLabel={`Open ${card.title} on your board`}
+        style={({ pressed }) => ({ flexDirection: "row", gap: 12, alignItems: "center", opacity: pressed ? 0.7 : 1 })}>
+        <CardPicture card={card} rounded={12} style={{ width: 72, height: 72 }} />
+        <View style={{ flex: 1 }}>
+          <Row style={{ justifyContent: "space-between" }}>
+            <Muted>From your board</Muted>
+            {g?.target ? <Mono>{g.current ?? 0} / {g.target}{g.unit ? ` ${g.unit}` : ""}</Mono> : null}
           </Row>
-        )}
-      </View>
-    </Card>
+          <H3 numberOfLines={1}>{card.title}</H3>
+          <Muted numberOfLines={2}>{line ?? "No plan yet. Open it to add one in two taps."}</Muted>
+        </View>
+      </Pressable>
+      {stepOpen ? (
+        <View style={{ gap: 8 }}>
+          <Field value={step} onChangeText={setStep} placeholder="What did you do? (optional)" maxLength={300} />
+          <Row gap={8}>
+            <Button small title="Save" style={{ flex: 1 }} onPress={() => answer("did", step)} />
+            <Button small title="Cancel" kind="ghost" onPress={() => setStepOpen(false)} />
+          </Row>
+        </View>
+      ) : (
+        <Row gap={8}>
+          <Button small title="Did a step" kind="secondary" style={{ flex: 1 }} onPress={() => setStepOpen(true)} />
+          <Button small title="Not today" kind="ghost" style={{ flex: 1 }} onPress={() => answer("not_today")} />
+        </Row>
+      )}
+    </View>
   );
 }

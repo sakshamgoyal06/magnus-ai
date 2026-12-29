@@ -1,10 +1,10 @@
 import { router } from "expo-router";
 import React, { useState } from "react";
 import { Alert, Text, View } from "react-native";
-import { Icon, Tile } from "../components/Icon";
+import { Icon } from "../components/Icon";
 import { SetupWizard } from "../components/SetupWizard";
 import { MessageMenu } from "../components/ChatParts";
-import { BackBar, Button, Card, H1, H2, H3, IconButton, Mono, Muted, Notice, ProgressBar, Row, Screen } from "../components/ui";
+import { BackBar, Button, H1, H3, IconButton, Mono, Muted, Notice, Panel, ProgressBar, Row, Screen } from "../components/ui";
 import { api } from "../lib/api";
 import { boardApi, type Board } from "../lib/board";
 import { emit } from "../lib/bus";
@@ -72,10 +72,9 @@ export default function Goals() {
       {order.map((p) => {
         const mine = goals.filter((g) => g.pillar === p && (g.status === "focus" || g.status === "waiting"));
         return (
-          <Card key={p} style={{ gap: 4 }}>
-            <Row gap={12}><Tile name={p} pillar={p} kind="solid" size={40} /><H2>{PILLAR_LABEL[p]}</H2></Row>
+          <Panel key={p} tone={p} icon={p} title={PILLAR_LABEL[p]}>
             {mine.length ? mine.map((g) => (
-              <Row key={g.id} gap={4} style={{ paddingTop: 10, alignItems: "flex-start" }}>
+              <Row key={g.id} gap={4} style={{ alignItems: "flex-start" }}>
                 <View style={{ flex: 1, gap: 3 }}>
                   <H3 color={g.status === "focus" ? undefined : t.muted}>{g.title}</H3>
                   <Muted>{[g.status === "focus" ? "In focus" : "Waiting its turn", g.measure].filter(Boolean).join(" · ")}</Muted>
@@ -88,8 +87,8 @@ export default function Goals() {
                 </View>
                 <IconButton icon="dots-three-vertical" label={`Options for ${g.title}`} onPress={() => setMenu(g)} style={{ marginRight: -12, marginTop: -8 }} />
               </Row>
-            )) : <Muted style={{ paddingTop: 6 }}>No goal here this season.</Muted>}
-          </Card>
+            )) : <Muted>No goal here this season.</Muted>}
+          </Panel>
         );
       })}
       <MessageMenu visible={!!menu} onClose={() => setMenu(null)} preview={menu?.title ?? ""} actions={menu ? [

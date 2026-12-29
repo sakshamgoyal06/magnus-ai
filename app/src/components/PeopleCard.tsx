@@ -6,7 +6,7 @@ import { emit } from "../lib/bus";
 import { getKv, setKv } from "../lib/db";
 import { listMeta } from "../lib/lists";
 import { ROLE_LABEL, type Item, type ItemPerson, type Person, type PersonRole } from "../lib/types";
-import { Body, Button, Card, Chip, Field, Label, Muted, Row } from "./ui";
+import { Body, Button, Chip, Field, Muted, Panel, Row } from "./ui";
 
 /**
  * Who this is with, for or about. On watch/read-style lists, a "seen" and "wants" toggle for the
@@ -36,13 +36,13 @@ export function PeopleCard({ item }: { item: Item }) {
   const has = (pid: string, role: PersonRole) => links.some((l) => l.person_id === pid && l.role === role);
   const others = links.filter((l) => !(media && (l.role === "seen" || l.role === "wants")));
 
-  if (!links.length && !close.length && !adding) {
+  // Nothing to show yet: one quiet button, not an empty section.
+  if (!others.length && !(media && close.length) && !adding) {
     return <Button small kind="ghost" icon="user" title="Link a person" onPress={() => setAdding(true)} />;
   }
 
   return (
-    <Card>
-      <Label>People</Label>
+    <Panel tone="mind" icon="users" title="People">
       {media && close.length ? close.map((p) => (
         <Row key={p.id} gap={8} style={{ flexWrap: "wrap" }}>
           <Body style={{ minWidth: 80 }} onPress={() => router.push(`/person/${p.id}`)}>{p.name}</Body>
@@ -67,6 +67,6 @@ export function PeopleCard({ item }: { item: Item }) {
           <Muted>Pick how they're linked.</Muted>
         </View>
       ) : <Button small kind="ghost" icon="user" title="Link a person" onPress={() => setAdding(true)} />}
-    </Card>
+    </Panel>
   );
 }

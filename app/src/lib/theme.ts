@@ -4,10 +4,11 @@ import { useColorScheme } from "react-native";
 export type Pillar = "health" | "wealth" | "wisdom" | "joy";
 
 /**
- * The palette is block-printed cotton: an undyed ground, one dark ink, four dyes. See docs/design.md.
+ * The palette is block-printed cotton: an undyed ground, one dark ink, a few dyes. See docs/design.md.
  *
- * One rule decides every colour: a colour names a pillar of life, or it warns you. Nothing else is
- * coloured. Buttons, the mic and your own messages are ink on the ground, so yellow only ever means Wealth.
+ * One rule decides every colour: it says which section you are in. The four pillars have their own dyes, and
+ * two more name what isn't a pillar: `time` (your day, dates, places) and `mind` (journal, moments, people).
+ * `alert` is what slipped or went wrong. Buttons, the mic and your own messages are ink on the ground.
  *
  * - `dye` is a pillar as a flat field (tiles, the next-up card). The same four in light and dark; `onDye` is
  *   the ink printed on it.
@@ -18,20 +19,42 @@ const dye: Record<Pillar, string> = { health: "#6FBF73", wealth: "#EDB72F", wisd
 const light = {
   bg: "#F6F5F2", surface: "#FFFFFF", raised: "#EAE8E3", ink: "#1F1A18", muted: "#6A6262", line: "#DFDBD5",
   action: "#1F1A18", actionInk: "#FFFFFF", critical: "#C2331A", onCritical: "#FFFFFF", sunk: "#ECEAE5", scrim: "rgba(31,26,24,0.45)",
+  /** A quiet button or block on any ground, a coloured panel included: see-through, so it never looks like the wrong cloth. */
+  wash: "rgba(31,26,24,0.08)",
   pillar: { health: "#28733A", wealth: "#875C00", wisdom: "#3F51C4", joy: "#B8286F" } as Record<Pillar, string>,
   dye, onDye: "#1A1416",
 };
 const dark: typeof light = {
   bg: "#181416", surface: "#231D20", raised: "#352C30", ink: "#F3ECE6", muted: "#ADA1A4", line: "#3B3236",
-  action: "#F3ECE6", actionInk: "#181416", critical: "#FF6647", onCritical: "#1A1416", sunk: "#2C2529", scrim: "rgba(0,0,0,0.6)",
+  action: "#F3ECE6", actionInk: "#181416", critical: "#FF6647", onCritical: "#1A1416", sunk: "#2C2529", scrim: "rgba(0,0,0,0.6)", wash: "rgba(243,236,230,0.065)",
   pillar: dye,
   dye, onDye: "#1A1416",
 };
 
-export type Colors = typeof light;
+/** What a section is about, and so what colour its panel is. `plain` is for the ones that are none of these. */
+export type Tone = Pillar | "time" | "mind" | "alert" | "plain";
+/** A section's colours: `bg` and `edge` for the panel, `dye` for its solid tile (with `onDye` ink), `fg` for text and icons on the panel. */
+export interface ToneColors { bg: string; edge: string; dye: string; onDye: string; fg: string }
+
+/** `over` thinned to `alpha` on top of `under`, as a solid colour, so panels look the same whatever is behind them. */
+function mix(over: string, under: string, alpha: number): string {
+  const at = (hex: string, i: number) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  return "#" + [0, 1, 2].map((i) => Math.round(at(over, i) * alpha + at(under, i) * (1 - alpha)).toString(16).padStart(2, "0")).join("");
+}
+const tones = (c: typeof light, isDark: boolean): Record<Tone, ToneColors> => {
+  const tone = (d: string, fg: string): ToneColors =>
+    ({ bg: mix(d, c.surface, isDark ? 0.1 : 0.12), edge: mix(d, c.surface, isDark ? 0.34 : 0.55), dye: d, onDye: c.onDye, fg });
+  return {
+    health: tone(dye.health, c.pillar.health), wealth: tone(dye.wealth, c.pillar.wealth), wisdom: tone(dye.wisdom, c.pillar.wisdom), joy: tone(dye.joy, c.pillar.joy),
+    time: tone("#4CC3C4", isDark ? "#4CC3C4" : "#0F6A6C"), mind: tone("#C49BF5", isDark ? "#C49BF5" : "#7A3DB8"), alert: tone("#FF7A5C", isDark ? "#FF7A5C" : "#B32E16"),
+    plain: { bg: c.surface, edge: c.line, dye: c.raised, onDye: c.ink, fg: c.muted },
+  };
+};
+
+export type Colors = typeof light & { tone: Record<Tone, ToneColors> };
 export type Theme = Colors & { dark: boolean };
 
-const themes = { light: { ...light, dark: false }, dark: { ...dark, dark: true } };
+const themes = { light: { ...light, tone: tones(light, false), dark: false }, dark: { ...dark, tone: tones(dark, true), dark: true } };
 
 /** Screens for the end of the day are dark whatever theme the phone is in: wrap them in <Night value>. */
 export const Night = createContext(false);

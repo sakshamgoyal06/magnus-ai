@@ -2,18 +2,16 @@ import { router } from "expo-router";
 import React, { useState } from "react";
 import { Pressable, RefreshControl, View } from "react-native";
 import { MomentSheet } from "../components/MomentSheet";
-import { BackBar, Body, Card, Empty, H1, H2, IconButton, Muted, PillarMark, Row, Screen } from "../components/ui";
+import { BackBar, Body, Empty, H1, IconButton, Muted, Panel, PillarMark, Row, Screen } from "../components/ui";
 import { PhotoStrip } from "../components/ItemPhotos";
 import { api } from "../lib/api";
 import { useCached } from "../lib/hooks";
 import { hhmm } from "../lib/logic";
 import { localMoments, withWaitingPhotos } from "../lib/moments";
-import { useTheme } from "../lib/theme";
 import type { Item } from "../lib/types";
 
 /** Every moment you kept, from the Journal or by asking Magnus in Chat, newest first, by day. */
 export default function Moments() {
-  const t = useTheme();
   const { data, loading, refresh } = useCached<{ items: Item[] }>("moments", () => api.items({ type: "moment" }), ["items"]);
   const [adding, setAdding] = useState(false);
   // Ones just added show before the server has them.
@@ -29,9 +27,8 @@ export default function Moments() {
       <H1>Moments</H1>
       <Muted>Small things worth keeping. Add one here or in your Journal, or ask Magnus in Chat to note it. Tap one to edit it or add photos.</Muted>
       {days.map(([day, items]) => (
-        <View key={day} style={{ gap: 8 }}>
-          <H2>{day}</H2>
-          <Card>
+        <Panel key={day} tone="mind" title={day}>
+          <View>
             {items.map((m) => (
               <Pressable key={m.id} onPress={() => router.push(`/item/${m.id}`)} style={{ paddingVertical: 6, gap: 2 }} accessibilityRole="button">
                 <Row><PillarMark pillar={m.pillar} /><Body style={{ flex: 1 }}>{m.title}</Body><Muted>{hhmm(new Date(m.created_at))}</Muted></Row>
@@ -39,8 +36,8 @@ export default function Moments() {
                 <PhotoStrip item={m} />
               </Pressable>
             ))}
-          </Card>
-        </View>
+          </View>
+        </Panel>
       ))}
       {!moments.length ? <Empty icon="flower" title="No moments yet" line="Add one with the plus, or say “note this: …” or “yaad rakhna …” in Chat." /> : null}
       <MomentSheet visible={adding} onClose={() => setAdding(false)} />

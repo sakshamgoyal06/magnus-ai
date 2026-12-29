@@ -10,7 +10,7 @@ import { entryDay, journal, localEntries, moodDays, moodIcon, moodLabel } from "
 import { rupees } from "../lib/spends";
 import { font, useTheme } from "../lib/theme";
 import { Icon, MagnusMark } from "./Icon";
-import { Body, Button, Card, H2, H3, Muted, Row } from "./ui";
+import { Body, Button, Card, H3, Muted, Panel, Row } from "./ui";
 
 /** Is it time to close the day, and has it been? Works offline from what the phone knows. */
 export function useClosing(now: Date) {
@@ -63,15 +63,9 @@ export function JournalToday({ now }: { now: Date }) {
   const said = entry?.summary ?? latest?.words;
 
   return (
-    <View style={{ gap: 6 }}>
-      <Pressable onPress={() => router.navigate("/journal")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Journal">
-        <Row style={{ justifyContent: "space-between" }}>
-          <H2>Journal</H2>
-          <Row gap={4}><Muted>{count ? `${count} of the last 14 days` : "Open"}</Muted><Icon name="caret-right" size={14} color={t.muted} /></Row>
-        </Row>
-      </Pressable>
+    <Panel tone="mind" icon="notebook" title="Journal" right={count ? `${count} of the last 14 days` : undefined} onPress={() => router.navigate("/journal")}>
       {latest ? (
-        <Card onPress={() => router.navigate("/journal")}>
+        <Pressable onPress={() => router.navigate("/journal")} accessibilityRole="button" style={({ pressed }) => ({ gap: 8, opacity: pressed ? 0.7 : 1 })}>
           <Row gap={10} style={{ alignItems: "flex-start" }}>
             <Icon name={mood == null ? "notebook" : moodIcon(mood)} size={22} style={{ marginTop: 1 }} />
             <H3 style={{ flex: 1 }} numberOfLines={2}>{said ?? `Feeling ${moodLabel(mood).toLowerCase()}`}</H3>
@@ -83,9 +77,9 @@ export function JournalToday({ now }: { now: Date }) {
             <Button small kind="secondary" icon="microphone" title={latest.kind === "mood" ? "Say why" : "Add more"} onPress={() => router.navigate({ pathname: "/journal", params: { voice: "1" } })} />
             <Button small kind="ghost" title="Write" onPress={() => router.navigate({ pathname: "/journal", params: { write: "1" } })} />
           </Row>
-        </Card>
+        </Pressable>
       ) : (
-        <Card style={{ gap: 12 }}>
+        <View style={{ gap: 10 }}>
           <Row gap={12}>
             <H3 style={{ flex: 1 }}>How's today going?</H3>
             <Button small kind="secondary" icon="microphone" title="Talk" onPress={() => router.navigate({ pathname: "/journal", params: { voice: "1" } })} />
@@ -93,13 +87,13 @@ export function JournalToday({ now }: { now: Date }) {
           <Row gap={6}>
             {[-2, -1, 0, 1, 2].map((m) => (
               <Pressable key={m} onPress={() => { void Haptics.selectionAsync(); void journal({ kind: "mood", mood: m }); }} accessibilityRole="button" accessibilityLabel={`Mood ${moodLabel(m)}`}
-                style={({ pressed }) => ({ flex: 1, alignItems: "center", justifyContent: "center", minHeight: 52, borderRadius: 14, backgroundColor: pressed ? t.raised : t.sunk })}>
+                style={({ pressed }) => ({ flex: 1, alignItems: "center", justifyContent: "center", minHeight: 52, borderRadius: 14, backgroundColor: pressed ? t.tone.mind.edge : t.wash })}>
                 <Icon name={moodIcon(m)} size={26} />
               </Pressable>
             ))}
           </Row>
-        </Card>
+        </View>
       )}
-    </View>
+    </Panel>
   );
 }

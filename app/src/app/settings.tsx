@@ -3,8 +3,7 @@ import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Alert, AppState, Linking, Pressable, Share, View } from "react-native";
 import { EveningNudgeCard } from "../components/EveningNudge";
-import { Icon } from "../components/Icon";
-import { BackBar, Body, Button, Card, Chip, Field, H1, Label, Muted, Row, Screen, Section, Toggle } from "../components/ui";
+import { BackBar, Body, Button, Chip, H1, Label, Muted, Panel, Row, Screen, Toggle } from "../components/ui";
 import { api, getConnection } from "../lib/api";
 import { calendarAllowed, chosenCalendars, listCalendars, setChosenCalendars, askCalendar, type CalInfo } from "../lib/calendar";
 import { getKv, outboxRetryNow, outboxWaiting } from "../lib/db";
@@ -55,25 +54,23 @@ export default function Settings() {
     <Screen header={<BackBar />}>
       <H1>Settings</H1>
 
-      <Section icon="arrow-clockwise" title="Sync" />
-      <Card>
+      <Panel icon="arrow-clockwise" title="Sync">
         {serverOverride() ? <Muted numberOfLines={1}>Testing server: {conn?.serverUrl}</Muted> : null}
         {status ? <Muted>{status.items} items · {status.goals} goals · {status.timeZone}</Muted> : <Muted>Checking…</Muted>}
         <Muted>{outboxWaiting()} waiting to send</Muted>
         <Row gap={8}>
           <Button small kind="secondary" title="Sync now" busy={busy === "sync"} onPress={() => { setBusy("sync"); outboxRetryNow(); void Promise.all([flush(), refreshItems(true)]).finally(() => setBusy(null)); }} />
         </Row>
-      </Card>
+      </Panel>
 
-      <Section icon="moon-stars" title="Evening nudge" />
       <EveningNudgeCard />
 
-      <Section icon="sun" title="Morning brief" />
-      <Muted>The time comes from your season. Change it in your profile, under Goals and season.</Muted>
-      <Button small kind="secondary" title="Reschedule the brief" onPress={() => void scheduleRhythm(getKv<Season>("season")).then(() => Alert.alert("Done", "The morning brief is set."))} />
+      <Panel icon="sun" title="Morning brief">
+        <Muted>The time comes from your season. Change it in your profile, under Goals and season.</Muted>
+        <Button small kind="secondary" title="Reschedule the brief" onPress={() => void scheduleRhythm(getKv<Season>("season")).then(() => Alert.alert("Done", "The morning brief is set."))} />
+      </Panel>
 
-      <Section icon="calendar-dots" title="Calendars" />
-      <Card>
+      <Panel icon="calendar-dots" title="Calendars">
         {cals.length ? cals.map((c) => (
           <Row key={c.id}>
             <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: c.color }} />
@@ -86,15 +83,11 @@ export default function Settings() {
             <Button small kind="secondary" title="Allow calendar" onPress={() => void askCalendar().then((ok) => { if (ok) void listCalendars().then(setCals); })} />
           </>
         )}
-      </Card>
+      </Panel>
 
-      <Section icon="map-pin" title="Places" />
-      <Card onPress={() => router.push("/places")}>
-        <Row><Body style={{ flex: 1 }}>{places.length ? `${places.length} saved place${places.length > 1 ? "s" : ""}` : "Pins, places and place reminders"}</Body><Icon name="caret-right" size={18} color={t.muted} /></Row>
-      </Card>
+      <Panel icon="map-pin" title="Places" line={places.length ? `${places.length} saved place${places.length > 1 ? "s" : ""}` : "Pins, places and place reminders"} onPress={() => router.push("/places")} />
 
-      <Section icon="google-logo" title="Google" />
-      <Card>
+      <Panel icon="google-logo" title="Google">
         {!google ? <Muted>Checking…</Muted> : !google.configured ? (
           <Muted>Google isn't set up on the server yet.</Muted>
         ) : (
@@ -120,10 +113,9 @@ export default function Settings() {
             ])} /> : null}
           </>
         )}
-      </Card>
+      </Panel>
 
-      <Section icon="notebook" title="Journal" />
-      <Card>
+      <Panel icon="notebook" title="Journal">
         <Muted>Your journal lives only on your LifeOS server and this phone. It is never in the code or the health app.</Muted>
         <Row gap={8} style={{ flexWrap: "wrap" }}>
           <Button small kind="secondary" title="Export" busy={busy === "export"} onPress={() => {
@@ -138,20 +130,18 @@ export default function Settings() {
               .catch((e) => Alert.alert("Couldn't delete", String(e))) },
           ])} />
         </Row>
-      </Card>
+      </Panel>
 
-      <Section icon="health" title="Health app" />
-      <Card>
+      <Panel icon="health" title="Health app">
         <Muted>The health score comes in from the health app. Until it's linked, Today asks with one tap.</Muted>
-      </Card>
+      </Panel>
 
-      <Section icon="magnus" title="About" />
-      <Card>
+      <Panel icon="magnus" title="About">
         <Body>LifeOS {Constants.expoConfig?.version ?? ""}</Body>
         <Pressable onPress={() => void Linking.openSettings()}><Muted style={{ textDecorationLine: "underline" }}>Android app settings and permissions</Muted></Pressable>
         <Label>Widgets</Label>
         <Muted>Long-press the home screen, tap Widgets, then LifeOS: a capture bar, a Talk to Magnus button and a Today card. Talking, typing or a photo from a widget goes straight to Magnus without opening the app.</Muted>
-      </Card>
+      </Panel>
     </Screen>
   );
 }

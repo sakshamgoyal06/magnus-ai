@@ -46,13 +46,14 @@ export function Check({ item, onCheck, size = 26, color }: { item: Item; onCheck
 /**
  * One line for an item. On the left: the ring if you can finish it here, otherwise its icon on a soft
  * block of its pillar's dye. `time` puts it on Today's timeline, with the clock in its own column.
+ * `when={false}` leaves its date out, under a heading that already says it.
  */
-export function ItemRow({ item, onCheck, right, time }: { item: Item; onCheck?: () => void; right?: React.ReactNode; time?: string }) {
+export function ItemRow({ item, onCheck, right, time, when = time === undefined }: { item: Item; onCheck?: () => void; right?: React.ReactNode; time?: string; when?: boolean }) {
   const t = useTheme();
   const done = item.status === "done";
   // A repeat done today shows on its next day: no ring, or it reads as still to do.
   if (doneForToday(item, new Date())) onCheck = undefined;
-  const sub = itemSubtitle(item, new Date(), { when: time === undefined });
+  const sub = itemSubtitle(item, new Date(), { when });
   return (
     <Pressable onPress={() => router.push(`/item/${item.id}`)} accessibilityRole="button"
       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 7, opacity: pressed ? 0.6 : 1 })}>

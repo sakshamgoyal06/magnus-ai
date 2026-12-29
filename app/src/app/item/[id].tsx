@@ -7,9 +7,9 @@ import { ItemPhotosCard } from "../../components/ItemPhotos";
 import { MoveSheet } from "../../components/MoveSheet";
 import { PeopleCard } from "../../components/PeopleCard";
 import { ItemPlaceRow } from "../../components/PlaceCards";
-import { listMeta as metaFor } from "../../lib/lists";
+import { listMeta as metaFor, TEMPLATE_TONE } from "../../lib/lists";
 import { itemIcon, ItemRow } from "../../components/ItemRow";
-import { Body, Button, Card, Chip, Field, Label, Muted, ProgressBar, Row, Screen, Sheet, TapRow } from "../../components/ui";
+import { Body, Button, Card, Chip, Few, Field, Label, Muted, Panel, ProgressBar, Row, Screen, Sheet, TapRow } from "../../components/ui";
 import { dropItem, editItem, logProgress, markDone, moveToSomeday, pauseItem, reopenItem, resumeItem, startItem } from "../../lib/actions";
 import { api } from "../../lib/api";
 import { emit, useTopic } from "../../lib/bus";
@@ -19,7 +19,7 @@ import { addDaysYmd, atTime, doneForToday, playUrl, snoozeTime, whenLabel, ymd }
 import { cancelReminder, scheduleReminder } from "../../lib/notify";
 import { comebacksApi, type Repeat, type RepeatEvery } from "../../lib/comebacks";
 import { hhmm, pickDate, pickDateTime, pickTime } from "../../lib/pickTime";
-import { font, PILLAR_LABEL, PILLARS, useTheme, type Pillar } from "../../lib/theme";
+import { font, PILLAR_LABEL, PILLARS, useTheme, type Tone } from "../../lib/theme";
 import { PAUSE_LABEL, TYPE_LABEL, type Item, type PauseReason, type Rating, type ResumeTrigger } from "../../lib/types";
 
 export default function ItemScreen() {
@@ -47,9 +47,9 @@ export default function ItemScreen() {
 
   if (!item) return <Screen><Header /><Muted>Loading…</Muted></Screen>;
 
-  const color = item.pillar ? t.pillar[item.pillar] : t.muted;
   const listMeta = item.list ? metaFor(item.list) : null;
   const isList = !!item.list;
+  const tone: Tone = listMeta ? TEMPLATE_TONE[listMeta.template] : item.pillar ?? "plain";
   const p = item.progress;
   const when = whenLabel(item, new Date());
   const didToday = doneForToday(item, new Date());
@@ -136,7 +136,7 @@ export default function ItemScreen() {
 
   return (
     <Screen header={<Header />}>
-      <Row gap={12}><Tile name={itemIcon(item)} pillar={item.pillar} kind="solid" size={44} /><Label onPress={() => setSheet("move")}>{[listMeta?.label ?? TYPE_LABEL[item.type] ?? item.type.replace("_", " "), item.pillar ? PILLAR_LABEL[item.pillar] : null, item.status !== "active" ? item.status : null].filter(Boolean).join(" · ")}</Label></Row>
+      <Row gap={12}><Tile name={itemIcon(item)} tone={tone} kind="solid" size={44} /><Label onPress={() => setSheet("move")}>{[listMeta?.label ?? TYPE_LABEL[item.type] ?? item.type.replace("_", " "), item.pillar ? PILLAR_LABEL[item.pillar] : null, item.status !== "active" ? item.status : null].filter(Boolean).join(" · ")}</Label></Row>
       <Field value={title} onChangeText={setTitle} onBlur={() => void saveText()} multiline style={{ fontSize: 24, lineHeight: 32, fontFamily: font.heading, borderWidth: 0, paddingHorizontal: 0, backgroundColor: "transparent" }} />
       {item.needs_sort || (item.confidence != null && item.confidence < 0.8 && item.routed_by !== "you") ? (
         <Card>
@@ -147,50 +147,6 @@ export default function ItemScreen() {
           </Row>
         </Card>
       ) : null}
-      {item.original_text && item.original_text !== item.title ? (
-        <Card><Label>In your words</Label><Body>{item.original_text}</Body></Card>
-      ) : null}
-
-      {item.type === "moment" || item.photos?.length ? <ItemPhotosCard item={item} onChange={setItem} /> : null}
-
-      {p && (p.total || p.stage || p.current != null) ? (
-        <Card>
-          <Label>Progress</Label>
-          {p.total ? <><Body>{p.current ?? 0} of {p.total}{p.unit ? ` ${p.unit}` : ""}</Body><ProgressBar value={(p.current ?? 0) / p.total} color={color} /></> : null}
-          {p.stage ? <Body>{p.stage}</Body> : null}
-          <Row gap={8}>
-            {[1, 5, 10].map((n) => <Button key={n} small kind="secondary" title={`+${n}`} onPress={() => void act(() => logProgress(item.id, { add: n }))} />)}
-          </Row>
-        </Card>
-      ) : null}
-
-      <Card>
-        <Row style={{ justifyContent: "space-between" }}>
-          <View style={{ flex: 1 }}><Label>When</Label><Body>{when ?? "No date"}{item.someday ? " · Someday" : ""}</Body></View>
-          <Button small kind="secondary" title="Change" onPress={() => setSheet("when")} />
-        </Row>
-        {repeat ? (
-          <Row style={{ justifyContent: "space-between" }}>
-            <Body style={{ flex: 1 }}>Repeats {repeat.describe}</Body>
-            <Button small kind="ghost" title="Stop" onPress={() => void changeRepeat(null)} />
-          </Row>
-        ) : null}
-        {item.person ? <Body>With {item.person}</Body> : null}
-        <ItemPlaceRow item={item} />
-        {item.status === "paused" ? <Muted>Paused: {item.pause_reason ? PAUSE_LABEL[item.pause_reason] : ""}{item.pause_note ? ` · ${item.pause_note}` : ""}{resumeText(item.resume_trigger)}</Muted> : null}
-        {item.fit?.minutes || item.fit?.energy || item.fit?.with ? <Muted>{[item.fit.minutes ? `${item.fit.minutes} min` : null, item.fit.energy ? `${item.fit.energy} energy` : null, item.fit.with ? `with ${item.fit.with}` : null, item.fit.where].filter(Boolean).join(" · ")}</Muted> : null}
-        {item.url ? (
-          <Pressable onPress={() => void Linking.openURL(item.url!)}><Row><Icon name="arrow-square-out" size={18} color={t.ink} /><Body numberOfLines={1} style={{ textDecorationLine: "underline", flex: 1 }}>{item.source_detail ?? item.url}</Body></Row></Pressable>
-        ) : null}
-        {item.rating ? <Muted>Rated: {item.rating === "loved" ? "Loved it" : item.rating === "fine" ? "It was fine" : "Not for me"}</Muted> : null}
-      </Card>
-
-      <PeopleCard item={item} />
-
-      {item.list === "watch" || item.list === "songs" ? <YouTubeCard item={item} onChange={(i) => { patchCachedItem(i); setItem(i); emit("items"); }} /> : null}
-
-      <Field label="Notes" value={notes} onChangeText={setNotes} onBlur={() => void saveText()} placeholder="Anything to remember" multiline />
-
       <View style={{ gap: 8 }}>
         {didToday ? (
           <Card>
@@ -215,6 +171,54 @@ export default function ItemScreen() {
         ) : null}
         {item.status === "paused" ? <Button title="Resume" onPress={() => void act(() => resumeItem(item.id))} /> : null}
         {item.status === "done" || item.status === "dropped" ? <Button title="Reopen" kind="secondary" onPress={() => void act(() => reopenItem(item.id))} /> : null}
+      </View>
+
+      {item.type === "moment" || item.photos?.length ? <ItemPhotosCard item={item} onChange={setItem} /> : null}
+
+      {p && (p.total || p.stage || p.current != null) ? (
+        <Panel tone={tone} icon="chart-bar" title="Progress">
+          {p.total ? <><Body>{p.current ?? 0} of {p.total}{p.unit ? ` ${p.unit}` : ""}</Body><ProgressBar value={(p.current ?? 0) / p.total} color={t.tone[tone].fg} /></> : null}
+          {p.stage ? <Body>{p.stage}</Body> : null}
+          <Row gap={8}>
+            {[1, 5, 10].map((n) => <Button key={n} small kind="secondary" title={`+${n}`} onPress={() => void act(() => logProgress(item.id, { add: n }))} />)}
+          </Row>
+        </Panel>
+      ) : null}
+
+      <Panel tone="time" icon="calendar-dots" title={`${when ?? "No date"}${item.someday ? " · Someday" : ""}`} right={<Button small kind="secondary" title="Change" onPress={() => setSheet("when")} />}>
+        {repeat ? (
+          <Row style={{ justifyContent: "space-between" }}>
+            <Body style={{ flex: 1 }}>Repeats {repeat.describe}</Body>
+            <Button small kind="ghost" title="Stop" onPress={() => void changeRepeat(null)} />
+          </Row>
+        ) : null}
+        {item.person ? <Body>With {item.person}</Body> : null}
+        <ItemPlaceRow item={item} />
+        {item.status === "paused" ? <Muted>Paused: {item.pause_reason ? PAUSE_LABEL[item.pause_reason] : ""}{item.pause_note ? ` · ${item.pause_note}` : ""}{resumeText(item.resume_trigger)}</Muted> : null}
+        {item.fit?.minutes || item.fit?.energy || item.fit?.with ? <Muted>{[item.fit.minutes ? `${item.fit.minutes} min` : null, item.fit.energy ? `${item.fit.energy} energy` : null, item.fit.with ? `with ${item.fit.with}` : null, item.fit.where].filter(Boolean).join(" · ")}</Muted> : null}
+        {item.url ? (
+          <Pressable onPress={() => void Linking.openURL(item.url!)}><Row><Icon name="arrow-square-out" size={18} color={t.ink} /><Body numberOfLines={1} style={{ textDecorationLine: "underline", flex: 1 }}>{item.source_detail ?? item.url}</Body></Row></Pressable>
+        ) : null}
+        {item.rating ? <Muted>Rated: {item.rating === "loved" ? "Loved it" : item.rating === "fine" ? "It was fine" : "Not for me"}</Muted> : null}
+      </Panel>
+
+      <PeopleCard item={item} />
+
+      {item.list === "watch" || item.list === "songs" ? <YouTubeCard item={item} onChange={(i) => { patchCachedItem(i); setItem(i); emit("items"); }} /> : null}
+
+      <Field label="Notes" value={notes} onChangeText={setNotes} onBlur={() => void saveText()} placeholder="Anything to remember" multiline />
+
+      {children.length ? (
+        <Panel tone={tone} icon="list-checks" title={item.list === "poetry" ? "Lines and drafts" : "Inside"} right={String(children.length)}>
+          <Few items={children} max={5}>{(c) => <ItemRow key={c.id} item={c} />}</Few>
+        </Panel>
+      ) : null}
+
+      {item.original_text && item.original_text !== item.title ? (
+        <Panel icon="chat-circle" title="In your words"><Body>{item.original_text}</Body></Panel>
+      ) : null}
+
+      <View style={{ gap: 8 }}>
         <TapRow cols={3} taps={[
           ...(item.status === "active" || item.status === "doing" ? [
             { icon: "timer" as const, label: "Focus", onPress: () => router.push({ pathname: "/focus", params: { itemId: item.id } }) },
@@ -227,13 +231,6 @@ export default function ItemScreen() {
         ]} />
         <GmailDraftButton item={item} onChange={setItem} />
       </View>
-
-      {children.length ? (
-        <View style={{ gap: 4 }}>
-          <Label>{item.list === "poetry" ? "Lines and drafts" : "Inside"}</Label>
-          <Card>{children.map((c) => <ItemRow key={c.id} item={c} />)}</Card>
-        </View>
-      ) : null}
 
       <MoveSheet item={item} open={sheet === "move"} onClose={() => setSheet(null)} onMoved={(i) => setItem(i)} />
       <PauseSheet open={sheet === "pause"} onClose={() => setSheet(null)} person={item.person}
@@ -295,15 +292,14 @@ function YouTubeCard({ item, onChange }: { item: Item; onChange: (i: Item) => vo
   }
 
   return (
-    <Card>
-      <Label>{music ? "YouTube Music" : "YouTube"}</Label>
+    <Panel tone="joy" icon="play" title={music ? "YouTube Music" : "YouTube"}>
       <Row gap={8} style={{ flexWrap: "wrap" }}>
         <Button small title={music ? "Play in YT Music" : "Play on YouTube"} onPress={() => void Linking.openURL(playUrl(item))} />
         {ytOn ? <Button small kind="secondary" busy={busy} title={onPlaylist ? "Remove from playlist" : "Add to YouTube playlist"} onPress={() => void toggle()} /> : null}
       </Row>
       {ytOn ? (onPlaylist ? <Muted>On your LifeOS {music ? "Songs" : "Watch"} playlist.</Muted> : null)
         : <Button small kind="ghost" title="Allow YouTube to keep this on a playlist" onPress={() => void askGoogle("youtube").then(setYtOn)} />}
-    </Card>
+    </Panel>
   );
 }
 

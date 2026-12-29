@@ -1,28 +1,30 @@
 import { router } from "expo-router";
 import React from "react";
-import { Pressable, RefreshControl, View } from "react-native";
-import { Icon, type IconName } from "../components/Icon";
+import { RefreshControl } from "react-native";
+import type { IconName } from "../components/Icon";
 import { CloseRow, NO_WAY_BACK, SLIPPED, UndoBar, useCloseActions } from "../components/CloseRow";
 import { ItemRow } from "../components/ItemRow";
-import { BackBar, Body, Card, H1, H2, IconButton, Mono, Muted, Row, Screen } from "../components/ui";
+import { BackBar, Body, Card, Few, H1, IconButton, Muted, Panel, Screen } from "../components/ui";
 import { markDone } from "../lib/actions";
 import { api } from "../lib/api";
 import { backLabel } from "../lib/close";
 import { useCached } from "../lib/hooks";
 import { ymd } from "../lib/logic";
-import { useTheme } from "../lib/theme";
+import type { Tone } from "../lib/theme";
 import type { MindGroupKey, MindView } from "../lib/types";
 
 /**
  * On my mind: everything open, grouped by when it comes back. If it's here, LifeOS is holding it
  * and it's not your job to remember it. Things with no way back say so, with one tap to give them one.
  */
+const GROUP_TONE: Record<MindGroupKey, Tone> = {
+  overdue: "alert", today: "time", week: "time", later: "time", person: "mind", waiting: "plain", someday: "wisdom", no_way_back: "wealth",
+};
 const GROUP_ICON: Record<MindGroupKey, IconName> = {
   overdue: "warning-circle", today: "sun", week: "calendar-dots", later: "bell", person: "users", waiting: "hourglass-medium", someday: "cloud", no_way_back: "question",
 };
 
 export default function OnMyMind() {
-  const t = useTheme();
   const { data, loading, offline, refresh } = useCached<MindView>("mind", () => api.mind(), ["items", "week"]);
   const today = data?.today ?? ymd(new Date());
   const { last, decide, undo, isOpen } = useCloseActions(today);
@@ -45,22 +47,17 @@ export default function OnMyMind() {
       <UndoBar last={last} onUndo={() => void undo()} />
 
       {groups.map((g) => (
-        <View key={g.key} style={{ gap: 6 }}>
-          <Row style={{ justifyContent: "space-between" }}>
-            <Row gap={8}><Icon name={GROUP_ICON[g.key]} size={20} color={g.key === "overdue" ? t.critical : t.ink} /><H2>{g.title}</H2></Row>
-            <Mono>{g.items.length}</Mono>
-          </Row>
-          {g.line ? <Muted>{g.line}</Muted> : null}
-          <Card>
-            {g.items.map((i) => g.key === "overdue" || g.key === "no_way_back"
+        <Panel key={g.key} tone={GROUP_TONE[g.key]} icon={GROUP_ICON[g.key]} title={g.title} line={g.line || null} right={String(g.items.length)}>
+          <Few items={g.items} max={g.key === "overdue" || g.key === "no_way_back" ? 3 : 4}>
+            {(i) => g.key === "overdue" || g.key === "no_way_back"
               ? <CloseRow key={i.id} item={i} choices={g.key === "overdue" ? SLIPPED : NO_WAY_BACK} onDecide={(it, c) => void decide(it, c)} />
               : (
-                <ItemRow key={i.id} item={i}
+                <ItemRow key={i.id} item={i} when={g.key !== "today"}
                   onCheck={["todo", "reminder", "follow_up", "shopping", "waiting_on"].includes(i.type) ? () => void markDone(i) : undefined}
                   right={g.key === "later" || g.key === "person" ? <Muted>{backLabel(i.back_on, today, i.back_with)}</Muted> : undefined} />
-              ))}
-          </Card>
-        </View>
+              )}
+          </Few>
+        </Panel>
       ))}
 
       {data && !total ? <Card><Body>Say anything into the bar and it lands here with a time to come back.</Body></Card> : null}

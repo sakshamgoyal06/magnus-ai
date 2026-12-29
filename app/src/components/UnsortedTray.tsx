@@ -9,7 +9,7 @@ import { listLabel } from "../lib/lists";
 import { TYPE_LABEL, type Item, type ItemType } from "../lib/types";
 import { updateTodayWidget } from "../widgets/update";
 import { MoveSheet } from "./MoveSheet";
-import { Button, Card, H3, Muted, Row } from "./ui";
+import { Button, Muted, Panel, Row } from "./ui";
 
 /**
  * Things Magnus couldn't place with confidence. One tap on a guess files it (and teaches Magnus);
@@ -39,9 +39,7 @@ export function UnsortedTray() {
   const label = (a: { list: string | null; type: ItemType }) => (a.list ? listLabel(a.list) : TYPE_LABEL[a.type] ?? a.type);
 
   return (
-    <Card>
-      <H3>Where do these go?</H3>
-      <Muted>Magnus wasn't sure. One tap files it and Magnus learns.</Muted>
+    <Panel tone="wisdom" icon="question" title="Where do these go?" line="Magnus wasn't sure. One tap files it and Magnus learns.">
       {items.slice(0, 5).map((i) => {
         const here = { list: i.list, type: i.type };
         const options = [here, ...(i.alternatives ?? [])]
@@ -63,6 +61,6 @@ export function UnsortedTray() {
       })}
       {items.length > 5 ? <Muted>{items.length - 5} more after these</Muted> : null}
       {moving ? <MoveSheet item={moving} open onClose={() => setMoving(null)} onMoved={(m) => drop(m.id)} /> : null}
-    </Card>
+    </Panel>
   );
 }

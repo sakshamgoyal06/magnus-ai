@@ -5,12 +5,12 @@ import { Pressable, View } from "react-native";
 import { useDictation } from "../lib/dictation";
 import { hhmm } from "../lib/logic";
 import { addMoment } from "../lib/moments";
-import { PILLAR_LABEL, PILLARS, type Pillar } from "../lib/theme";
+import { PILLAR_LABEL, PILLARS, useTheme, type Pillar } from "../lib/theme";
 import type { Item } from "../lib/types";
 import { openPictures } from "./BoardBits";
 import { Icon } from "./Icon";
 import { MAX_PHOTOS, PhotoPicker, PhotoStrip } from "./ItemPhotos";
-import { Body, Button, Card, Chip, Field, Label, Muted, PillarMark, Row, Sheet } from "./ui";
+import { Body, Button, Chip, Field, Label, Muted, PillarMark, Row, Sheet } from "./ui";
 
 /**
  * Keep one small thing from the day: a line, typed or said, a photo or both, and what part of life it belongs to
@@ -68,19 +68,20 @@ export function MomentSheet({ visible, onClose }: { visible: boolean; onClose: (
 
 /** A day's moments, one line each, with their photos. Tap one to edit or delete it. */
 export function MomentsOfDay({ items }: { items: Item[] }) {
+  const t = useTheme();
   return (
-    <Card style={{ gap: 2, paddingVertical: 10 }}>
+    <View>
       {items.map((m) => (
         <Pressable key={m.id} onPress={() => router.push(`/item/${m.id}`)} accessibilityRole="button" accessibilityLabel={`Moment: ${m.title}`}
           style={({ pressed }) => ({ paddingVertical: 8, opacity: pressed ? 0.6 : 1 })}>
           <Row gap={12} style={{ alignItems: "flex-start" }}>
-            <View style={{ marginTop: 2 }}>{m.pillar ? <PillarMark pillar={m.pillar} size={20} /> : <Icon name="flower" size={20} />}</View>
+            <View style={{ marginTop: 2 }}>{m.pillar ? <PillarMark pillar={m.pillar} size={20} /> : <Icon name="flower" size={20} color={t.tone.mind.fg} />}</View>
             <Body style={{ flex: 1 }} numberOfLines={3}>{m.title}</Body>
             <Muted style={{ marginTop: 2 }}>{hhmm(new Date(m.created_at))}</Muted>
           </Row>
           {m.photos?.length ? <View style={{ marginTop: 8, marginLeft: 32 }}><PhotoStrip item={m} /></View> : null}
         </Pressable>
       ))}
-    </Card>
+    </View>
   );
 }

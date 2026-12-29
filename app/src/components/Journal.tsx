@@ -1,112 +1,14 @@
-import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import React, { forwardRef, useImperativeHandle, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, Text, TextInput, View } from "react-native";
+import React, { useState } from "react";
+import { ActivityIndicator, Alert, Pressable, Text, View } from "react-native";
 import { Icon, MagnusMark } from "./Icon";
 import { emit } from "../lib/bus";
-import { useDictation } from "../lib/dictation";
-import { useNow } from "../lib/hooks";
 import {
-  journal, journalApi, moodIcon, moodLabel, undoJournal, type LocalEntry, type Reflection,
+  journalApi, moodIcon, moodLabel, undoJournal, type LocalEntry, type Reflection,
 } from "../lib/journal";
-import { mmss } from "../lib/logic";
 import type { MoodDay } from "../lib/evening";
 import { font, useTheme } from "../lib/theme";
-import { Body, Button, Card, Chip, H3, IconButton, Label, Muted, Panel, Pill, Row } from "./ui";
-
-export interface ComposerHandle { startVoice(): void; focusText(): void }
-
-/**
- * Talk or type. One tap starts recording and one tap stops and sends, so a long vent needs no
- * holding. A row of mood dots logs just a feeling, no words needed. `children` go at the bottom of the panel.
- */
-export const JournalComposer = forwardRef<ComposerHandle, { onSent?: () => void; children?: React.ReactNode }>(function JournalComposer({ onSent, children }, ref) {
-  const t = useTheme();
-  const [text, setText] = useState("");
-  const dict = useDictation();
-  const now = useNow(500);
-  const recording = dict.listening;
-  const seconds = dict.startedAt ? Math.max(0, (now.getTime() - dict.startedAt) / 1000) : 0;
-  const input = React.useRef<React.ComponentRef<typeof TextInput>>(null);
-
-  async function start() {
-    if (await dict.start()) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-  }
-
-  // The phone's Google speech recognition types it out live; the words are saved as the entry.
-  async function stop(send: boolean) {
-    if (!send) { dict.cancel(); return; }
-    const words = await dict.stop();
-    if (!words) { void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); return; }
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    await journal({ kind: "voice", text: [text.trim(), words].filter(Boolean).join("\n") });
-    setText("");
-    onSent?.();
-  }
-
-  async function sendText() {
-    const words = text.trim();
-    if (!words) return;
-    setText("");
-    await journal({ kind: "text", text: words });
-    onSent?.();
-  }
-
-  async function mood(m: number) {
-    void Haptics.selectionAsync();
-    await journal({ kind: "mood", mood: m });
-    onSent?.();
-  }
-
-  useImperativeHandle(ref, () => ({ startVoice: () => void start(), focusText: () => input.current?.focus() }));
-
-  if (recording) {
-    return (
-      <Card style={{ alignItems: "center", gap: 14, paddingVertical: 24 }}>
-        <Row><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: t.critical }} /><Text style={{ fontFamily: font.mono, fontSize: 18, color: t.ink }}>{mmss(seconds)}</Text></Row>
-        {dict.live ? <Body style={{ textAlign: "center" }}>{dict.live}</Body> : <Muted>Take your time. Pauses are fine.</Muted>}
-        <Pressable onPress={() => void stop(true)} accessibilityLabel="Stop and save"
-          style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: t.critical, alignItems: "center", justifyContent: "center" }}>
-          <Icon name="stop" size={32} color={t.onCritical} />
-        </Pressable>
-        <Pressable onPress={() => void stop(false)} hitSlop={10}><Muted style={{ textDecorationLine: "underline" }}>Discard</Muted></Pressable>
-      </Card>
-    );
-  }
-
-  return (
-    <Panel tone="mind" icon="notebook" title="How's it going?" line="Magnus reads it and answers.">
-      <Row gap={8} style={{ alignItems: "flex-end" }}>
-        <Pressable onPress={() => void start()} accessibilityRole="button" accessibilityLabel="Record a journal voice note"
-          style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: t.action, alignItems: "center", justifyContent: "center" }}>
-          <Icon name="microphone" size={24} color={t.actionInk} />
-        </Pressable>
-        <TextInput
-          ref={input} value={text} onChangeText={setText} multiline placeholder="Aaj kaisa raha…" placeholderTextColor={t.muted}
-          style={{ flex: 1, minHeight: 48, maxHeight: 160, paddingHorizontal: 14, paddingTop: 13, paddingBottom: 13, borderRadius: 14,
-            backgroundColor: t.bg, borderWidth: 1, borderColor: t.tone.mind.edge, color: t.ink, fontFamily: font.body, fontSize: 16 }}
-          accessibilityLabel="Journal entry"
-        />
-        {text.trim() ? (
-          <Pressable onPress={() => void sendText()} accessibilityLabel="Save entry"
-            style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: t.action }}>
-            <Icon name="arrow-up" size={20} color={t.actionInk} />
-          </Pressable>
-        ) : null}
-      </Row>
-      <Row gap={6}>
-        {[-2, -1, 0, 1, 2].map((m) => (
-          <Pressable key={m} onPress={() => void mood(m)} accessibilityRole="button" accessibilityLabel={`Mood ${moodLabel(m)}`}
-            style={({ pressed }) => ({ flex: 1, alignItems: "center", gap: 4, paddingVertical: 10, borderRadius: 14, backgroundColor: pressed ? t.tone.mind.edge : t.wash })}>
-            <Icon name={moodIcon(m)} size={26} />
-            <Text style={{ fontFamily: font.bodyMedium, fontSize: 13, color: t.muted }}>{moodLabel(m)}</Text>
-          </Pressable>
-        ))}
-      </Row>
-      {children}
-    </Panel>
-  );
-});
+import { Body, Button, Card, Chip, H3, IconButton, Label, Muted, Pill, Row } from "./ui";
 
 /** The last 14 days as weather, one per day. Empty days are just a small dot: no guilt. */
 export function MoodStrip({ days }: { days: MoodDay[] }) {

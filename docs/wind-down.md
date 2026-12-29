@@ -5,7 +5,7 @@ Saksham, 23 Dec 2026: the journal went unseen, an entry got no real answer, noth
 
 ## What it does
 
-- **Journal is a tab**: Today · Chat · Journal · Lists. Its page leads with the composer, then how it's going
+- **Journal is a tab**: Today · Chat · Journal · Lists. Its page leads with today's journal, then how it's going
   (days written out of the last 14, the weather strip, lighter or heavier than last week), then one group per day.
 - **Every entry gets an answer**: two to four sentences on the day as they told it, using what LifeOS knows
   about that day. If Claude can't be reached the words are kept, and an hourly job reads them later.
@@ -14,19 +14,20 @@ Saksham, 23 Dec 2026: the journal went unseen, an entry got no real answer, noth
 - **One evening nudge**, 10 pm by default, changed in Settings or on the last page. It skips a day already closed.
 - Today has a journal card all day, and Close the day at the top from two hours before the nudge.
 
-- **Two boxes in the third step** (Saksham, 24 Dec): "Today's journal" becomes the day's entry, and "Empty your head"
-  goes to Magnus to file. They stay apart so to-dos don't end up in the journal. The dump is saved whole with no
-  questions back (`coach: "bed"`), unlike a daytime task dump, and the last page shows where each thing went.
-
-- **Moments live in the Journal** (Saksham, 24 Dec). "Add a moment" sits beside "Close the day": one line, typed or said,
-  and a pillar if you like. An entry is how the day went and Magnus answers it; a moment is one small thing, saved as it
-  is with no model. Each day shows its moments under its entries. The phone picks the moment's id (`POST /v1/moments`),
-  so it works offline. Camera and Gallery sit in the form (up to 10 photos, words optional; a photo alone is titled
-  "Photo"). Photos are kept on the phone, shown from there, and sent after the moment itself (outbox op `itemPhoto`).
-
-- **Photos in the third step** (Saksham, 27 Dec). "Photos from today" takes up to 10 from Camera or Gallery, with a line
-  about them if you like. They are kept as one moment when the day is closed (same path as "Add a moment"), before
-  Magnus writes the review, so the review can mention it. Until then they wait in the draft on the phone.
+- **One complete journal** (Saksham, 29 Dec: "All 3 combine in a complete journal. Along with image addition option").
+  `components/CompleteJournal.tsx` is one panel: the mood, then three parts, each typed or said, each optional.
+  - *Tell about your day* becomes the entry and Magnus answers it. Photos added here belong to the day (a photo-only
+    moment of that day) and show right under the entry, so the same memory isn't told again as a moment to add a picture.
+  - *Add a moment* is one small thing, saved as it is with no model: a line, up to 10 photos or both, and a pillar if you
+    like. "Keep it and add another" saves it and clears the box. This is the only place in the app to add a moment;
+    Magnus still keeps one when asked in Chat.
+  - *Empty your mind* goes to Magnus to file, whole and with no questions back (`coach: "bed"`), so to-dos stay out of
+    the journal. "Off your mind" shows where each thing went.
+- The same panel is the top of the Journal tab (with Save) and the third step of Close the day (with energy, and Close
+  the day saves it all). Both write into one draft on the phone (`day.draft`), so half-written words are in both. Words
+  never saved move to the next day's draft; the mood doesn't.
+- Saving sends photos and moments before the entry, so Magnus's answer can know about them. The phone picks a moment's
+  id (`POST /v1/moments`) and photos follow it (outbox op `itemPhoto`), so all of it works offline.
 
 - **Photos on an entry's page** (Saksham, 28 Dec). "Photos from this day" shows every photo kept with that day's moments,
   with Camera and Gallery beside them. New ones join the day's photo-only moment, or start one dated to that day, so they

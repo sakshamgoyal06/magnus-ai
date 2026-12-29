@@ -61,7 +61,7 @@ export async function addMoment(m: { text: string; pillar: Pillar | null; photos
 export const momentsOn = (day: string) => localMoments().filter((m) => momentDay(m) === day);
 
 /** Only photos, no words: made by adding photos to a day. */
-const photosOnly = (m: Item) => m.title === "Photo" && !m.original_text;
+export const photosOnly = (m: Item) => m.title === "Photo" && !m.original_text;
 
 /** Photos added to a day's page. They join that day's photo-only moment while it has room (`max` each), else start one. */
 export async function addDayPhotos(day: string, written: Date, photos: string[], max: number): Promise<void> {

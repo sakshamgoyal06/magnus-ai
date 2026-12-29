@@ -1,19 +1,22 @@
+import * as Haptics from "expo-haptics";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, View } from "react-native";
 import { Icon, Tile } from "../../components/Icon";
 import { JournalCandidates } from "../../components/JournalCandidates";
-import { EntryInDay, JournalComposer, MagnusSays, MoodStrip, type ComposerHandle } from "../../components/Journal";
+import { CompleteJournal, useJournalDraft, type JournalHandle } from "../../components/CompleteJournal";
+import { EntryInDay, MagnusSays, MoodStrip } from "../../components/Journal";
 import { Body, Button, Divider, Empty, Few, H1, Muted, Panel, Row, Screen } from "../../components/ui";
-import { MomentSheet, MomentsOfDay } from "../../components/MomentSheet";
+import { MomentsOfDay } from "../../components/MomentsOfDay";
+import { OffYourMind } from "../../components/OffYourMind";
 import { ProfileButton } from "../../components/ProfileButton";
 import { useTopic } from "../../lib/bus";
-import { dayApi, type Closing } from "../../lib/day";
+import { dayApi, saveJournal, type CloseDraft, type Closing } from "../../lib/day";
 import { closingDay, digestLine, howItsGoing } from "../../lib/evening";
 import { useCached } from "../../lib/hooks";
 import { entryDay, localEntries, moodDays, moodIcon, moodLabel, refreshJournal, type LocalEntry } from "../../lib/journal";
 import { ymd } from "../../lib/logic";
-import { localMoments, momentDay, refreshMomentPhotos } from "../../lib/moments";
+import { localMoments, momentDay, photosOnly, refreshMomentPhotos } from "../../lib/moments";
 import { rupees } from "../../lib/spends";
 import { useTheme } from "../../lib/theme";
 import type { Item } from "../../lib/types";
@@ -35,11 +38,11 @@ function byDay(entries: LocalEntry[], moments: Item[], closings: Closing[]): Day
 /** The newest days are open; the ones before are a line each. */
 const OPEN_DAYS = 2;
 
-/** Journal: talk, type, add a moment or close the day in one panel, how it's going, then your days, newest first. */
+/** Journal: today's in one panel (your day, moments with photos, what's on your mind), how it's going, then your days, newest first. */
 export default function JournalTab() {
   const t = useTheme();
   useTopic("journal", "items");
-  const composer = useRef<ComposerHandle>(null);
+  const composer = useRef<JournalHandle>(null);
   const params = useLocalSearchParams<{ voice?: string; write?: string }>();
   const closings = useCached<{ closings: Closing[] }>("day.closings", () => dayApi.closings(), ["journal"]);
   const [refreshing, setRefreshing] = useState(false);
@@ -48,7 +51,19 @@ export default function JournalTab() {
   const since = new Date(Date.now() - 60 * 86_400_000).toISOString();
   const moments = localMoments();
   const days = byDay(entries, moments.filter((m) => m.created_at >= since), closings.data?.closings ?? []);
-  const [adding, setAdding] = useState(false);
+  const { draft, change, reload } = useJournalDraft(() => closingDay(new Date()));
+  /** The last thing emptied out here, to show where it went. */
+  const [dumpId, setDumpId] = useState<string | null>(null);
+
+  async function save(d: CloseDraft) {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const id = await saveJournal(d);
+    if (id) setDumpId(id);
+    reload();
+  }
+
+  // Close the day writes into the same draft, and a new day starts a new one.
+  useFocusEffect(useCallback(() => { reload(); }, []));
 
   useFocusEffect(useCallback(() => { void refreshJournal().catch(() => {}); void refreshMomentPhotos().catch(() => {}); }, []));
   // From Today or a widget: open straight into recording or typing.
@@ -70,13 +85,13 @@ export default function JournalTab() {
         <ProfileButton />
       </Row>
 
-      <JournalComposer ref={composer}>
-        <Row gap={8}>
-          <Button small kind="secondary" icon="flower" title="Add a moment" onPress={() => setAdding(true)} style={{ flex: 1, minHeight: 46, paddingHorizontal: 8 }} />
-          <Button small kind="secondary" icon="moon-stars" title="Close the day" onPress={() => router.push("/close-day")} style={{ flex: 1, minHeight: 46, paddingHorizontal: 8 }} />
+      <CompleteJournal ref={composer} draft={draft} change={change} foot={({ empty, settle }) => (
+        <Row gap={8} style={{ marginTop: 4 }}>
+          <Button small kind="secondary" icon="moon-stars" title="Close the day" onPress={() => void settle().then(() => router.push("/close-day"))} style={{ flex: 1, minHeight: 48, paddingHorizontal: 8 }} />
+          <Button small title="Save" disabled={empty} onPress={() => void settle().then(save)} style={{ flex: 1, minHeight: 48, paddingHorizontal: 8 }} />
         </Row>
-      </JournalComposer>
-      <MomentSheet visible={adding} onClose={() => setAdding(false)} />
+      )} />
+      {dumpId ? <OffYourMind clientId={dumpId} /> : null}
 
       <JournalCandidates />
 
@@ -120,13 +135,16 @@ const dayLine = (d: Day) => (d.closing ? digestLine(d.closing.digest, rupees) ||
 /** One day: Magnus's look back, the entries, then the moments. */
 function DayBody({ d }: { d: Day }) {
   const c = d.closing;
+  // Photos added to the day's words sit right under them.
+  const withDay = d.moments.filter(photosOnly), moments = d.moments.filter((m) => !photosOnly(m));
   // The entry written while closing already carries the same answer.
   const told = !!c && d.entries.some((e) => e.view?.entry.reply === c.review);
   return (
     <>
       {c && !told ? <MagnusSays text={c.review} /> : null}
       {d.entries.map((e, i) => <React.Fragment key={e.clientId}>{i ? <Divider /> : null}<EntryInDay e={e} /></React.Fragment>)}
-      {d.moments.length ? <>{d.entries.length ? <Divider /> : null}<MomentsOfDay items={d.moments} /></> : null}
+      {withDay.length ? <MomentsOfDay items={withDay} /> : null}
+      {moments.length ? <>{d.entries.length || withDay.length ? <Divider /> : null}<MomentsOfDay items={moments} /></> : null}
     </>
   );
 }

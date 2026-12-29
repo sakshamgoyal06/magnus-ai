@@ -7,7 +7,7 @@ import { undoCapture } from "../lib/sync";
 import { headline } from "./ActionCard";
 import { Icon, Tile } from "./Icon";
 import { itemIcon, itemSubtitle } from "./ItemRow";
-import { Body, Button, Card, H2, Muted, Row } from "./ui";
+import { Body, Button, Muted, Panel, Row } from "./ui";
 
 /** Where the brain dump went, one line each: tap a line to edit it, or undo the lot. */
 export function OffYourMind({ clientId }: { clientId: string }) {
@@ -30,8 +30,7 @@ export function OffYourMind({ clientId }: { clientId: string }) {
     : !answer ? "Magnus is sorting it. You don't have to wait." : null;
 
   return (
-    <Card>
-      <H2>Off your mind</H2>
+    <Panel tone="mind" icon="brain" title="Off your mind">
       {waiting ? <Muted>{waiting}</Muted> : answer?.undone ? <Muted>Undone. Your words are still in Chat.</Muted> : (
         <>
           {answer?.reply ? <Body>{answer.reply}</Body> : null}
@@ -50,6 +49,6 @@ export function OffYourMind({ clientId }: { clientId: string }) {
           {cards.length ? <Button small kind="ghost" title={cards.length > 1 ? "Undo all" : "Undo"} busy={busy} onPress={() => void undo()} style={{ alignSelf: "flex-start" }} /> : null}
         </>
       )}
-    </Card>
+    </Panel>
   );
 }

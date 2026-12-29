@@ -4,8 +4,8 @@ import { api, ApiError, isLimited, isOffline, request } from "./api";
 import { emit } from "./bus";
 import { enqueue, getKv, setKv } from "./db";
 import { closingDay, DEFAULT_NUDGE, isHoliday, modeOn, nudgeText, nudgeTimes, type DayDigest, type EveningNudge, type ModeSpan } from "./evening";
-import { keepUnsent, refreshJournal, type Recall } from "./journal";
-import { addMoment } from "./moments";
+import { journal, keepUnsent, refreshJournal, type Recall } from "./journal";
+import { addDayPhotos, addMoment } from "./moments";
 import { CAT_EVENING, CH, syncSweep } from "./notify";
 import type { SpendCategory } from "./spends";
 import { capture, newId } from "./sync";
@@ -43,29 +43,38 @@ export const dayApi = {
   setNudge: (n: EveningNudge) => request<EveningNudge>("/v1/day/nudge", { method: "PUT", json: n }),
 };
 
-/** What's been filled in so far, kept on the phone so leaving halfway loses nothing. */
+/**
+ * Today's journal so far, kept on the phone so leaving halfway loses nothing. The Journal tab and Close the day
+ * write into the same one.
+ */
 export interface CloseDraft {
   day: string; clientId: string; mood: number | null; energy: number | null;
   /** How today was: becomes the day's journal entry. */
   text: string; spoken: boolean;
   /** Whatever else is in your head: goes to Magnus to file, like anything said in Chat. */
   dump: string; dumpSpoken: boolean;
-  /** Photos from today and a line about them: kept as a moment of the day. */
-  photos: string[]; caption: string;
+  /** Photos that go with how today was. */
+  dayPhotos: string[];
+  /** A moment of the day: a line, photos or both, and the part of life it belongs to if they say. */
+  photos: string[]; caption: string; pillar: Pillar | null;
 }
 const DRAFT = "day.draft";
 export function closeDraft(day: string): CloseDraft {
   const d = getKv<CloseDraft>(DRAFT);
-  const empty: CloseDraft = { day, clientId: newId(), mood: null, energy: null, text: "", spoken: false, dump: "", dumpSpoken: false, photos: [], caption: "" };
-  if (d?.day !== day) return empty;
+  const empty: CloseDraft = { day, clientId: newId(), mood: null, energy: null, text: "", spoken: false, dump: "", dumpSpoken: false, dayPhotos: [], photos: [], caption: "", pillar: null };
+  if (!d) return empty;
   // Android may clear a photo that waited in the draft: leave out any that are gone.
-  return { ...empty, ...d, photos: (d.photos ?? []).filter(onPhone) };
+  const kept = { ...empty, ...d, dayPhotos: (d.dayPhotos ?? []).filter(onPhone), photos: (d.photos ?? []).filter(onPhone) };
+  // Written on an earlier day and never saved: the words move to today instead of being lost, the mood doesn't.
+  return d.day === day ? kept : { ...kept, day, clientId: empty.clientId, mood: null, energy: null };
 }
 function onPhone(uri: string): boolean {
   try { return new File(uri).exists; } catch { return false; }
 }
 /** Something written or added but not sent yet. A mood alone doesn't count. */
-export const unsent = (d: CloseDraft) => !!(d.text.trim() || d.dump.trim() || d.photos.length);
+export const unsent = (d: CloseDraft) => !!(d.text.trim() || d.dump.trim() || d.dayPhotos.length || hasMoment(d));
+export const hasMoment = (d: Pick<CloseDraft, "photos" | "caption">) => !!(d.caption.trim() || d.photos.length);
+export const NO_MOMENT = { photos: [] as string[], caption: "", pillar: null };
 export const saveDraft = (d: CloseDraft | null) => setKv(DRAFT, d);
 
 /** The last day closed on this phone, so its nudge stays quiet and Today says it's done. */
@@ -96,12 +105,31 @@ export async function closeDay(d: CloseDraft, calendar: string[]): Promise<Closi
 }
 
 /**
- * Keep the day's photos as one moment, before closing, so Magnus's review knows about it. Waits a few seconds
- * at most: with a slow or missing connection it goes from the outbox later.
+ * Keep the moment in the draft. It's on the phone and in the outbox at once; waits a few seconds at most for the
+ * server, so a review written right after knows about it.
  */
-export async function keepPhotos(d: Pick<CloseDraft, "photos" | "caption">): Promise<void> {
-  if (!d.photos.length) return;
-  await Promise.race([addMoment({ text: d.caption, pillar: null, photos: d.photos }), new Promise((r) => setTimeout(r, 4_000))]);
+export async function keepMoment(d: Pick<CloseDraft, "photos" | "caption" | "pillar">): Promise<void> {
+  if (!hasMoment(d)) return;
+  await Promise.race([addMoment({ text: d.caption, pillar: d.pillar, photos: d.photos }).catch(() => {}), new Promise((r) => setTimeout(r, 4_000))]);
+}
+
+/** Photos added to the day's words stay with that day. On the phone at once, sent from the outbox. */
+export function keepDayPhotos(d: Pick<CloseDraft, "day" | "dayPhotos">): void {
+  void addDayPhotos(d.day, new Date(), d.dayPhotos, 10).catch(() => {});
+}
+
+/**
+ * Save everything in the draft without closing the day: the moment, the entry with its mood, and what was on
+ * your mind. All of it is on the phone before anything is sent. Returns the brain dump's id in Chat.
+ */
+export async function saveJournal(d: CloseDraft): Promise<string | null> {
+  saveDraft(null);
+  keepDayPhotos(d);
+  void keepMoment(d);
+  const text = d.text.trim();
+  if (text) await journal({ kind: d.spoken ? "voice" : "text", text, mood: d.mood });
+  else if (d.mood != null) await journal({ kind: "mood", mood: d.mood });
+  return emptyHead(d);
 }
 
 /** Hand the brain dump to Magnus, who files all of it without asking anything back. Returns its id in Chat. */

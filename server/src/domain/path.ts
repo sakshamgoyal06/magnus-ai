@@ -376,8 +376,10 @@ export async function restartPath(db: Db, goalId: string, ctx: Ctx): Promise<Pat
 // ---------------------------------------------------------------- the daily step
 
 /** Did the step, did the small one, or (null) take today's back. A second one the same day, or one on a day off, is a bonus. */
-export async function tickPath(db: Db, goalId: string, kind: "step" | "small" | null, ctx: Ctx): Promise<PathView> {
+export async function tickPath(db: Db, goalId: string, kind: "step" | "small" | null, ctx: Ctx, from: { /** The day it was tapped; it may reach us later, from a phone that was offline. */ day?: string; /** Ticks the phone already saw that day, so the same tap sent twice counts once. */ had?: number } = {}): Promise<PathView> {
   const { p, log, today } = await must(db, goalId, ctx);
+  const day = from.day && from.day < today && from.day >= addDays(today, -7) && from.day >= p.locked_on ? from.day : today;
+  if (kind !== null && from.had !== undefined && log.filter((l) => l.day === day).length > from.had) return (await pathView(db, goalId, ctx))!;
   if (kind === null) {
     const [extra] = await db.query<{ id: string }>(`select id from path_log where goal_id = $1 and day = $2 and source = 'extra' order by created_at desc limit 1`, [goalId, today]);
     if (extra) await db.query(`delete from path_log where id = $1`, [extra.id]);
@@ -390,12 +392,12 @@ export async function tickPath(db: Db, goalId: string, kind: "step" | "small" | 
   if (small && !p.small) throw new PathError("This path has no small version");
   const item = p.item_id && p.routine_on ? await getItem(db, p.item_id) : null;
   const due = !!item?.remind_at && localDate(new Date(item.remind_at), ctx.tz) <= today;
-  if (due && !log.some((l) => l.day === today)) {
+  if (day === today && due && !log.some((l) => l.day === today)) {
     await db.query(`update goal_paths set offer = $2::jsonb where goal_id = $1`, [goalId, JSON.stringify({ stepId: step.id, small })]);
     await doneRecurring(db, item!.id, ctx.now);
   } else {
     await db.query(`insert into path_log (goal_id, step_id, day, kind, source, title) values ($1, $2, $3, $4, 'extra', $5)`,
-      [goalId, step.id, today, small ? "small" : "step", small ? p.small : step.title]);
+      [goalId, step.id, day, small ? "small" : "step", small ? p.small : step.title]);
   }
   return (await pathView(db, goalId, ctx))!;
 }
@@ -403,7 +405,10 @@ export async function tickPath(db: Db, goalId: string, kind: "step" | "small" | 
 // ---------------------------------------------------------------- milestones
 
 /** The milestone is true. The next one opens and waits for its steps; after the last one the goal is done. */
-export async function reachMilestone(db: Db, goalId: string, ctx: Ctx): Promise<{ path: PathView; finished: boolean }> {
+export async function reachMilestone(db: Db, goalId: string, ctx: Ctx, milestoneId?: string): Promise<{ path: PathView; finished: boolean }> {
+  // The same yes sent twice (a flaky connection) must not tick off the milestone after it.
+  const seen = milestoneId ? await pathView(db, goalId, ctx) : null;
+  if (seen?.milestones.some((m) => m.id === milestoneId && m.reached_on)) return { path: seen, finished: seen.status === "done" };
   const { p, today } = await must(db, goalId, ctx);
   const m = currentMilestone(p.milestones);
   if (!m) throw new PathError("Every milestone is already reached");
@@ -458,8 +463,9 @@ export const halved = (s: Step, left: number): StepInput[] => [{ title: `${s.tit
  * Change a locked plan. It's allowed, on purpose and out in the open: one of four moves, with the reason
  * kept, so the promise bends instead of quietly breaking.
  */
-export async function changePath(db: Db, goalId: string, c: { kind: ChangeKind; reason?: string | null; steps?: StepInput[] }, ctx: Ctx): Promise<PathView> {
+export async function changePath(db: Db, goalId: string, c: { kind: ChangeKind; reason?: string | null; steps?: StepInput[]; /** Changes the phone already knew of: the same one sent twice happens once. */ had?: number }, ctx: Ctx): Promise<PathView> {
   const { p, log, off, today } = await must(db, goalId, ctx);
+  if (c.had !== undefined && p.changes.length > c.had) return (await pathView(db, goalId, ctx))!;
   const { list, days, due } = optionsFor(p, log, today, off, missedNow(p, log, today, off));
   const option = list.find((o) => o.kind === c.kind);
   if (!option) throw new PathError("That change doesn't fit right now");

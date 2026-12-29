@@ -25,7 +25,7 @@ export interface PlanInput extends GoalInput {
   feedback?: string | null;
 }
 export interface NextInput extends GoalInput {
-  milestone: { title: string; proof: string | null }; reached: string[]; done: string[]; missedNote: string | null;
+  milestone: { title: string; proof: string | null }; reached: string[]; done: string[]; missedNote: string | null; /** Changes they made to the plan, with why. */ changed: string[];
   daysPerWeek: number; minutes: number; sessions: number; feedback?: string | null;
 }
 export interface SplitInput { goal: string; milestone: string; step: string; minutes: number; times: number; reason?: string | null; small?: string | null }
@@ -148,6 +148,7 @@ export const describePlan = (i: PlanInput) => [
 ].filter(Boolean).join("\n");
 export const describeNext = (i: NextInput) => [
   ...describeGoal(i), `Reached so far: ${i.reached.join("; ")}`, i.done.length ? `What they did on the way: ${i.done.join("; ")}` : "", i.missedNote ?? "",
+  ...i.changed.map((c) => `They changed the plan: ${c}`),
   `Next milestone: ${i.milestone.title}${i.milestone.proof ? ` (they'll know because: ${i.milestone.proof})` : ""}`, pacing(i), i.feedback ? `They asked for this change: ${i.feedback}` : "",
 ].filter(Boolean).join("\n");
 export const describeSplit = (i: SplitInput) => [

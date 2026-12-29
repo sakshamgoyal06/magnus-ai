@@ -139,6 +139,12 @@ export function tellText(p: Pick<PathView, "goal" | "days" | "milestones">, toda
   return `I've locked in a goal: ${p.goal.title}${p.goal.due_date ? `, by ${niceDay(p.goal.due_date, today)}` : ""}. I'm on it ${describeDays(p.days).toLowerCase() === "every day" ? "every day" : `on ${describeDays(p.days)}`}.${first ? ` First stop: ${first.title}, by ${niceDay(first.due, today)}. Ask me about it then.` : ""}`;
 }
 
+/** What the screen shows until the server has answered. */
+export function ticked(p: PathView, kind: "step" | "small" | null): PathView {
+  const did = kind === null ? p.today.did.slice(0, -1) : [...p.today.did, { kind, title: kind === "small" ? p.small ?? "" : p.step?.title ?? "" }];
+  return { ...p, ask: null, today: { ...p.today, did } };
+}
+
 /** Done, current and ahead, as a share of the way: reached milestones count whole, the current one by its steps. */
 export function along(p: Pick<PathView, "milestones">): number {
   const all = p.milestones.reduce((s, m) => s + (m.total ?? m.sessions), 0);

@@ -4,6 +4,7 @@ import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
 import { Icon, Tile, type IconName } from "../../components/Icon";
 import { Check, itemIcon, ItemRow, itemSubtitle, TIME_COLUMN } from "../../components/ItemRow";
 import { BoardTodayCard } from "../../components/BoardTodayCard";
+import { PathCard } from "../../components/PathCard";
 import { CloseDayCard, JournalToday } from "../../components/JournalToday";
 import { Body, Button, Card, H1, H2, H3, IconButton, Label, Mono, Muted, Notice, PillarMark, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
@@ -44,7 +45,7 @@ type Row_ = { key: string; at: Date | null; event?: CalEvent; item?: Item; clash
 export default function Today() {
   const t = useTheme();
   const now = useNow(60_000);
-  const { data, loading, offline, refresh, setData } = useCached<TodayT>("today", () => api.today(), ["today"]);
+  const { data, loading, offline, refresh, setData } = useCached<TodayT>("today", () => api.today(), ["today", "paths"]);
   const season = useCached<{ season: Season | null }>("seasonWrap", () => api.season());
   const week = useCached<Week>("week", () => api.week(), ["items", "week"]);
   const unsorted = useCached<{ items: Item[] }>("unsorted", () => api.unsorted(), ["items", "today"]);
@@ -111,7 +112,11 @@ export default function Today() {
 
   // 2. Now and next: today's events and due things in one list, by time.
   const todayDue = data.due.filter((i) => !slippedIds.has(i.id));
-  const due = [...(mvd ? todayDue.slice(0, 3) : todayDue), ...data.resumed.filter((i) => !slippedIds.has(i.id))];
+  // A locked goal's step has its own card with its own taps, so it isn't a second row in the list.
+  const paths = [...(data.paths ?? [])].sort((a, b) => Number(b.today.isGoalDay && !b.today.did.length) - Number(a.today.isGoalDay && !a.today.did.length));
+  const pathItems = new Set(paths.map((p) => p.itemId));
+  const plain = todayDue.filter((i) => !pathItems.has(i.id));
+  const due = [...(mvd ? plain.slice(0, 3) : plain), ...data.resumed.filter((i) => !slippedIds.has(i.id) && !pathItems.has(i.id))];
   const rows: Row_[] = [
     ...todays.filter((e) => e.allDay || e.end > now).map((e): Row_ => ({
       key: `e${e.id}`, at: e.allDay ? null : e.start, event: e, clash: clashes.some(([a, b]) => a.id === e.id || b.id === e.id),
@@ -124,6 +129,7 @@ export default function Today() {
     if (!a.at || !b.at) return a.at ? -1 : b.at ? 1 : 0;
     return a.at.getTime() - b.at.getTime();
   });
+  const focus = data.focus.filter((g) => !paths.some((p) => p.goal.id === g.id));
   const next = todays.find((e) => !e.allDay && e.start > now);
   const till = nextBlock && (!next || nextBlock.start < next.start) ? nextBlock.start : next?.start ?? null;
   const open = till ? Math.min(free, Math.round((till.getTime() - now.getTime()) / 60_000)) : free;
@@ -217,10 +223,13 @@ export default function Today() {
             {rest.length ? rest.map((r) => r.block ? <BlockRow key={r.key} block={r.block} /> : r.event
               ? <EventRow key={r.key} event={r.event} clash={r.clash} />
               : <ItemRow key={r.key} item={r.item!} time={r.at ? hhmm(r.at) : ""} onCheck={() => void markDone(r.item!)} />)
-              : <Muted style={{ paddingVertical: 8 }}>Nothing else today. Say anything into the bar below and it's handled.</Muted>}
+              : <Muted style={{ paddingVertical: 8 }}>{paths.length ? "Nothing else at a set time." : "Nothing else today."} Say anything into the bar below and it's handled.</Muted>}
           </Card>
         ) : null}
       </View>
+
+      {/* The steps they locked in. */}
+      {paths.map((p) => <PathCard key={p.goal.id} path={p} today={today} onChange={(x) => setData({ ...data, paths: data.paths!.map((o) => (o.goal.id === x.goal.id ? x : o)) })} />)}
 
       <JournalToday now={now} />
 
@@ -246,7 +255,7 @@ export default function Today() {
           <Label>Non-negotiables</Label>
           {nonNeg.map((n, i) => <Row key={i} gap={12} style={{ minHeight: 34 }}><PillarMark pillar={n.pillar ?? null} size={22} /><Body style={{ flex: 1 }}>{n.title}</Body></Row>)}
         </Card>
-      ) : data.focus.length ? (
+      ) : focus.length ? (
         <View style={{ gap: 6 }}>
           <Pressable onPress={() => router.push("/goals")} hitSlop={10} accessibilityRole="button" accessibilityLabel="Goals">
             <Row style={{ justifyContent: "space-between" }}>
@@ -255,7 +264,7 @@ export default function Today() {
             </Row>
           </Pressable>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {[...data.focus].sort((a, b) => PILLARS.indexOf(a.pillar) - PILLARS.indexOf(b.pillar)).map((g) => {
+            {[...focus].sort((a, b) => PILLARS.indexOf(a.pillar) - PILLARS.indexOf(b.pillar)).map((g) => {
               const item = data.focusItems.find((i) => i.goal_id === g.id);
               const did = !item && cachedItems().some((i) => i.goal_id === g.id && (doneForToday(i, now) || (i.status === "done" && !!i.completed_at && ymd(new Date(i.completed_at)) === today)));
               return <FocusBlock key={g.id} goal={g} item={item} did={did} onCheck={item ? () => void markDone(item) : undefined} />;

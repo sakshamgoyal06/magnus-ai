@@ -2,7 +2,8 @@ import { request } from "./api";
 import { emit } from "./bus";
 import { setKv } from "./db";
 import { goalBody, lockBody, milestoneBody, stepBody, type ChangeKind, type FailSafe, type Fit, type PathDraft, type PathView, type PMilestone, type PStep, type Question, type WeekTry } from "./path";
-import { refreshItems } from "./sync";
+import { ymd } from "./logic";
+import { call, refreshItems } from "./sync";
 
 /** After a change: the reminder on this phone carries the new step, and every screen follows. */
 async function changed<T>(p: Promise<T>): Promise<T> {
@@ -29,11 +30,13 @@ export const pathApi = {
   }, SLOW),
   fit: (d: PathDraft) => post<Laid>("/v1/paths/fit", { milestones: d.milestones.filter((m) => m.title.trim()).map(milestoneBody), due: d.due, goalId: d.goalId, ...when(d) }),
   lock: (d: PathDraft) => changed(post<PathView>("/v1/paths", lockBody(d))),
-  tick: (id: string, kind: "step" | "small" | null) => send(id, "tick", { kind }),
-  reached: (id: string) => changed(post<{ path: PathView; finished: boolean }>(`/v1/paths/${id}/reached`, {})),
+  /** Offline it's kept and sent later, counted for the day it was tapped. Null: not sent yet. */
+  tick: (p: PathView, kind: "step" | "small" | null) =>
+    changed(call<PathView>({ method: "POST", path: `/v1/paths/${p.goal.id}/tick`, json: { kind, day: ymd(new Date()), had: p.today.did.length } })),
+  reached: (p: PathView) => changed(post<{ path: PathView; finished: boolean }>(`/v1/paths/${p.goal.id}/reached`, { milestoneId: p.currentId })),
   steps: (id: string, steps: PStep[]) => send(id, "steps", { steps: steps.filter((s) => s.title.trim()).map(stepBody) }, "PUT"),
   next: (id: string, feedback?: string) => post<{ steps: Omit<PStep, "id">[]; by: "magnus" | "built_in" }>(`/v1/paths/${id}/next`, { feedback: feedback?.trim() || null }, SLOW),
-  change: (id: string, kind: ChangeKind, reason?: string | null) => send(id, "change", { kind, reason: reason?.trim() || null }, "POST", 45_000),
+  change: (p: PathView, kind: ChangeKind, reason?: string | null) => send(p.goal.id, "change", { kind, reason: reason?.trim() || null, had: p.changes.length }, "POST", 60_000),
   keep: (id: string) => send(id, "keep"),
   restart: (id: string) => send(id, "restart"),
 };

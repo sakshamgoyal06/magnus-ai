@@ -94,6 +94,8 @@ export interface CaptureResult {
 export interface Goal {
   id: string; pillar: Pillar; title: string; why: string | null; measure: string | null; target: number | null;
   current: number | null; unit: string | null; due_date: string | null; status: "focus" | "waiting" | "done" | "dropped"; gap?: number;
+  /** Chosen in the New Year journey or when it was locked in. */
+  minimum?: string | null; fail_safe?: { if: string; then: string } | null;
 }
 
 /** What Magnus should know: "about" (who you are) and, per pillar, where you are, what matters, anything else. */

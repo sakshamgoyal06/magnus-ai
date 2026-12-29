@@ -128,10 +128,13 @@ export function pathRoutes(r: Router, h: Handler, deps: { db: Db; coach: PathCoa
     res.json(v);
   }));
   r.post("/paths/:id/tick", guard(async (req, res) => {
-    const b = z.object({ kind: z.enum(["step", "small"]).nullable() }).parse(req.body);
-    res.json(await tickPath(db, id(req), b.kind, ctx()));
+    const b = z.object({ kind: z.enum(["step", "small"]).nullable(), day: date.optional(), had: z.number().int().min(0).optional() }).parse(req.body);
+    res.json(await tickPath(db, id(req), b.kind, ctx(), b));
   }));
-  r.post("/paths/:id/reached", guard(async (req, res) => { res.json(await reachMilestone(db, id(req), ctx())); }));
+  r.post("/paths/:id/reached", guard(async (req, res) => { 
+    const b = z.object({ milestoneId: z.string().max(40).optional() }).parse(req.body ?? {});
+    res.json(await reachMilestone(db, id(req), ctx(), b.milestoneId));
+  }));
   r.put("/paths/:id/steps", guard(async (req, res) => {
     const b = z.object({ steps: z.array(StepBody).min(1).max(20) }).parse(req.body);
     res.json(await setSteps(db, id(req), b.steps, ctx()));
@@ -151,13 +154,14 @@ export function pathRoutes(r: Router, h: Handler, deps: { db: Db; coach: PathCoa
     const out = await ask("path_next", (c) => c.next({
       ...input, already: [], ...pace, feedback: b.feedback, milestone: { title: m.title, proof: m.proof }, reached: v.milestones.filter((x) => x.reached_on).map((x) => x.title),
       done: v.milestones.flatMap((x) => x.steps).filter((s) => s.done).map((s) => `${s.title}${s.done > 1 ? ` (${s.done} times)` : ""}`).slice(-15),
+      changed: v.changes.map((c) => `${c.line}${c.reason ? ` Their reason: ${c.reason}` : ""}`).slice(-4),
       missedNote: seen.length ? `In the last two weeks they turned up on ${seen.filter((s) => s !== "missed").length} of ${seen.length} goal days, ${seen.filter((s) => s === "small").length} of them with the small version.` : null,
     }));
     res.json({ steps: out ?? builtInNext(m.title, pace), by: out ? "magnus" : "built_in" });
   }));
 
   r.post("/paths/:id/change", guard(async (req, res) => {
-    const b = z.object({ kind: z.enum(CHANGE_KINDS), reason: line.nullish() }).parse(req.body);
+    const b = z.object({ kind: z.enum(CHANGE_KINDS), reason: line.nullish(), had: z.number().int().min(0).optional() }).parse(req.body);
     const v = b.kind === "smaller" ? await pathView(db, id(req), ctx()) : null;
     const s = v?.step;
     const steps = s ? await ask("path_split", (c) => c.split({

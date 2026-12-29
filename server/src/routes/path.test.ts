@@ -126,6 +126,20 @@ describe("a locked goal", () => {
     expect(v.step.title).toBe("Fold one sheet into a blank zine");
   });
 
+  it("counts a tap once however often it arrives, and on the day it was made", async () => {
+    const { body: p } = await lock();
+    const tap = { kind: "step", day: "2027-01-04", had: 0 };
+    await call(`/v1/paths/${p.goal.id}/tick`, tap);
+    let v = (await call(`/v1/paths/${p.goal.id}/tick`, tap)).body;
+    expect(v.totals.steps).toBe(1);
+    // Tapped offline on Wednesday, sent on Thursday.
+    await night("2027-01-04", "2027-01-05"); await night("2027-01-05", "2027-01-06"); await night("2027-01-06", "2027-01-07");
+    expect((await view(p.goal.id)).today.missed).toBe(1);
+    v = (await call(`/v1/paths/${p.goal.id}/tick`, { kind: "step", day: "2027-01-06", had: 0 })).body;
+    expect(v.today).toMatchObject({ missed: 0, did: [] });
+    expect(v.totals.steps).toBe(2);
+  });
+
   it("never piles up: after two missed days the small one leads, after three it offers to change the plan", async () => {
     const { body: p } = await lock();
     const spare = p.spare;
@@ -174,7 +188,9 @@ describe("a locked goal", () => {
     expect((await db.query<{ days: string[] }>(`select days from routines where goal_id = $1`, [id]))[0]!.days).toHaveLength(2);
     expect(v.changes).toMatchObject([{ kind: "fewer_days", reason: "New job", on: "2027-01-04" }]);
     const before = v.milestones.map((m: any) => m.due);
-    v = (await call(`/v1/paths/${id}/change`, { kind: "later" })).body;
+    await call(`/v1/paths/${id}/change`, { kind: "later", had: 1 });
+    v = (await call(`/v1/paths/${id}/change`, { kind: "later", had: 1 })).body;
+    expect(v.changes).toHaveLength(2);
     expect(v.milestones[0].due > before[0]).toBe(true);
     expect(v.milestones[1].due > before[1]).toBe(true);
     coach.split = async (i) => { expect(i.step).toBe("Fold one sheet into a blank zine"); return { out: [{ title: "Find a sheet of paper", minutes: 2, times: 1 }, { title: "Fold it", minutes: 8, times: 1 }], model: "claude-haiku-4-5", usage: null }; };
@@ -195,7 +211,9 @@ describe("a locked goal", () => {
     v = (await call(`/v1/paths/${id}/steps`, { steps: [...v.milestones[0].steps, { title: "Redo page two", minutes: 25, times: 1 }] }, "PUT")).body;
     expect(v).toMatchObject({ state: "step", step: { title: "Redo page two", nth: 4, of: 4 } });
     await call(`/v1/paths/${id}/tick`, { kind: "step" });
-    let r = (await call(`/v1/paths/${id}/reached`, {})).body;
+    const yes = { milestoneId: v.currentId };
+    await call(`/v1/paths/${id}/reached`, yes);
+    let r = (await call(`/v1/paths/${id}/reached`, yes)).body; // sent twice, counted once
     expect(r).toMatchObject({ finished: false, path: { state: "plan" } });
     expect(await itemTitle(p.itemId)).toBe("Plan the next stretch: Ten copies printed");
     let seen: any;

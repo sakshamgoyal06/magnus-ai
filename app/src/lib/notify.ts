@@ -52,7 +52,7 @@ export async function askNotificationPermission(): Promise<boolean> {
 
 const reminderId = (itemId: string) => `item:${itemId}`;
 
-export async function scheduleReminder(item: Pick<Item, "id" | "title" | "remind_at" | "pillar" | "original_text"> & Pick<Partial<Item>, "url" | "quiet">, at?: Date) {
+export async function scheduleReminder(item: Pick<Item, "id" | "title" | "remind_at" | "pillar" | "original_text"> & Pick<Partial<Item>, "url" | "quiet" | "notes">, at?: Date) {
   const when = at ?? (item.remind_at ? new Date(item.remind_at) : null);
   if (!when || when.getTime() < Date.now() + 5_000) return;
   await Notifications.cancelScheduledNotificationAsync(reminderId(item.id)).catch(() => {});
@@ -61,7 +61,9 @@ export async function scheduleReminder(item: Pick<Item, "id" | "title" | "remind
     identifier: reminderId(item.id),
     content: {
       title: item.title,
-      body: item.original_text && item.original_text !== item.title ? item.original_text : "Reminder",
+      // A goal's daily step says what it's for, and the small one that counts on a bad day.
+      body: item.url?.startsWith("lifeos://path/") && item.notes ? item.notes
+        : item.original_text && item.original_text !== item.title ? item.original_text : "Reminder",
       data: { itemId: item.id, title: item.title, at: when.toISOString(), url: item.url?.startsWith("lifeos://") ? item.url : `lifeos://item/${item.id}` },
       categoryIdentifier: CAT_REMINDER,
     },
@@ -77,15 +79,16 @@ export async function cancelReminder(itemId: string) {
 export async function reconcileReminders(items: Item[]) {
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   const have = new Map(scheduled.filter((n) => n.identifier.startsWith("item:"))
-    .map((n) => [n.identifier, (n.content.data as Record<string, unknown> | undefined)?.at]));
+    .map((n) => [n.identifier, { at: (n.content.data as Record<string, unknown> | undefined)?.at, title: n.content.title }]));
   const want = new Set<string>();
   for (const i of items) {
     if (i.deleted_at || !["active", "doing"].includes(i.status) || !i.remind_at || i.quiet) continue;
     if (new Date(i.remind_at).getTime() < Date.now()) continue;
     want.add(reminderId(i.id));
-    const at = have.get(reminderId(i.id));
+    const { at, title } = have.get(reminderId(i.id)) ?? {};
     // Same moment, however it's written. (A snooze is saved to the server too, so both agree.)
-    if (typeof at !== "string" || Date.parse(at) !== Date.parse(i.remind_at)) await scheduleReminder(i);
+    // A new title counts too: a goal's daily step is renamed as it moves on.
+    if (typeof at !== "string" || Date.parse(at) !== Date.parse(i.remind_at) || title !== i.title) await scheduleReminder(i);
   }
   for (const id of have.keys()) if (!want.has(id)) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
 }

@@ -4,6 +4,7 @@ import { Alert, Pressable, RefreshControl, Text, View } from "react-native";
 import { Icon, Tile } from "../../components/Icon";
 import { Check, itemIcon, ItemRow, itemSubtitle, TIME_COLUMN } from "../../components/ItemRow";
 import { BoardTodayCard } from "../../components/BoardTodayCard";
+import { PathCard } from "../../components/PathCard";
 import { CloseDayCard, JournalToday } from "../../components/JournalToday";
 import { Body, Button, Chip, Divider, Few, H1, IconButton, Label, Mono, Muted, NavRow, Notice, Panel, PillarMark, Row, Screen, Segments } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
@@ -44,7 +45,7 @@ type Row_ = { key: string; at: Date | null; event?: CalEvent; item?: Item; clash
 export default function Today() {
   const t = useTheme();
   const now = useNow(60_000);
-  const { data, loading, offline, refresh } = useCached<TodayT>("today", () => api.today(), ["today"]);
+  const { data, loading, offline, refresh, setData } = useCached<TodayT>("today", () => api.today(), ["today", "paths"]);
   const season = useCached<{ season: Season | null }>("seasonWrap", () => api.season());
   const week = useCached<Week>("week", () => api.week(), ["items", "week"]);
   const unsorted = useCached<{ items: Item[] }>("unsorted", () => api.unsorted(), ["items", "today"]);
@@ -111,7 +112,11 @@ export default function Today() {
 
   // 2. Now and next: today's events and due things in one list, by time.
   const todayDue = data.due.filter((i) => !slippedIds.has(i.id));
-  const due = [...(mvd ? todayDue.slice(0, 3) : todayDue), ...data.resumed.filter((i) => !slippedIds.has(i.id))];
+  // A locked goal's step has its own card with its own taps, so it isn't a second row in the list.
+  const paths = [...(data.paths ?? [])].sort((a, b) => Number(b.today.isGoalDay && !b.today.did.length) - Number(a.today.isGoalDay && !a.today.did.length));
+  const pathItems = new Set(paths.map((p) => p.itemId));
+  const plain = todayDue.filter((i) => !pathItems.has(i.id));
+  const due = [...(mvd ? plain.slice(0, 3) : plain), ...data.resumed.filter((i) => !slippedIds.has(i.id) && !pathItems.has(i.id))];
   const rows: Row_[] = [
     ...todays.filter((e) => e.allDay || e.end > now).map((e): Row_ => ({
       key: `e${e.id}`, at: e.allDay ? null : e.start, event: e, clash: clashes.some(([a, b]) => a.id === e.id || b.id === e.id),
@@ -124,13 +129,14 @@ export default function Today() {
     if (!a.at || !b.at) return a.at ? -1 : b.at ? 1 : 0;
     return a.at.getTime() - b.at.getTime();
   });
+  const focus = data.focus.filter((g) => !paths.some((p) => p.goal.id === g.id));
   const next = todays.find((e) => !e.allDay && e.start > now);
   const till = nextBlock && (!next || nextBlock.start < next.start) ? nextBlock.start : next?.start ?? null;
   const open = till ? Math.min(free, Math.round((till.getTime() - now.getTime()) / 60_000)) : free;
   // The first timed thing still ahead (or going on) leads the screen; the rest line up under it.
   const lead = rows.find((r) => r.at && !r.block && (r.event ? r.event.end > now : r.at.getTime() > now.getTime() - 15 * 60_000)) ?? null;
   // What Focus already shows isn't listed twice, unless it has a time. The block you're in is named in the heading.
-  const focusIds = new Set(mvd ? [] : data.focus.flatMap((g) => data.focusItems.find((i) => i.goal_id === g.id)?.id ?? []));
+  const focusIds = new Set(mvd ? [] : focus.flatMap((g) => data.focusItems.find((i) => i.goal_id === g.id)?.id ?? []));
   const rest = rows.filter((r) => r !== lead && !(r.block && r.block.id === inBlock?.id) && !(r.item && !r.at && focusIds.has(r.item.id)));
   const timed = rest.filter((r) => r.at || r.event);
   const anytime = rest.filter((r) => !r.at && !r.event);
@@ -254,7 +260,7 @@ export default function Today() {
                 <Few items={anytime} max={3}>{row}</Few>
               </View>
             ) : null}
-            {!lead && !rest.length ? <Muted>Nothing else today. Say anything into the bar below and it's handled.</Muted> : null}
+            {!lead && !rest.length ? <Muted>{paths.length ? "Nothing else at a set time." : "Nothing else today."} Say anything into the bar below and it's handled.</Muted> : null}
             {tomorrowTitles.length ? (
               <Pressable onPress={() => setView("coming")} accessibilityRole="button" style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
                 <Divider tone="time" />
@@ -292,6 +298,9 @@ export default function Today() {
         </Row>
       </Panel>
 
+      {/* The steps they locked in. */}
+      {paths.map((p) => <PathCard key={p.goal.id} path={p} today={today} onChange={(x) => setData({ ...data, paths: data.paths!.map((o) => (o.goal.id === x.goal.id ? x : o)) })} />)}
+
       {/* 3. Focus (non-negotiables on a minimum viable day), with today's card from the Board. */}
       {mvd && nonNeg.length ? (
         <Panel icon="target" title="Non-negotiables">
@@ -300,7 +309,7 @@ export default function Today() {
       ) : data.focus.length ? (
         <Panel icon="target" title="Focus" right="Goals" onPress={() => router.push("/goals")}>
           <View>
-            {[...data.focus].sort((a, b) => PILLARS.indexOf(a.pillar) - PILLARS.indexOf(b.pillar)).map((g) => {
+            {[...focus].sort((a, b) => PILLARS.indexOf(a.pillar) - PILLARS.indexOf(b.pillar)).map((g) => {
               const item = data.focusItems.find((i) => i.goal_id === g.id);
               const did = !item && cachedItems().some((i) => i.goal_id === g.id && (doneForToday(i, now) || (i.status === "done" && !!i.completed_at && ymd(new Date(i.completed_at)) === today)));
               return <FocusRow key={g.id} goal={g} item={item} did={did} onCheck={item ? () => void markDone(item) : undefined} />;

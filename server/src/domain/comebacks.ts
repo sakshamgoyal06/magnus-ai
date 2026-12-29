@@ -1,4 +1,5 @@
 import type { Db } from "../db/db.js";
+import { syncPathOfItem, syncPaths } from "./path.js";
 import { changeStatus, getItem } from "./items.js";
 import { activeMode, heldSoon, MODE_RULES, type Mode } from "./modes.js";
 import { resolvePerson } from "./people.js";
@@ -271,7 +272,9 @@ export async function doneRecurring(db: Db, itemId: string, now = new Date()): P
   if (item && !item.deleted_at && (doneForToday(item, now, tz) || doneForLastNight(item, c, now, tz))) return item;
   const day = tickDay(item?.remind_at ?? null, now, tz);
   await logRoutineItem(db, itemId, day, "done");
-  return advanceRecurring(db, c, tz, now, true, day);
+  const next = await advanceRecurring(db, c, tz, now, true, day);
+  // A goal's daily step moves on to the next one, so the item comes back with a new title.
+  return next && await syncPathOfItem(db, itemId, { tz, now }) ? getItem(db, itemId) : next;
 }
 
 /** Undo today's "Done" on a repeating item: back to the time it had. Null when there is none to undo. */
@@ -290,6 +293,7 @@ export async function reopenRecurring(db: Db, itemId: string, now = new Date()):
        due_date = case when due_date is null then null else $3::date end, updated_at = now() where id = $1 returning *`,
     [itemId, back, back ? localDate(new Date(back), tz) : null],
   );
+  if (row && await syncPathOfItem(db, itemId, { tz, now })) return getItem(db, itemId);
   return row ?? null;
 }
 
@@ -626,6 +630,7 @@ export async function rollOver(db: Db, today: string, tz: string): Promise<numbe
   );
   const dayStart = new Date(zonedInstant(today, "00:00", tz).getTime() - 1000);
   for (const c of rows) await advanceRecurring(db, c, tz, dayStart, false);
+  await syncPaths(db, { tz, now: zonedInstant(today, "04:00", tz) });
   return rows.length;
 }
 
@@ -653,6 +658,8 @@ export async function nightlySweep(db: Db, today: string, tz: string, now = new 
      where c.item_id = i.id and c.kind in ('person','someday','before_event') and c.status = 'active'
        and (i.deleted_at is not null or i.status in ('done','dropped'))`,
   );
+  // Tomorrow's step (the small one after two missed days) is what the phone should ring with.
+  await syncPaths(db, { tz, now });
   const missed = await db.query(
     `update pings set state = 'missed' where day <= $1 and state = 'planned' and at <= $2 and kind <> 'brief' returning id`,
     [today, now.toISOString()],

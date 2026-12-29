@@ -58,6 +58,9 @@ import { guessShareList, shareLists } from "./domain/share.js";
 import { listLists } from "./domain/lists.js";
 import { closeRoutes } from "./routes/close.js";
 import { yearRoutes } from "./routes/newYear.js";
+import { pathRoutes } from "./routes/path.js";
+import { pathsReady, syncPaths } from "./domain/path.js";
+import type { PathCoach } from "./ai/path.js";
 import type { YearCoach } from "./ai/newYear.js";
 import { itemPhotoRoutes } from "./routes/itemPhotos.js";
 import { removeAllItemPhotos, withPhotoLinks } from "./domain/itemPhotos.js";
@@ -91,6 +94,8 @@ export interface AppDeps {
   boardCoach?: BoardCoach | null;
   /** Haiku: breaks a year goal down in the New Year journey. Null: the app's built-in breakdown. */
   yearCoach?: YearCoach | null;
+  /** Breaks a goal into milestones and daily steps. Null: the built-in plan. */
+  pathCoach?: PathCoach | null;
   /** Stock pictures for New Year goals. Default: Openverse. */
   stockPictures?: (queries: string[]) => Promise<import("./domain/stockPictures.js").StockPicture[]>;
   /** What now's why line, item tags and weekly summary (Haiku; Sonnet weekly). Null: code-only whys. */
@@ -514,7 +519,7 @@ export function createApp(deps: AppDeps) {
   r.delete("/items/:id", h(async (req, res) => { await softDelete(db, String(req.params.id)); res.json({ ok: true }); }));
   r.post("/items/:id/restore", h(async (req, res) => { await restore(db, String(req.params.id)); res.json({ ok: true }); }));
 
-  r.get("/today", h(async (_req, res) => { res.json(await buildToday(db, today(), tz())); }));
+  r.get("/today", h(async (_req, res) => { res.json(await buildToday(db, today(), tz(), now())); }));
 
   r.post("/day/score", h(async (req, res) => {
     const b = z.union([
@@ -631,7 +636,9 @@ export function createApp(deps: AppDeps) {
 
   r.post("/goals/:id/close", h(async (req, res) => {
     const b = z.object({ status: z.enum(["done", "dropped"]), reason: z.string().optional() }).parse(req.body);
-    res.json(await closeGoal(db, String(req.params.id), b.status, b.reason));
+    const closed = await closeGoal(db, String(req.params.id), b.status, b.reason);
+    await syncPaths(db, { tz: tz(), now: now() }); // its daily step stops with it
+    res.json(closed);
   }));
 
   // Goal check: Magnus's review of goals against what actually happened. The app pulls unseen ones
@@ -988,6 +995,7 @@ export function createApp(deps: AppDeps) {
     allowAi: () => limit("journal").then(() => true, (e) => { if (e instanceof LimitError) return false; throw e; }),
   });
   yearRoutes(r, h, { db, coach: deps.yearCoach ?? null, today, timeZone: tz, now, limit: () => limit("captures"), pictures: deps.stockPictures ?? undefined });
+  pathRoutes(r, h, { db, coach: deps.pathCoach ?? null, tz, now, limit: () => limit("captures") });
   itemPhotoRoutes(r, h, { db, photos: deps.photos ?? null, userId: () => me().id });
   boardRoutes(r, h, { db, photos: deps.photos ?? null, coach: deps.boardCoach ?? null, today, userId: () => me().id, limit: () => limit("captures") });
 
@@ -1232,6 +1240,7 @@ export function createApp(deps: AppDeps) {
       "profile_notes", "lists", "people", "item_people", "routing_lessons", "whatnow_log", "whatnow_profile", "routines", "routine_log",
     ];
     const out: Record<string, unknown> = { exportedAt: new Date().toISOString(), user: await meJson() };
+    if (await pathsReady(db)) tables.push("goal_paths", "path_log");
     for (const t of tables) out[t] = await db.query(`select * from ${t} order by 1`);
     res.setHeader("content-disposition", `attachment; filename="lifeos-export-${today()}.json"`);
     res.json(out);

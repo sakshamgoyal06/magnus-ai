@@ -1,4 +1,5 @@
 import type { Db } from "../db/db.js";
+import { doneAs } from "./path.js";
 import { zonedInstant } from "./comebacks.js";
 import { readHealthSummary, type HealthDay } from "./health.js";
 import { counts, share, SPEND_COLS, type Spend, type SpendCategory } from "./spends.js";
@@ -44,7 +45,7 @@ export async function dayFacts(db: Db, day: string, tz: string): Promise<DayFact
   const from = zonedInstant(day, DAY_TURNS, tz).toISOString();
   const to = zonedInstant(addDays(day, 1), DAY_TURNS, tz).toISOString();
   const next = addDays(day, 1);
-  const [done, focus, events, spends, moments, entries, tomorrow, health] = await Promise.all([
+  const [doneItems, focus, events, spends, moments, entries, tomorrow, health] = await Promise.all([
     // A repeat done today is still active; its completed_at is what says so.
     db.query<{ id: string; title: string; pillar: Pillar | null }>(
       `select id, title, pillar from items where deleted_at is null and status in ('done', 'active', 'doing')
@@ -78,6 +79,9 @@ export async function dayFacts(db: Db, day: string, tz: string): Promise<DayFact
     ),
     readHealthSummary(db),
   ]);
+  // A goal's daily step is already named after the next one: say what was done, not what's coming.
+  const as = await doneAs(db, day);
+  const done = doneItems.map((i) => ({ ...i, title: as.get(i.id)?.[0]?.title ?? i.title }));
 
   const h = health?.summary?.days?.find((d) => d.date === day) ?? null;
   const r = h?.readings ?? {};

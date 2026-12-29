@@ -6,7 +6,9 @@ import { closeDay } from "./closeDay.js";
 import { sure, type Countable } from "./counting.js";
 import { createItem, getItem, logProgress } from "./items.js";
 import { createEntry, deleteEntry, getEntry, retryUnread, uncount } from "./journal.js";
+import { lockPath } from "./path.js";
 import { createRoutine } from "./routines.js";
+import { book } from "./weekBook.js";
 
 // Made-up entries only.
 const TZ = "Asia/Kolkata";
@@ -162,5 +164,25 @@ describe("counting what an entry says", () => {
     expect(await retryUnread({ ...deps(now), counts: undefined })).toBe(1);
     expect((await getEntry(db, v.entry.id))!.structured!.counted).toHaveLength(1);
     expect((await logged())[0]!.day).toBe(v.entry.entry_date);
+  });
+
+  it("a goal's daily step moves the goal on, and Undo takes that back too", async () => {
+    const day0 = ctx(new Date("2026-12-23T04:00:00Z"));
+    const p = await lockPath(db, {
+      lockKey: "lock-1", goal: { pillar: "wisdom", title: "Finish the novel", due: "2027-02-20" },
+      milestones: [{ title: "Part one", sessions: 10, steps: [{ title: "Write one page", minutes: 20, times: 1 }, { title: "Write two pages", minutes: 30, times: 9 }] }],
+      days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], minutes: 20, at: "20:00",
+    } as never, day0);
+    const steps = () => db.query<{ title: string; day: string }>(`select title, day::text from path_log`);
+    did = said("Write one page", "wrote one page");
+    const v = await write("wrote one page of the novel tonight");
+    expect(v.counted).toEqual([expect.objectContaining({ title: "Write one page", itemId: p.itemId })]);
+    expect(await steps()).toEqual([{ title: "Write one page", day: DAY }]);
+    expect((await getItem(db, p.itemId!))!.title).toBe("Write two pages");
+    const b = await book(db, DAY, DAY, { tz: TZ, photos: null });
+    expect(b.moved).toEqual([{ pillar: "wisdom", things: [expect.objectContaining({ title: "Finish the novel", line: "1 step" })], more: 0 }]);
+    await uncount(db, v.entry.id, null, ctx());
+    expect(await steps()).toEqual([]);
+    expect((await getItem(db, p.itemId!))!.title).toBe("Write one page");
   });
 });

@@ -7,6 +7,7 @@ import { zonedInstant } from "./comebacks.js";
 import type { Counted } from "./counting.js";
 import { closingDay, DAY_TURNS } from "./dayReview.js";
 import { patterns } from "./journal.js";
+import { pathsReady } from "./path.js";
 import { listPeople } from "./people.js";
 import { addDays, daysBetween } from "./time.js";
 import { PILLARS, type Pillar } from "./types.js";
@@ -107,10 +108,13 @@ function plainLines(entries: Written[], moments: Moment[]): BookLine[] {
 /** Things done, routines kept and pages read, by pillar. */
 async function movedIn(db: Db, from: string, to: string, tz: string, entries: Written[]): Promise<Moved[]> {
   const range = [zonedInstant(from, DAY_TURNS, tz).toISOString(), zonedInstant(addDays(to, 1), DAY_TURNS, tz).toISOString()];
+  // A goal's daily step is renamed as it moves on, so the goal's own name is what says what it was.
+  const paths = await pathsReady(db);
   const [routines, done] = await Promise.all([
-    db.query<{ title: string; pillar: Pillar | null; item_id: string | null; days: number }>(
-      `select r.title, r.pillar, r.item_id, count(*)::int as days from routine_log l join routines r on r.id = l.routine_id
-       where l.state = 'done' and l.day between $1::date and $2::date group by r.id, r.title, r.pillar, r.item_id order by days desc, r.title`, [from, to],
+    db.query<{ title: string; goal: string | null; pillar: Pillar | null; item_id: string | null; days: number }>(
+      `select r.title, ${paths ? "g.title" : "null"} as goal, r.pillar, r.item_id, count(*)::int as days from routine_log l join routines r on r.id = l.routine_id
+       ${paths ? "left join goal_paths p on p.routine_id = r.id left join goals g on g.id = p.goal_id" : ""}
+       where l.state = 'done' and l.day between $1::date and $2::date group by 1, 2, 3, 4, r.id order by days desc, 1`, [from, to],
     ),
     db.query<{ id: string; title: string; pillar: Pillar | null }>(
       `select id, title, pillar from items where deleted_at is null and status = 'done' and type not in ('moment', 'event')
@@ -119,7 +123,7 @@ async function movedIn(db: Db, from: string, to: string, tz: string, entries: Wr
   ]);
   const by = new Map<Pillar | null, Moved["things"]>();
   const add = (pillar: Pillar | null, x: Moved["things"][number]) => by.set(pillar, [...(by.get(pillar) ?? []), x]);
-  for (const r of routines) add(r.pillar, { title: r.title, line: `${r.days} ${r.days === 1 ? "day" : "days"}`, itemId: r.item_id });
+  for (const r of routines) add(r.pillar, { title: r.goal ?? r.title, line: `${r.days} ${r.goal ? "step" : "day"}${r.days === 1 ? "" : "s"}`, itemId: r.item_id });
   const finished = new Set(done.map((d) => d.id));
   const read = new Map<string, { c: Counted; n: number; unit: string }>();
   for (const c of entries.flatMap((e) => e.counted ?? [])) {

@@ -30,3 +30,6 @@ fail-safe 2 an if-then · a letter to next December · the year on one page → 
 The draft lives on the phone (kv `newYear.draft.<year>`), so leaving halfway resumes where they were.
 
 Needs `supabase/migrations/20261221000000_new_year.sql` (also `lifeos/sql/new_year.sql`).
+
+**Afterwards.** The last page offers to turn one of the goals into daily steps ([goal-path.md](goal-path.md)). A goal that
+is already locked in keeps its own milestones, small version and date when the journey is done again.

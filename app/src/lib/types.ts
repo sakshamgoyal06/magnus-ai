@@ -1,3 +1,4 @@
+import type { PathView } from "./path";
 import type { Routine } from "./rhythm";
 import type { Spend } from "./spends";
 import type { Pillar } from "./theme";
@@ -72,7 +73,7 @@ export type Card =
   | { kind: "mode"; mode: { id: string; kind: ModeKind; starts_on?: string; ends_on: string; label: string }; pausedCount: number; ended?: boolean }
   | { kind: "moment_fallback"; item: Item }
   /** A write-up of their day, kept straight in the journal. */
-  | { kind: "journal"; text: string }
+  | { kind: "journal"; text: string; entryId?: string; counted?: import("./weekBook").Counted[] }
   /** Something they do on some days, or time that's taken, made or changed from chat. */
   | { kind: "routine"; routine: Routine; action: "created" | "updated" | "stopped" }
   | {
@@ -93,6 +94,8 @@ export interface CaptureResult {
 export interface Goal {
   id: string; pillar: Pillar; title: string; why: string | null; measure: string | null; target: number | null;
   current: number | null; unit: string | null; due_date: string | null; status: "focus" | "waiting" | "done" | "dropped"; gap?: number;
+  /** Chosen in the New Year journey or when it was locked in. */
+  minimum?: string | null; fail_safe?: { if: string; then: string } | null;
 }
 
 /** What Magnus should know: "about" (who you are) and, per pillar, where you are, what matters, anything else. */
@@ -114,6 +117,8 @@ export interface Today {
   focus: Goal[]; focusItems: Item[]; due: Item[]; resumed: Item[]; setupDone: boolean;
   /** Past their day and still open (servers from 15 Dec 2026). */
   overdue?: Item[];
+  /** Goals broken down and locked in (servers from 29 Dec 2026). */
+  paths?: PathView[];
 }
 
 export interface WhatNowPick {

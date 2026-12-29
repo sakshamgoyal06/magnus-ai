@@ -1,6 +1,8 @@
 import type { Db } from "../db/db.js";
 import { currentSeason, goalGap, listGoals } from "./goals.js";
 import { activeMode, MODE_RULES, modeDays, mvdStreak, nextMode } from "./modes.js";
+import { zonedInstant } from "./comebacks.js";
+import { pathViews } from "./path.js";
 import { runResumeTriggers } from "./resume.js";
 import { daysBetween } from "./time.js";
 import type { Item } from "./types.js";
@@ -34,7 +36,7 @@ export async function setHealthScore(db: Db, day: string, score: number, source:
  *
  * While a quiet mode is on (vacation, sick), what slipped is only counted, and shown again when it ends.
  */
-export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata") {
+export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata", now?: Date) {
   const [resumed, [meta]] = await Promise.all([
     runResumeTriggers(db, today),
     db.query<{ value: { day: string } }>(`select value from app_meta where key = 'last_open'`),
@@ -57,6 +59,9 @@ export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata
       [JSON.stringify({ day: today })],
     );
   }
+
+  // Goals that are locked in, each with the step for today. First, because it may give their items a new title.
+  const paths = await pathViews(db, { tz: timeZone, now: now ?? zonedInstant(today, "12:00", timeZone) });
 
   // Everything below only reads, so it goes out together (one round trip to the database).
   const [[log], mode, next, season, goals, streak, dueToday, overdue, focusItems, resumedItems] = await Promise.all([
@@ -113,6 +118,7 @@ export async function buildToday(db: Db, today: string, timeZone = "Asia/Kolkata
     mvdStreak: streak,
     northStar: season?.north_star ?? null,
     pillarOrder: season?.pillar_order ?? ["wealth", "health", "wisdom", "joy"],
+    paths,
     focus: focus.map((g) => ({ ...g, gap: goalGap(g, today) })),
     // Max 4 on screen: one per pillar.
     focusItems: pickOnePerPillar(focusItems),

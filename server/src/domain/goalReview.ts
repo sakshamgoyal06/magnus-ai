@@ -3,6 +3,8 @@ import { recordUsage } from "./usage.js";
 import { describeHealth, readHealthSummary, type HealthSummary } from "./health.js";
 import { activeMode, MODE_RULES, type Mode } from "./modes.js";
 import { describeProfile, listProfile } from "./profile.js";
+import { zonedInstant } from "./comebacks.js";
+import { describePath, doneAs, pathViews } from "./path.js";
 import { addDays, daysBetween, localDate } from "./time.js";
 import { MODE_KINDS, type Pillar } from "./types.js";
 
@@ -36,6 +38,8 @@ export interface GoalFacts {
   steps: { title: string; type: string; due_date: string | null }[];
   /** Open tasks in the same pillar not linked to any goal (may or may not serve it). */
   pillarOpen: { title: string; type: string; due_date: string | null }[];
+  /** Locked in with a path: milestone, step and spare days, in a line. */
+  path?: string | null;
 }
 
 export interface PillarActivity { created: number; done: number; focusMinutes: number; moments: string[] }
@@ -95,19 +99,22 @@ const SAID_MAX = 900;
 
 /** Routines with a tick box, and what happened to them since `from`. The tick lives in routine_log; the item itself forgets it when it moves on. */
 async function readHabits(db: Db, from: string, timeZone: string): Promise<HabitFacts[]> {
-  const rows = await db.query<{ id: string; goal_id: string | null; pillar: string | null; title: string; days: string[]; time: string; since: string }>(
-    `select id, goal_id, pillar, title, days, time, (created_at at time zone $1)::date::text as since from routines
+  const rows = await db.query<{ id: string; item_id: string | null; goal_id: string | null; pillar: string | null; title: string; days: string[]; time: string; since: string }>(
+    `select id, goal_id, item_id, pillar, title, days, time, (created_at at time zone $1)::date::text as since from routines
      where status = 'active' and kind = 'routine' order by goal_id nulls last, time limit 25`,
     [timeZone],
   );
   const log = await db.query<{ routine_id: string; day: string; state: string }>(
     `select routine_id, day::text, state from routine_log where day >= $1::date order by day`, [from],
   );
-  return rows.map(({ id, days, ...r }) => {
+  // A locked goal's daily step is renamed as it moves on, so each done day says what was done that day.
+  const as = await doneAs(db, from, "9999-12-31");
+  return rows.map(({ id, item_id, days, ...r }) => {
     const mine = log.filter((l) => l.routine_id === id);
+    const did = as.get(item_id ?? "");
     return {
-      ...r, title: clip(r.title, 120), repeats: days.length === 7 ? "every day" : days.join("/"),
-      done: mine.filter((l) => l.state === "done").map((l) => l.day), skipped: mine.filter((l) => l.state === "skipped").map((l) => l.day),
+      ...r, title: did ? `Daily step (up next: ${clip(r.title, 100)})` : clip(r.title, 120), repeats: days.length === 7 ? "every day" : days.join("/"),
+      done: did ? did.map((x) => `${x.day} (${clip(x.title, 80)})`) : mine.filter((l) => l.state === "done").map((l) => l.day), skipped: mine.filter((l) => l.state === "skipped").map((l) => l.day),
     };
   });
 }
@@ -152,8 +159,9 @@ export async function gatherReview(db: Db, opts: { today: string; timeZone: stri
      limit 200`,
     [ACTIONABLE],
   );
+  const paths = await pathViews(db, { tz: timeZone, now: zonedInstant(today, "12:00", timeZone) });
   const goals: GoalFacts[] = goalsRows.map((g) => ({
-    ...g,
+    ...g, path: paths.filter((p) => p.goal.id === g.id).map(describePath)[0] ?? null,
     steps: open.filter((i) => i.goal_id === g.id).slice(0, 6).map(({ title, type, due_date }) => ({ title, type, due_date })),
     pillarOpen: open.filter((i) => !i.goal_id && i.pillar === g.pillar).slice(0, 6).map(({ title, type, due_date }) => ({ title, type, due_date })),
   }));

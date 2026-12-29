@@ -84,6 +84,7 @@ Look for things like:
 What counts as movement:
 - A ticked habit, a workout or steps from the health app, a book or series further along, focus minutes, a done task, or their own words in the journal or chat ("read 10 pages") all count, each on its own. Check every one of these before you say a goal had no movement. If any is there, say what they did first, then what is still missing.
 - No focus timer or no tick only means it wasn't logged. If their words say they did it, they did it.
+- A goal with a "path" line is broken down and locked in: judge it by its milestone, step and spare days, never by having few linked tasks. If it is short of days or missed in a row, suggest opening the goal to change the plan (smaller step, fewer days, later date), not trying harder.
 - Effort and result are different. Training with a flat weight is effort without the result yet, not "no movement".
 - A habit's days are listed only from the day it was added ("tracked since"). Say nothing about ticks before that.
 - Today has only just begun. Never count something as missed today, and don't call a habit's next reminder its only planned time: it repeats.
@@ -155,6 +156,7 @@ export function describeReviewInput(r: ReviewInput): string {
   out.push("", "Goals (id | pillar | status | title):");
   for (const g of r.goals) {
     out.push(`- ${g.id} | ${g.pillar} | ${g.status} | ${g.title}${g.why ? ` | why: ${g.why}` : ""}${g.measure ? ` | measured by: ${g.measure}` : ""}${g.due_date ? ` | due ${g.due_date}` : ""}`);
+    if (g.path) out.push(`  path: ${g.path}`);
     out.push(`  next steps linked: ${g.steps.length ? g.steps.map((s) => `${s.title}${s.due_date ? ` (due ${s.due_date})` : ""}`).join("; ") : "NONE"}`);
     if (g.pillarOpen.length) out.push(`  other open ${g.pillar} tasks: ${g.pillarOpen.map((s) => s.title).join("; ")}`);
   }

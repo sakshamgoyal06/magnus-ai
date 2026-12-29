@@ -3,6 +3,7 @@ import { latestReview } from "./goalReview.js";
 import { openBringUps } from "./comebacks.js";
 import { describeProfile, listProfile, type ProfileNote } from "./profile.js";
 import { describeHealth, readHealthSummary } from "./health.js";
+import { describePath, pathViews } from "./path.js";
 import { addDays, localDate } from "./time.js";
 
 /**
@@ -28,6 +29,8 @@ export interface ChatContext {
     id?: string; pillar: string; title: string; status: string; why?: string | null; measure?: string | null;
     /** Open items linked to the goal. Empty means it has no next step. */
     steps?: string[];
+    /** Locked in with a path: where it stands, in a line. */
+    path?: string | null;
   }[];
   /** The last goal check, if it was in the last few days, so a reply to it makes sense. */
   review?: { run_on: string; text: string } | null;
@@ -44,7 +47,7 @@ export interface ChatContext {
 const TURN_HOURS = 24;
 const MAX_TURNS = 8;
 
-export async function chatContext(db: Db, opts: { today: string; timeZone: string; excludeCaptureId?: string }): Promise<ChatContext> {
+export async function chatContext(db: Db, opts: { today: string; timeZone: string; excludeCaptureId?: string; now?: Date }): Promise<ChatContext> {
   // Every read here is independent, so they go out together: on the server they share one
   // connection and are pipelined, which costs one round trip to the database instead of a dozen.
   const [caps, journal, moments, threads, rows, goalRows, last, seasons, mes, bringUpRows, profile] = await Promise.all([
@@ -114,8 +117,10 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
         [goalRows.map((g) => g.id)],
       )
     : [];
+  const paths = goalRows.length ? await pathViews(db, { tz: opts.timeZone, now: opts.now ?? new Date() }, { sync: false }).catch(() => []) : [];
+  const pathOf = (id: string) => { const v = paths.find((p) => p.goal.id === id); return v ? describePath(v) : null; };
   const goals = goalRows.map((g) => ({
-    ...g,
+    ...g, path: pathOf(g.id),
     steps: stepRows.filter((s) => s.goal_id === g.id).slice(0, 4).map((s) => `${s.title}${s.due_date ? ` (due ${s.due_date})` : ""}`),
   }));
   const review = last && last.run_on >= addDays(opts.today, -4) ? { run_on: last.run_on, text: last.text.slice(0, 2000) } : null;
@@ -138,6 +143,7 @@ export function describeContext(c: ChatContext): string {
     out.push("Goals (id in brackets, for save_item goal_id):");
     for (const g of c.goals) {
       out.push(`- ${g.pillar}: ${g.title}${g.status === "focus" ? " (focus)" : ""}${g.why ? `, because ${g.why}` : ""}${g.measure ? `, measured by ${g.measure}` : ""}${g.id ? ` [${g.id}]` : ""}`);
+      if (g.path) out.push(`  ${g.path}`);
       if (g.steps) out.push(`  next steps: ${g.steps.length ? g.steps.join("; ") : "NONE YET"}`);
     }
   }

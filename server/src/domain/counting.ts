@@ -3,6 +3,7 @@ import type { Db } from "../db/db.js";
 import { advanceRecurring, recurringFor, zonedInstant } from "./comebacks.js";
 import { closingDay, DAY_TURNS } from "./dayReview.js";
 import { changeStatus, getItem, logProgress } from "./items.js";
+import { pathsReady, syncPathOfItem } from "./path.js";
 import { getRoutine, listRoutines } from "./routines.js";
 import { addDays, localDate } from "./time.js";
 import type { Pillar, Progress } from "./types.js";
@@ -57,6 +58,10 @@ export async function countables(db: Db, day: string, ctx: Ctx, opts: { progress
     ) : [],
   ]);
   const done = new Set(logged.map((l) => l.routine_id));
+  // A goal between steps ("Did you make it?") asks a question only they can answer.
+  if (await pathsReady(db)) {
+    for (const p of await db.query<{ routine_id: string }>(`select routine_id from goal_paths where status = 'locked' and offer is null and routine_id is not null`)) done.add(p.routine_id);
+  }
   const none = { unit: null, current: null, total: null };
   return [
     ...routines.filter((r) => r.kind === "routine" && r.link !== "journal" && !done.has(r.id)).slice(0, 20)
@@ -108,6 +113,8 @@ async function tickRoutine(db: Db, c: Countable, day: string, ctx: Ctx): Promise
   );
   // The reminder moves on only when it was still waiting for that day.
   if (cb && item?.remind_at && localDate(new Date(item.remind_at), ctx.tz) <= day) was.after = iso((await advanceRecurring(db, cb, ctx.tz, ctx.now, true, day))?.remind_at);
+  // A goal's daily step: the tick moves the goal on.
+  if (r.item_id) await syncPathOfItem(db, r.item_id, ctx);
   return was;
 }
 
@@ -151,6 +158,10 @@ export async function takeBack(db: Db, x: Counted, ctx: Ctx): Promise<void> {
          where item_id = $1 and kind = 'recurring' and status = 'active'`, [x.itemId, w.nextAt ?? w.remindAt],
       );
     } else if (x.itemId) await db.query(`update items set completed_at = null where id = $1 and status <> 'done' and (completed_at at time zone $2)::date in ($3::date, $3::date + 1)`, [x.itemId, ctx.tz, w.day]);
+    if (x.itemId && (await pathsReady(db))) {
+      if (!w.log) await db.query(`delete from path_log where day = $2 and source = 'tick' and goal_id in (select goal_id from goal_paths where routine_id = $1)`, [w.routineId, w.day]);
+      await syncPathOfItem(db, x.itemId, ctx);
+    }
     return;
   }
   const item = await getItem(db, x.itemId!);

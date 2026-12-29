@@ -196,7 +196,9 @@ export default function ItemScreen() {
         <ItemPlaceRow item={item} />
         {item.status === "paused" ? <Muted>Paused: {item.pause_reason ? PAUSE_LABEL[item.pause_reason] : ""}{item.pause_note ? ` · ${item.pause_note}` : ""}{resumeText(item.resume_trigger)}</Muted> : null}
         {item.fit?.minutes || item.fit?.energy || item.fit?.with ? <Muted>{[item.fit.minutes ? `${item.fit.minutes} min` : null, item.fit.energy ? `${item.fit.energy} energy` : null, item.fit.with ? `with ${item.fit.with}` : null, item.fit.where].filter(Boolean).join(" · ")}</Muted> : null}
-        {item.url ? (
+        {item.url?.startsWith("lifeos://path/") ? (
+          <Button small kind="secondary" icon="path" title="See the whole path" onPress={() => router.push(item.url!.replace("lifeos://", "/") as never)} style={{ alignSelf: "flex-start" }} />
+        ) : item.url ? (
           <Pressable onPress={() => void Linking.openURL(item.url!)}><Row><Icon name="arrow-square-out" size={18} color={t.ink} /><Body numberOfLines={1} style={{ textDecorationLine: "underline", flex: 1 }}>{item.source_detail ?? item.url}</Body></Row></Pressable>
         ) : null}
         {item.rating ? <Muted>Rated: {item.rating === "loved" ? "Loved it" : item.rating === "fine" ? "It was fine" : "Not for me"}</Muted> : null}

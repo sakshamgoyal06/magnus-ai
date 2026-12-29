@@ -1,6 +1,7 @@
 import { recordUsage } from "./usage.js";
 import { bringUpWith, describeRepeat, localTime, setRepeat } from "./comebacks.js";
 import { daysOf, guessMinutes, type Part } from "./rhythm.js";
+import { syncPaths } from "./path.js";
 import { createRoutine, describeRhythm, freeRepeatTime, freeTimeOn, listRoutines, matchRoutine, overNote, removeRoutine, restoreRoutine, rhythm, stopRoutine, updateRoutine, type Routine } from "./routines.js";
 import type { Brain, BrainAction, BrainInput, BrainStream, SaveItem, SetRoutine } from "../ai/brain.js";
 import type { Transcriber } from "../ai/transcribe.js";
@@ -935,6 +936,7 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
       }
     }
     await tx.query(`update captures set undone_at = now() where id = $1`, [captureId]);
+    await syncPaths(tx, { tz: timeZone, now });
   });
   return true;
 }

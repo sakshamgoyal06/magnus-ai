@@ -38,7 +38,7 @@ export function TripSheet({ open, trip, onClose, onSaved }: { open: boolean; tri
 
   return (
     <Sheet visible={open} onClose={onClose} title={trip ? "Change this trip" : "Make a trip page"}>
-      <Field label="Where" value={title} onChangeText={setTitle} placeholder="Manali" maxLength={80} />
+      <Field label="Where" value={title} onChangeText={setTitle} placeholder="Jaipur" maxLength={80} />
       <Label>First and last day</Label>
       <Row gap={8} style={{ flexWrap: "wrap" }}>
         <Chip icon="calendar-dots" label={spanLabel(from, from)} onPress={() => void pick("from")} />

@@ -4,6 +4,7 @@ import { daysOf, type Part } from "./rhythm.js";
 import { createRoutine } from "./routines.js";
 import { closeGoal, currentSeason, listGoals, saveSeason, setFocus, upsertGoal, type Goal } from "./goals.js";
 import { createItem } from "./items.js";
+import { pathViews } from "./path.js";
 import { addDays } from "./time.js";
 import { PILLARS, type Pillar } from "./types.js";
 
@@ -191,16 +192,18 @@ export async function finishJourney(db: Db, b: FinishBody, ctx: { today: string;
 
   const made: FinishResult["goals"] = [];
   const focused = new Set<Pillar>();
+  const locked = new Map((await pathViews(db, { tz: ctx.timeZone, now: ctx.now })).map((p) => [p.goal.id, p.goal.due_date]));
   for (const g of b.goals.slice(0, 8)) {
     const title = g.title.trim();
     if (!title) continue;
-    let goal = await upsertGoal(db, { id: g.id ?? undefined, pillar: g.pillar, title, why: g.why?.trim() || null, measure: g.measure?.trim() || null, due_date: `${b.year}-12-31` } as never);
+    let goal = await upsertGoal(db, { id: g.id ?? undefined, pillar: g.pillar, title, why: g.why?.trim() || null, measure: g.measure?.trim() || null, due_date: (g.id && locked.get(g.id)) || `${b.year}-12-31` } as never);
     if (g.builtOn && g.builtOn !== goal.id) {
       try { await closeGoal(db, g.builtOn, "done"); closed.push(g.builtOn); } catch { /* already closed */ }
     }
     // The steady action is a real item that repeats, so it rings, shows on Today and can be ticked off.
     let habitItemId: string | null = null;
-    const habit = g.habit?.action?.trim() ? g.habit : null;
+    // A goal that is already locked in has its daily step; a second repeating action would only double it.
+    const habit = g.habit?.action?.trim() && !locked.has(goal.id) ? g.habit : null;
     if (habit) {
       const note = [g.minimum?.trim() ? `Bad day? Minimum: ${g.minimum.trim()}` : null, g.failSafe?.if && g.failSafe?.then ? `If ${g.failSafe.if}, then ${g.failSafe.then}.` : null].filter(Boolean).join("\n");
       // Placed around their other routines and work, in the part of the day they picked; never all at nine.
@@ -210,7 +213,8 @@ export async function finishJourney(db: Db, b: FinishBody, ctx: { today: string;
       }, { tz: ctx.timeZone, now: ctx.now });
       habitItemId = routine.item_id;
     }
-    const [row] = await db.query<Goal>(
+    // Locked in: its milestones, small version and if-then are the promise, and only its own page changes them.
+    const [row] = locked.has(goal.id) ? await db.query<Goal>(`update goals set year = $2, built_on = $3, updated_at = now() where id = $1 returning *`, [goal.id, b.year, g.builtOn ?? null]) : await db.query<Goal>(
       `update goals set year = $2, milestones = $3::jsonb, habit = $4::jsonb, minimum = $5, fail_safe = $6::jsonb, built_on = $7, updated_at = now()
        where id = $1 returning *`,
       [

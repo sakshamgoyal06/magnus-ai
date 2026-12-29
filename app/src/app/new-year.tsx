@@ -256,7 +256,10 @@ export default function NewYear() {
         <View style={{ paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12 + insets.bottom, gap: 10 }}>
           {step === "finale" ? (
             saved
-              ? <YButton title="Let's go" onPress={() => router.replace("/goals")} />
+              ? <>
+                  <YButton title="Turn one into daily steps" onPress={() => router.replace("/path/new")} />
+                  <YButton title="Not now" kind="ghost" onPress={() => router.replace("/goals")} />
+                </>
               : <YButton title={`Lock in ${year}`} busy={saving} onPress={() => void lockIn()} />
           ) : (
             <View style={{ flexDirection: "row", gap: 10 }}>

@@ -210,7 +210,7 @@ function optionsFor(p: GoalPath, log: Tick[], today: string, off: Set<string>, m
   const more = add ? cleanDays([...p.days, add]) : null;
   const fewerDue = fewer ? [roomyDue(left, fewer, from), m.due].sort()[1]! : null;
   const list: PathOption[] = [
-    { kind: "smaller", title: "Make the step smaller", line: `Split “${step.title}” into easier ones.` },
+    { kind: "smaller", title: "Make the step smaller", line: `Split “${step.title}” into easier ones. The date moves only if it has to.` },
     ...(fewer ? [{ kind: "fewer_days" as const, title: `Let ${DAY_LONG[drop!]} go`, line: `${fewer.length} days a week. ${m.title} ${fewerDue! > m.due ? `moves to ${nice(fewerDue!, today)}` : `stays on ${nice(m.due, today)}`}.` }] : []),
     { kind: "later", title: "Move the date", line: `${m.title} moves from ${nice(m.due, today)} to ${nice(laterDue, today)}, and what follows moves with it.` },
     ...(more ? [{ kind: "more_days" as const, title: `Add ${DAY_LONG[add!]}`, line: `${more.length} days a week. At that pace you land on ${nice(nthGoalDay(more, from, left), today)}.` }] : []),
@@ -477,7 +477,8 @@ export async function changePath(db: Db, goalId: string, c: { kind: ChangeKind; 
     const smaller = makeSteps((c.steps?.length ? c.steps : halved(step, step.times - did)).map((s) => ({ ...s, id: null })));
     ms = ms.map((x) => (x.id !== m.id ? x : { ...x, steps: x.steps.flatMap((s) => (s.id !== step.id ? [s] : [...(did ? [{ ...s, times: did }] : []), ...smaller])) }));
     const from = log.some((l) => l.day === today) ? addDays(today, 1) : today;
-    const need = nthGoalDay(p.days, from, leftIn(currentMilestone(ms)!, log));
+    // With slack: a softer plan that has to go perfectly isn't softer.
+    const need = roomyDue(leftIn(currentMilestone(ms)!, log), p.days, from);
     if (need > m.due) ms = pushFrom(ms, need);
   }
   if (due[c.kind]) ms = pushFrom(ms, due[c.kind]!);

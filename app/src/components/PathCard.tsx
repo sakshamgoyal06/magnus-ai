@@ -38,7 +38,7 @@ export function PathCard({ path, today, onChange, own }: { path: PathView; today
       <Card style={{ gap: 12 }}>
         {own ? null : <Muted>{path.goal.title}</Muted>}
         {path.state === "check"
-          ? <><H3>Every step is done. Did you make it?</H3><Body>{m.title}{m.proof ? `. You said you'd know because: ${m.proof}` : ""}</Body></>
+          ? <><H3>Every step is done. Did you make it?</H3><Body>{m.title}{m.proof ? `. Your sign for it: ${m.proof}` : ""}</Body></>
           : <><H3>Next stretch: {m.title}</H3><Body>Pick the steps from how the last one really went. Two minutes.</Body></>}
         <Row gap={8}>
           {path.state === "check" ? <><Button small title="Yes, made it" onPress={() => openPath(path, "reached")} /><Button small kind="secondary" title="Not yet" onPress={() => openPath(path, "plan")} /></>
@@ -58,7 +58,7 @@ export function PathCard({ path, today, onChange, own }: { path: PathView; today
         <Row gap={14}>
           <Icon name={did.length ? "check-circle" : pillar} size={28} color={t.pillar[pillar]} />
           <View style={{ flex: 1 }}>
-            <H3>{did.length ? did.map((d) => d.title).join(", ") : path.today.paused ? "Paused for now" : `Day off. ${next ?? "Next"}: ${s.title}`}</H3>
+            <H3>{did.length ? `${did[did.length - 1]!.title}${did.length > 1 ? `, and ${did.length - 1} more` : ""}` : path.today.paused ? "Paused for now" : `Day off. ${next ?? "Next"}: ${s.title}`}</H3>
             <Muted>{did.length ? [did.every((d) => d.kind === "small") ? "The small one counts" : "Done", next ? `${next}: ${s.title}` : null].filter(Boolean).join(". ") : path.goal.title}</Muted>
           </View>
           {did.length ? <Button small kind="ghost" title="Undo" busy={busy === "undo"} disabled={!!busy} onPress={() => void tick(null)} />

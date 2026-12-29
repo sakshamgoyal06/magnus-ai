@@ -66,7 +66,7 @@ export function StepsEditor({ steps, onChange, pillar, fresh }: { steps: PStep[]
                   <Body color={done ? t.muted : undefined}>{s.title || "New step"}</Body>
                   <Muted>{[`${s.minutes} min`, s.times > 1 ? (s.done ? `${s.done} of ${s.times} done` : `${s.times} times`) : null].filter(Boolean).join(" · ")}</Muted>
                 </View>
-                {done ? null : <Icon name={editing ? "caret-up" : "pencil-simple"} size={16} color={t.muted} style={{ marginTop: 4 }} />}
+                {editing ? <Icon name="caret-up" size={16} color={t.muted} style={{ marginTop: 4 }} /> : null}
               </Row>
             </Pressable>
             {editing ? (
@@ -132,7 +132,6 @@ export function WayThere({ milestones, pillar, today, currentId, onPress, childr
                     <H3 color={reached || now ? undefined : t.muted}>{m.title}</H3>
                     <Muted>{reached ? `Reached ${niceDay(m.reached_on!, today)}` : [`By ${niceDay(m.due, today)}`, m.proof].filter(Boolean).join(" · ")}</Muted>
                   </View>
-                  {onPress ? <Icon name="pencil-simple" size={16} color={t.muted} style={{ marginTop: 4 }} /> : null}
                 </Row>
               </Pressable>
               {now ? children : null}
@@ -151,12 +150,17 @@ export function HoldButton({ title, holding, onDone, pillar, busy, disabled, sty
   const p = useSharedValue(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [down, setDown] = useState(false);
+  const [width, setWidth] = useState(0);
+  const label = (color: string) => (
+    <Row gap={10}><Icon name="lock" size={20} color={color} /><Text style={{ fontFamily: font.bodySemi, fontSize: 18, color }}>{busy ? "Locking in…" : down ? holding : title}</Text></Row>
+  );
   const fill = useAnimatedStyle(() => ({ width: `${p.value * 100}%` }));
   const stop = () => { if (timer.current) clearTimeout(timer.current); timer.current = null; setDown(false); };
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   useEffect(() => { if (!busy && !down) p.value = withTiming(0, { duration: 200 }); }, [busy, down, p]);
   return (
     <Pressable disabled={disabled || busy} accessibilityRole="button" accessibilityLabel={title} accessibilityActions={[{ name: "activate" }]} onAccessibilityAction={onDone}
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
       onPressIn={() => {
         setDown(true);
         void Haptics.selectionAsync();
@@ -165,11 +169,11 @@ export function HoldButton({ title, holding, onDone, pillar, busy, disabled, sty
       }}
       onPressOut={stop}
       style={[{ minHeight: 60, borderRadius: 18, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: t.raised, opacity: disabled ? 0.45 : 1 }, style]}>
-      <Animated.View style={[{ position: "absolute", left: 0, top: 0, bottom: 0, backgroundColor: t.dye[pillar] }, fill]} />
-      <Row gap={10}>
-        <Icon name="lock" size={20} color={down || busy ? t.onDye : t.ink} />
-        <Text style={{ fontFamily: font.bodySemi, fontSize: 18, color: down || busy ? t.onDye : t.ink }}>{busy ? "Locking in…" : down ? holding : title}</Text>
-      </Row>
+      {label(t.ink)}
+      {/* The same words again in the dye's own ink, uncovered as the dye fills, so they stay readable on both. */}
+      <Animated.View pointerEvents="none" style={[{ position: "absolute", left: 0, top: 0, bottom: 0, overflow: "hidden", backgroundColor: t.dye[pillar] }, fill]}>
+        <View style={{ width, flex: 1, alignItems: "center", justifyContent: "center" }}>{label(t.onDye)}</View>
+      </Animated.View>
     </Pressable>
   );
 }

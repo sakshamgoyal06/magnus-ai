@@ -21,6 +21,7 @@ import { font, PILLAR_LABEL, PILLARS, useTheme } from "../../lib/theme";
 import type { Goal } from "../../lib/types";
 
 const KEY = "path.draft";
+const MORE = "Anything else I should know?";
 const LENGTHS = [10, 15, 25, 45, 60, 90];
 
 /**
@@ -192,9 +193,9 @@ export default function NewPath() {
                 <Row gap={8} style={{ flexWrap: "wrap" }}>
                   {q.options.map((o) => <Chip key={o} label={o} selected={d.answers[q.q] === o} onPress={() => setD((c) => ({ ...c, answers: { ...c.answers, [q.q]: c.answers[q.q] === o ? "" : o } }))} />)}
                 </Row>
-                <Field value={q.options.includes(d.answers[q.q] ?? "") ? "" : d.answers[q.q] ?? ""} onChangeText={(a) => setD((c) => ({ ...c, answers: { ...c.answers, [q.q]: a } }))} placeholder="Or in your words" />
               </View>
             ))}
+            {d.questions ? <Field label="Anything else Magnus should know" value={d.answers[MORE] ?? ""} onChangeText={(a) => setD((c) => ({ ...c, answers: { ...c.answers, [MORE]: a } }))} placeholder="What you've tried, what you have, what you don't want" multiline /> : null}
           </>
         ) : null}
 
@@ -236,7 +237,7 @@ export default function NewPath() {
                 : <Waiting line="Magnus is working out the way there" more="Milestones first, then small steps to the nearest one. Up to a minute." />
             ) : (
               <>
-                <Body color={t.muted}>Each stop is something you can check. Only the first has steps now. The rest get theirs when you arrive, from how it really went.</Body>
+                <Body color={t.muted}>Each stop is something you can check. Only the first has steps now. The rest get theirs when you arrive, from how it really went. Tap one to change it.</Body>
                 <Card style={{ paddingVertical: 18 }}>
                   <WayThere milestones={d.milestones} pillar={pillar} today={today} onPress={setEditing} />
                   <Button small kind="ghost" icon="plus" title="Add a milestone" style={{ alignSelf: "flex-start", marginTop: 12 }}
@@ -268,7 +269,7 @@ export default function NewPath() {
         {d.stage === "steps" && first ? (
           <>
             <H1>Steps to the first stop</H1>
-            <Body color={t.muted}>{first.title}. One step each day you work on it. Miss a day and the same step waits; nothing piles up.</Body>
+            <Body color={t.muted}>{first.title}. One step each day you work on it. Miss a day and the same step waits; nothing piles up. Tap a step to change it.</Body>
             <Card style={{ paddingVertical: 8 }}>
               <StepsEditor fresh pillar={pillar} steps={first.steps} onChange={(steps) => update({ milestones: d.milestones.map((m, i) => (i ? m : { ...m, steps })) })} />
             </Card>

@@ -126,12 +126,12 @@ export function spareLine(p: Pick<PathView, "spare" | "milestones" | "currentId"
 export function fitLine(f: Fit, due: string, today: string): string {
   if (f.fits) {
     const early = daysTo(f.lands, due);
-    return `${many(f.needed, "sitting")}, done around ${niceDay(f.lands, today)}${early > 6 ? `. That leaves ${early > 20 ? many(Math.round(early / 7), "week") : many(early, "day")} for life` : ""}.`;
+    return `${many(f.needed, "sitting")}, done around ${niceDay(f.lands, today)}${early > 6 ? `. That's ${early > 20 ? many(Math.round(early / 7), "week") : many(early, "day")} before your date` : ""}.`;
   }
   return `This takes ${many(f.needed, "sitting")} and there are ${f.available} before ${niceDay(due, today)}. It would land on ${niceDay(f.lands, today)}.`;
 }
 
-export const askTitle = (p: Pick<PathView, "ask" | "today">) => (p.ask === "missed" ? `${p.today.missed} days missed. The plan is too heavy, not you` : "This date won't hold at this pace");
+export const askTitle = (p: Pick<PathView, "ask" | "today">) => (p.ask === "missed" ? "Is the plan too heavy?" : "This date won't hold at this pace");
 
 /** Everything on the contract in one message, for the person they want to tell. */
 export function tellText(p: Pick<PathView, "goal" | "days" | "milestones">, today: string): string {

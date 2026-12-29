@@ -38,7 +38,7 @@ test("says how it's going in spare days", () => {
 });
 
 test("says whether the plan fits", () => {
-  assert.equal(fitLine({ fits: true, lands: "2027-03-01", available: 40, needed: 24, needDays: null }, "2027-03-31", today), "24 sittings, done around 1 Mar. That leaves 4 weeks for life.");
+  assert.equal(fitLine({ fits: true, lands: "2027-03-01", available: 40, needed: 24, needDays: null }, "2027-03-31", today), "24 sittings, done around 1 Mar. That's 4 weeks before your date.");
   assert.match(fitLine({ fits: false, lands: "2027-05-01", available: 12, needed: 34, needDays: 6 }, "2027-01-31", today), /takes 34 sittings and there are 12 before 31 Jan/);
 });
 

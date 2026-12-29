@@ -1,11 +1,12 @@
 import type { Db } from "../db/db.js";
 import { advanceRecurring, localTime, recurringFor, setRepeat, stopRepeat, zonedInstant, type Repeat, type Weekday } from "./comebacks.js";
 import { currentSeason } from "./goals.js";
+import { doneAs, syncPathOfItem } from "./path.js";
 import { activeMode, MODE_RULES, modeDays } from "./modes.js";
 import { changeStatus, createItem, getItem, softDelete, updateItem } from "./items.js";
 import {
   checkToday, checkWeek, cleanDays, dayLoad, daysOf, DEFAULT_DAY, describeDays, findTime, guessMinutes, guessPart, partOf, pickDays, placeTime, repeatFor, span, toMin, WEEK, WORKDAYS,
-  type DayTimes, type Part, type Patch, type PlanRoutine, type Priority, type TodayCheck, type WeekCheck,
+  type DayLoad, type DayTimes, type Part, type Patch, type PlanRoutine, type Priority, type TodayCheck, type WeekCheck,
 } from "./rhythm.js";
 import { addDays, localDate } from "./time.js";
 import type { Item, Pillar } from "./types.js";
@@ -207,6 +208,16 @@ export async function createRoutine(db: Db, input: RoutineInput, ctx: Ctx): Prom
   return made;
 }
 
+/** Where a new routine would land and how full its days would be, without making it. A goal's own routine makes way for its new one. */
+export async function tryRoutine(db: Db, r: { days: readonly string[]; minutes: number; part: Part | null; at: string | null; goalId?: string | null }, ctx: Ctx): Promise<{ time: string; days: { day: Weekday; left: number; level: DayLoad["level"] }[] }> {
+  const [existing, day] = await Promise.all([listRoutines(db), dayTimes(db)]);
+  const others: PlanRoutine[] = [...existing.filter((x) => !r.goalId || x.goal_id !== r.goalId), ...assumedWork(existing, day)];
+  const days = cleanDays(r.days);
+  const mine: PlanRoutine = { id: "new", title: "", kind: "routine", pillar: null, part: r.part ?? "any", at: r.at?.padStart(5, "0") ?? null, time: "", days, minutes: r.minutes, priority: "should" };
+  mine.time = placeTime(mine, others, day);
+  return { time: mine.time, days: WEEK.map((d) => { const l = dayLoad([...others, mine], d, day); return { day: d, left: l.left, level: l.level }; }) };
+}
+
 export async function updateRoutine(db: Db, id: string, p: RoutinePatch, ctx: Ctx): Promise<Routine | null> {
   const before = await getRoutine(db, id);
   if (!before) return null;
@@ -328,6 +339,7 @@ export async function markRoutine(db: Db, id: string, state: "done" | "skipped" 
       await db.query(`update comebacks set next_at = $2, updated_at = now() where item_id = $1 and kind = 'recurring' and status = 'active'`, [r.item_id, at]);
       await db.query(`update items set remind_at = $2, status = 'active', updated_at = now() where id = $1`, [r.item_id, at]);
     }
+    if (r.item_id) await syncPathOfItem(db, r.item_id, ctx);
     return r;
   }
   const c = r.item_id ? await recurringFor(db, r.item_id) : null;
@@ -337,6 +349,7 @@ export async function markRoutine(db: Db, id: string, state: "done" | "skipped" 
     `insert into routine_log (routine_id, day, state) values ($1, $2, $3) on conflict (routine_id, day) do update set state = excluded.state`,
     [id, today, state],
   );
+  if (r.item_id) await syncPathOfItem(db, r.item_id, ctx);
   return r;
 }
 
@@ -467,6 +480,7 @@ export async function todayRhythm(db: Db, ctx: Ctx, calendar: CalEvent[] = []): 
   // The same dinner in LifeOS and the phone's calendar is one dinner.
   const seen = new Set(events.map((e) => `${e.title.toLowerCase().trim()}|${mins(e.start)}`));
   for (const e of calendar) if (!e.allDay && Number.isFinite(Date.parse(e.start)) && !seen.has(`${e.title.toLowerCase().trim()}|${mins(e.start)}`)) events.push({ title: e.title, start: e.start, end: e.end ?? null });
+  const did = await doneAs(db, today);
   const check = checkToday({
     routines: mine, day, now: mins(ctx.now.toISOString()),
     events: events.map((e) => ({ title: e.title, from: mins(e.start), to: e.end && Date.parse(e.end) > Date.parse(e.start) ? mins(e.end) : mins(e.start) + 60 })),
@@ -475,7 +489,7 @@ export async function todayRhythm(db: Db, ctx: Ctx, calendar: CalEvent[] = []): 
   return {
     ...check,
     routines: routines.filter((r) => r.kind === "routine" && r.days.includes(wd) && !paused.has(r.id))
-      .map((r) => ({ id: r.id, itemId: r.item_id, title: r.title, time: r.time, minutes: r.minutes, state: past.get(r.id)?.today ?? null })),
+      .map((r) => ({ id: r.id, itemId: r.item_id, title: did.get(r.item_id ?? "")?.[0]?.title ?? r.title, time: r.time, minutes: r.minutes, state: past.get(r.id)?.today ?? null })),
     blocks: plan.filter((r) => r.kind === "block" && r.days.includes(wd)).map((r) => {
       const end = toMin(r.time) + r.minutes;
       return { id: r.id, title: r.title, time: r.time, end: `${String(Math.floor(end / 60) % 24).padStart(2, "0")}:${String(end % 60).padStart(2, "0")}`, assumed: r.id === WORK_ID };

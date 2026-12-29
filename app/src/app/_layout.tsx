@@ -161,6 +161,8 @@ function App() {
         <Stack.Screen name="ask" />
         <Stack.Screen name="modes" />
         <Stack.Screen name="goals" />
+        <Stack.Screen name="path/new" options={{ presentation: "fullScreenModal", animation: "fade" }} />
+        <Stack.Screen name="path/[id]" />
         <Stack.Screen name="routines" />
         <Stack.Screen name="new-year" options={{ presentation: "fullScreenModal", animation: "fade" }} />
         <Stack.Screen name="board/index" />

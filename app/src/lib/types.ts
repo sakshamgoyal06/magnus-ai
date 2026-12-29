@@ -1,3 +1,4 @@
+import type { PathView } from "./path";
 import type { Routine } from "./rhythm";
 import type { Spend } from "./spends";
 import type { Pillar } from "./theme";
@@ -114,6 +115,8 @@ export interface Today {
   focus: Goal[]; focusItems: Item[]; due: Item[]; resumed: Item[]; setupDone: boolean;
   /** Past their day and still open (servers from 15 Dec 2026). */
   overdue?: Item[];
+  /** Goals broken down and locked in (servers from 29 Dec 2026). */
+  paths?: PathView[];
 }
 
 export interface WhatNowPick {

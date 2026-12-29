@@ -14,6 +14,7 @@ import { runAllJobs } from "./jobs.js";
 import { ClaudeReviewer, RoutedReviewer } from "./ai/review.js";
 import { ClaudeBoardCoach } from "./ai/board.js";
 import { ClaudeYearCoach } from "./ai/newYear.js";
+import { ClaudePathCoach, RoutedPathCoach } from "./ai/path.js";
 import { SupabasePhotoStore } from "./domain/boardPhotos.js";
 import { ClaudeWhatNow, RoutedWhatNow } from "./ai/whatNowAi.js";
 
@@ -43,6 +44,11 @@ const photos = env.LIFEOS_SUPABASE_URL && env.LIFEOS_SUPABASE_SERVICE_KEY
   : null;
 const boardCoach = new ClaudeBoardCoach({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST });
 const yearCoach = new ClaudeYearCoach({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST });
+// A goal's path: Haiku asks the questions and splits a step; Sonnet writes the plan itself (a few times a month per goal).
+const pathCoach = new RoutedPathCoach({
+  fast: new ClaudePathCoach({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: "low" }),
+  smart: new ClaudePathCoach({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_SMART, effort: "medium" }),
+});
 // What now: Haiku writes the why line and tags tasks; Sonnet writes the weekly taste summary only.
 const whatNow = new RoutedWhatNow({
   fast: new ClaudeWhatNow({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: "low" }),
@@ -55,6 +61,7 @@ const app = createApp({
   photos,
   boardCoach,
   yearCoach,
+  pathCoach,
   whatNow,
   mail,
   reviewer,

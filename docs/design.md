@@ -67,9 +67,9 @@ heading cuts are wide, the text cuts are not.
   has on the server is only a hint.
 - No emoji or typed symbols (✦ ● → ★) as icons. They look different on every phone and a screen reader reads them out.
 - An icon has to say something the word beside it doesn't say faster. Sub-lines, paragraphs and plain settings have none.
-- **A page of many equal things has no icons.** On Lists every list had its own solid tile, and a dozen side by side
-  only shouted (Saksham, 29 Dec 2026). There the group's colour says where you are, and each list shows its name, how
-  much is on it and what's next. A list's icon appears once, at the top of its own page.
+- **On a page of many equal things, icons are small and bare.** On Lists every list had its own solid tile, and a dozen
+  side by side only shouted (Saksham, 29 Dec 2026). There a list is one line, two to a row: an 18px icon in the
+  group's colour with no tile, its name and a count. The groups have no icon. The page should fit about one screen.
 
 ## A page
 

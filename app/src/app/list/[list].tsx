@@ -3,7 +3,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
 import { FlatList, Linking, Pressable, RefreshControl, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Icon, Tile } from "../../components/Icon";
+import { Icon, Tile, type IconName } from "../../components/Icon";
 import { itemSubtitle } from "../../components/ItemRow";
 import { BackBar, Button, Chip, Field, H1, IconButton, Muted, Panel, Row, Segments, Sheet } from "../../components/ui";
 import { markDone, startItem } from "../../lib/actions";
@@ -93,9 +93,9 @@ export default function ListScreen() {
           <H1 style={{ flex: 1 }}>{meta.label}</H1>
         </Row>
         <Row gap={8} style={{ flexWrap: "wrap" }}>
-          <Chip label="Surprise me" onPress={() => void surpriseMe()} />
-          {youtube ? <Chip label="Play" onPress={() => router.push({ pathname: "/joy", params: { list } })} /> : null}
-          {media && people.length ? <Chip label="With someone" selected={view !== "mine"} onPress={() => setView(view === "mine" ? "together" : "mine")} /> : null}
+          <Chip icon="dice-five" label="Surprise me" onPress={() => void surpriseMe()} />
+          {youtube ? <Chip icon="play" label="Play" onPress={() => router.push({ pathname: "/joy", params: { list } })} /> : null}
+          {media && people.length ? <Chip icon="users" label="With someone" selected={view !== "mine"} onPress={() => setView(view === "mine" ? "together" : "mine")} /> : null}
         </Row>
         {surprise ? (
           <Panel tone={tone} icon="dice-five" title={surprise.title} line="How about this one?" onPress={() => router.push(`/item/${surprise.id}`)}>
@@ -135,22 +135,23 @@ export default function ListScreen() {
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 + insets.bottom, gap: 10 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
         ListEmptyComponent={<Muted style={{ paddingVertical: 24 }}>{view !== "mine" ? (viewItems ? `Nothing fits yet. Tell Magnus who has seen what, like “${whoName} has seen it”.` : "Loading…") : tab === "want" ? `Nothing here yet. Share from any app or say “add … to ${meta.label.toLowerCase()}”.` : tab === "doing" ? "Nothing in progress." : "Nothing finished yet."}</Muted>}
-        renderItem={({ item }) => <Cover item={item} tone={tone} onDone={() => void markDone(item)} />}
+        renderItem={({ item }) => <Cover item={item} icon={meta.icon} tone={tone} onDone={() => void markDone(item)} />}
       />
       {youtube ? <Sheet visible={menu} onClose={() => setMenu(false)} title="On YouTube"><YouTubeBar list={youtube} onChanged={() => void load()} /></Sheet> : null}
     </View>
   );
 }
 
-/** One thing on the list: its picture when it has one, otherwise just its name. */
-function Cover({ item, tone, onDone }: { item: Item; tone: Tone; onDone: () => void }) {
+/** One thing on the list: its picture when it has one, otherwise its name with the list's icon small in the corner. */
+function Cover({ item, icon, tone, onDone }: { item: Item; icon: IconName; tone: Tone; onDone: () => void }) {
   const t = useTheme();
   const sub = itemSubtitle(item, new Date()).split(" · ").filter((b) => b !== listMeta(item.list ?? "").label).join(" · ") || (item.fit?.with ? `with ${item.fit.with}` : item.source_detail ?? "");
   const done = item.status === "done";
   return (
     <Pressable onPress={() => router.push(`/item/${item.id}`)} accessibilityRole="button"
       style={({ pressed }) => ({ flex: 1, maxWidth: "50%", backgroundColor: t.tone[tone].bg, borderRadius: 18, borderWidth: 1, borderColor: t.tone[tone].edge, overflow: "hidden", opacity: pressed ? 0.8 : 1 })}>
-      {item.cover_url ? <Image source={{ uri: item.cover_url }} style={{ width: "100%", aspectRatio: 1.5 }} contentFit="cover" /> : null}
+      {item.cover_url ? <Image source={{ uri: item.cover_url }} style={{ width: "100%", aspectRatio: 1.5 }} contentFit="cover" />
+        : <View pointerEvents="none" style={{ position: "absolute", right: 12, bottom: 12 }}><Icon name={icon} size={18} color={t.tone[tone].fg} /></View>}
       <View style={{ padding: 14, gap: 4, minHeight: item.cover_url ? 0 : 92, justifyContent: "space-between" }}>
         <Text numberOfLines={3} style={{ fontFamily: font.bodySemi, fontSize: 17, lineHeight: 22, color: done ? t.muted : t.ink }}>{item.title}</Text>
         <View style={{ gap: 6 }}>

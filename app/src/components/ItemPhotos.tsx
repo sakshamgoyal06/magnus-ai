@@ -50,20 +50,6 @@ export function PhotoStrip({ item, size = 72, onRemove, busy, children }: {
   );
 }
 
-/** Photos chosen but not saved yet, with Camera and Gallery beside them until there are enough. */
-export function PhotoPicker({ photos, onPick, onRemove }: { photos: string[]; onPick: (from: "camera" | "gallery") => void; onRemove: (uri: string) => void }) {
-  return (
-    <PhotoStrip item={{ id: "new", photos, photo_links: Object.fromEntries(photos.map((u) => [u, u])) }} onRemove={onRemove}>
-      {photos.length < MAX_PHOTOS ? (
-        <>
-          <PhotoTile icon="camera" label="Camera" onPress={() => onPick("camera")} />
-          <PhotoTile icon="images" label="Gallery" onPress={() => onPick("gallery")} />
-        </>
-      ) : null}
-    </PhotoStrip>
-  );
-}
-
 function PhotoTile({ icon, label, onPress }: { icon: "camera" | "images"; label: string; onPress: () => void }) {
   const t = useTheme();
   return (

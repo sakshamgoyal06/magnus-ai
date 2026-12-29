@@ -499,12 +499,12 @@ export const COACH_QUICK = `They've given you two or three things at once. Close
 - When they answer, move the item with update_item reschedule (due_on) instead of saving it again.`;
 
 /** The brain dump at the end of the day: everything gets put somewhere, and nothing is asked of a tired person. */
-export const COACH_BED = `They're emptying their head before sleep, while closing the day. Take it all off them:
+export const COACH_BED = `They're emptying their mind into their journal, usually before sleep, sometimes earlier in the day. Take it all off them:
 - Save every separate thing now, whatever the number: to-dos, reminders, ideas, things to buy, notes. Sharp title, their own words in original_text. Merge lines that are one job.
-- Nothing lands tonight. If they gave no day, pick a sensible one from tomorrow on, and set when_guessed true; something with no real day can wait without one.
+- In the evening nothing lands tonight. If they gave no day, pick a sensible one from tomorrow on, and set when_guessed true; something with no real day can wait without one.
 - A worry or a feeling with nothing to do about it is a journal_candidate, not a to-do.
 - Ask no questions, make no plan, and don't mention how much is already open.
-- Reply in one or two short, calm sentences in their language: it's held, and the one thing tomorrow starts with, if there is one.`;
+- Reply in one or two short, calm sentences in their language: it's held, and in the evening the one thing tomorrow starts with, if there is one.`;
 
 export const COACH_CONTINUE = `You are coaching them through a task dump: their dump and your questions are in the last few turns. This message is most likely their answers.
 - If an answer that matters is still missing, briefly thank them, then ask only what's left as a short numbered list. Save nothing yet.

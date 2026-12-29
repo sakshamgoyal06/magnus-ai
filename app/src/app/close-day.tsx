@@ -2,37 +2,33 @@ import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import React, { useEffect, useRef, useState } from "react";
-import { Alert, BackHandler, Pressable, Text, TextInput, View } from "react-native";
+import { Alert, BackHandler, Text, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { openPictures } from "../components/BoardBits";
+import { CompleteJournal, useJournalDraft } from "../components/CompleteJournal";
 import { EveningNudgeCard } from "../components/EveningNudge";
 import { Icon, MagnusMark, Tile } from "../components/Icon";
-import { MAX_PHOTOS, PhotoPicker } from "../components/ItemPhotos";
 import { JournalCandidates } from "../components/JournalCandidates";
 import { LooseEnds } from "../components/LooseEnds";
 import { OffYourMind } from "../components/OffYourMind";
 import { CountUp, StampProgress } from "../components/NewYearBits";
 import { CategoryIcon } from "../components/SpendBits";
-import { Body, Button, Card, Field, H1, H2, H3, IconButton, Label, Mono, Muted, PillarMark, Row, Screen } from "../components/ui";
+import { Body, Button, Card, H1, H2, H3, IconButton, Label, Mono, Muted, PillarMark, Row, Screen } from "../components/ui";
 import { eventsBetween } from "../lib/calendar";
-import { closeDay, closeDraft, closedDay, dayApi, emptyHead, keepPhotos, saveDraft, unsent, type CloseDraft, type Closing, type DayFacts, type DayReview } from "../lib/day";
-import { useDictation } from "../lib/dictation";
+import { closeDay, closedDay, dayApi, emptyHead, keepDayPhotos, keepMoment, NO_MOMENT, unsent, type CloseDraft, type Closing, type DayFacts, type DayReview } from "../lib/day";
 import { closingDay, reviewLine } from "../lib/evening";
 import { useCached } from "../lib/hooks";
-import { ENERGY_LABELS, moodIcon, moodLabel, MOOD_LABELS, type Recall } from "../lib/journal";
+import { moodIcon, type Recall } from "../lib/journal";
 import { hhmm } from "../lib/logic";
 import { CATEGORY_META, clock, rupees } from "../lib/spends";
 import { font, Night, tabular, useTheme } from "../lib/theme";
 
-type Words = Pick<CloseDraft, "text" | "spoken" | "dump" | "dumpSpoken">;
 type Step = "look" | "loose" | "words" | "review";
 const ORDER: Step[] = ["look", "loose", "words", "review"];
-const LEVELS = [-2, -1, 0, 1, 2];
 
 /**
  * Closing the day, in the order an evening goes: look back at what you did (to-dos, focus, the health app,
- * money), put down what's still open, write today's journal entry and empty your head, then hear the day
+ * money), put down what's still open, write today's journal (the same one as on the Journal tab), then hear the day
  * back from Magnus. Always on the dark
  * cloth, since it's the last thing before sleep. Every step can be skipped, and a half-finished one is
  * kept on the phone.
@@ -45,7 +41,7 @@ function CloseDay() {
   const [day] = useState(() => closingDay(new Date()));
   const { data, offline, error, refresh } = useCached<DayReview>("dayReview", () => dayApi.review(day), ["items", "spends", "journal"]);
   const review = data?.facts.day === day ? data : null;
-  const [draft, setDraft] = useState<CloseDraft>(() => closeDraft(day));
+  const { draft, change, reload } = useJournalDraft(() => day);
   /** Closed on this phone already: go straight to what was said, unless words are half written. */
   const [waiting, setWaiting] = useState(() => closedDay() === day && !unsent(draft));
   const [step, setStep] = useState<Step>(waiting ? "review" : "look");
@@ -72,7 +68,6 @@ function CloseDay() {
     setStep("review");
   }, [review]);
 
-  const change = (p: Partial<CloseDraft>) => setDraft((d) => { const n = { ...d, ...p }; saveDraft(n); return n; });
   const steps = ORDER.filter((s) => s !== "loose" || left !== 0 || step === "loose");
   const at = steps.indexOf(step);
   const go = (s: Step) => { moved.current = true; void Haptics.selectionAsync(); setStep(s); };
@@ -87,24 +82,22 @@ function CloseDay() {
     return () => sub.remove();
   });
 
-  async function close(words: Words) {
+  async function close(all: CloseDraft) {
     setBusy(true);
+    // Out of the draft first, so trying again after a failed close never keeps the moment twice.
+    const rest = { ...all, ...NO_MOMENT, dayPhotos: [] };
+    change(rest);
     try {
-      const { photos, caption } = draft;
-      if (photos.length) {
-        // Out of the draft first, so trying again after a failed close never keeps them twice.
-        change({ photos: [], caption: "" });
-        await keepPhotos({ photos, caption });
-      }
-      const done = await closeDay({ ...draft, ...words }, calendar);
+      keepDayPhotos(all);
+      await keepMoment(all);
+      const done = await closeDay(rest, calendar);
       moved.current = true;
-      setDumpId(await emptyHead(words));
+      setDumpId(await emptyHead(rest));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setClosed(done);
       setWaiting(!done);
       setStep("review");
     } catch (e) {
-      change(words);
       Alert.alert("Couldn't close the day", `${e instanceof Error ? e.message : String(e)}\n\nYour words are still here.`);
     } finally { setBusy(false); }
   }
@@ -130,9 +123,9 @@ function CloseDay() {
         {step === "look" || step === "loose" ? <LooseEnds day={day} evening onLeft={setLeft} /> : null}
         {left === 0 ? <Card><Body>That's everything. Nothing is waiting on you tonight.</Body></Card> : null}
       </View>
-      {step === "words" ? <HowWasIt draft={draft} change={change} ask={review?.ask ?? "What was today about?"} entries={review?.facts.entries ?? []} busy={busy} onClose={(w) => void close(w)} /> : null}
+      {step === "words" ? <HowWasIt draft={draft} change={change} ask={review?.ask ?? "What was today about?"} entries={review?.facts.entries ?? []} busy={busy} onClose={(d) => void close(d)} /> : null}
       {step === "review" ? (
-        <ReviewStep closed={waiting ? null : closed} dumpId={dumpId} tomorrow={review?.facts.tomorrow ?? []} onMore={() => { setDraft(closeDraft(day)); go("words"); }} />
+        <ReviewStep closed={waiting ? null : closed} dumpId={dumpId} tomorrow={review?.facts.tomorrow ?? []} onMore={() => { reload(); go("words"); }} />
       ) : null}
     </Screen>
   );
@@ -263,113 +256,21 @@ function Figure({ n, label }: { n: string; label: string }) {
   return <View style={{ flex: 1 }}><Text style={{ fontFamily: font.headingBold, fontSize: 22, lineHeight: 30, color: t.ink, ...tabular }}>{n}</Text><Muted>{label}</Muted></View>;
 }
 
-/** Step 3: mood, energy, today's journal entry, photos, and whatever else is in your head. Typed or spoken, all optional. */
-function HowWasIt({ draft: d, change, ask, entries, busy, onClose }: {
-  draft: CloseDraft; change: (p: Partial<CloseDraft>) => void; ask: string; entries: DayFacts["entries"]; busy: boolean;
-  onClose: (words: Words) => void;
+/** Step 3: today's whole journal, the same one as on the Journal tab, plus energy. All optional. */
+function HowWasIt({ draft, change, ask, entries, busy, onClose }: {
+  draft: CloseDraft; change: (p: Partial<CloseDraft>) => void; ask: string; entries: DayFacts["entries"]; busy: boolean; onClose: (d: CloseDraft) => void;
 }) {
-  const t = useTheme();
-  const dict = useDictation();
-  // One microphone, so one box listens at a time.
-  const [into, setInto] = useState<"text" | "dump">("text");
-  const words = (heard: string): Words => ({
-    text: d.text, spoken: d.spoken, dump: d.dump, dumpSpoken: d.dumpSpoken,
-    ...(!heard ? {} : into === "text" ? { text: joined(d.text, heard), spoken: true } : { dump: joined(d.dump, heard), dumpSpoken: true }),
-  });
-
-  async function mic(box: "text" | "dump") {
-    if (dict.listening) { change(words(await dict.stop())); if (into === box) return; }
-    setInto(box);
-    if (await dict.start()) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-  }
-  async function finish() { onClose(words(dict.listening ? await dict.stop() : "")); }
-  const said = entries.filter((e) => e.summary);
-  async function addPhotos(from: "camera" | "gallery") {
-    if (dict.listening) change(words(await dict.stop()));
-    const uris = await openPictures(from, MAX_PHOTOS - d.photos.length);
-    if (uris.length) change({ photos: [...d.photos, ...uris].slice(0, MAX_PHOTOS) });
-  }
-  const nothing = !unsent(d) && d.mood == null && !dict.listening;
-
   return (
     <>
       <H1>How was it?</H1>
-      <Row gap={6}>
-        {LEVELS.map((m) => {
-          const on = d.mood === m;
-          return (
-            <Pressable key={m} onPress={() => { void Haptics.selectionAsync(); change({ mood: on ? null : m }); }} accessibilityRole="button" accessibilityLabel={`Mood ${moodLabel(m)}`} accessibilityState={{ selected: on }}
-              style={({ pressed }) => ({ flex: 1, alignItems: "center", gap: 4, paddingVertical: 14, borderRadius: 16, backgroundColor: on ? t.action : t.surface, opacity: pressed ? 0.8 : 1 })}>
-              <Icon name={moodIcon(m)} size={30} color={on ? t.actionInk : t.ink} />
-              <Text style={{ fontFamily: font.bodyMedium, fontSize: 13, color: on ? t.actionInk : t.muted }}>{MOOD_LABELS[m + 2]}</Text>
-            </Pressable>
-          );
-        })}
-      </Row>
-      <Label>Energy</Label>
-      <Row gap={6}>
-        {LEVELS.map((e) => {
-          const on = d.energy === e;
-          return (
-            <Pressable key={e} onPress={() => { void Haptics.selectionAsync(); change({ energy: on ? null : e }); }} accessibilityRole="button" accessibilityLabel={`Energy ${ENERGY_LABELS[e + 2]}`} accessibilityState={{ selected: on }}
-              style={({ pressed }) => ({ flex: 1, alignItems: "center", justifyContent: "center", minHeight: 44, borderRadius: 14, backgroundColor: on ? t.action : t.surface, opacity: pressed ? 0.8 : 1 })}>
-              <Text numberOfLines={1} style={{ fontFamily: font.bodyMedium, fontSize: 14, color: on ? t.actionInk : t.ink }}>{ENERGY_LABELS[e + 2]}</Text>
-            </Pressable>
-          );
-        })}
-      </Row>
-
-      <WordsCard title="Today's journal" line={ask} hint="Aaj kaisa raha…" label="Today's journal entry" value={d.text} live={dict.listening && into === "text" ? dict.live : null}
-        onChange={(text) => change({ text })} onMic={() => void mic("text")} icon="notebook" />
-      {said.length ? (
-        <Card>
-          <Label>Already in today's journal</Label>
-          {said.map((e) => <Row key={e.id} gap={10} style={{ alignItems: "flex-start" }}><Icon name={e.mood != null ? moodIcon(e.mood) : "notebook"} size={16} color={t.muted} style={{ marginTop: 4 }} /><Body style={{ flex: 1 }} numberOfLines={2}>{e.summary}</Body></Row>)}
-        </Card>
-      ) : null}
+      <CompleteJournal draft={draft} change={change} ask={ask} energy said={entries} foot={({ empty, settle }) => (
+        <View style={{ gap: 8, marginTop: 4 }}>
+          <Button title={empty ? "Close without writing" : "Close the day"} kind={empty ? "secondary" : "primary"} busy={busy} onPress={() => void settle().then(onClose)} />
+          {busy ? <Muted style={{ textAlign: "center" }}>Magnus is reading your day…</Muted> : null}
+        </View>
+      )} />
       <JournalCandidates />
-
-      <Card style={{ gap: 12, marginTop: 4 }}>
-        <Row gap={12} style={{ alignItems: "flex-start" }}>
-          <Icon name="images" size={22} style={{ marginTop: 1 }} />
-          <View style={{ flex: 1, gap: 2 }}><H3>Photos from today</H3><Muted>Kept as a moment of the day, in your Journal.</Muted></View>
-        </Row>
-        <PhotoPicker photos={d.photos} onPick={(from) => void addPhotos(from)} onRemove={(u) => change({ photos: d.photos.filter((x) => x !== u) })} />
-        {d.photos.length ? <Field value={d.caption} onChangeText={(caption) => change({ caption })} accessibilityLabel="About the photos" placeholder="A line about it, if you like" /> : null}
-      </Card>
-
-      <WordsCard title="Empty your head" line="To-dos, worries, ideas for tomorrow. Magnus files them, so you don't have to hold them overnight." hint="Call the bank, that trip idea…" label="Empty your head"
-        value={d.dump} live={dict.listening && into === "dump" ? dict.live : null} onChange={(dump) => change({ dump })} onMic={() => void mic("dump")} icon="brain" />
-
-      <Button title={nothing ? "Close without writing" : "Close the day"} kind={nothing ? "secondary" : "primary"} busy={busy} onPress={() => void finish()} />
-      {busy ? <Muted style={{ textAlign: "center" }}>Magnus is reading your day…</Muted> : null}
     </>
-  );
-}
-
-const joined = (before: string, heard: string) => [before.trim(), heard].filter(Boolean).join("\n");
-
-/** A box to type or talk into. `live` is what's being heard right now, or null when it isn't listening. */
-function WordsCard({ icon, title, line, hint, label, value, live, onChange, onMic }: {
-  icon: React.ComponentProps<typeof Icon>["name"]; title: string; line: string; hint: string; label: string; value: string; live: string | null;
-  onChange: (text: string) => void; onMic: () => void;
-}) {
-  const t = useTheme();
-  const listening = live != null;
-  return (
-    <Card style={{ gap: 12, marginTop: 4 }}>
-      <Row gap={12} style={{ alignItems: "flex-start" }}>
-        <Icon name={icon} size={22} style={{ marginTop: 1 }} />
-        <View style={{ flex: 1, gap: 2 }}><H3>{title}</H3><Muted>{line}</Muted></View>
-      </Row>
-      {listening ? (
-        <Body style={{ minHeight: 76 }} color={live ? t.ink : t.muted}>{joined(value, live) || "Take your time. Pauses are fine."}</Body>
-      ) : (
-        <TextInput value={value} onChangeText={onChange} multiline placeholder={hint} placeholderTextColor={t.muted} accessibilityLabel={label}
-          style={{ minHeight: 76, maxHeight: 240, textAlignVertical: "top", padding: 0, color: t.ink, fontFamily: font.body, fontSize: 17, lineHeight: 25 }} />
-      )}
-      <Button small kind={listening ? "danger" : "secondary"} icon={listening ? "stop" : "microphone"} title={listening ? "Stop" : "Say it instead"} onPress={onMic} style={{ alignSelf: "flex-start" }} />
-    </Card>
   );
 }
 

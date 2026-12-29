@@ -1,8 +1,7 @@
 import { router } from "expo-router";
-import React, { useState } from "react";
+import React from "react";
 import { Pressable, RefreshControl, View } from "react-native";
-import { MomentSheet } from "../components/MomentSheet";
-import { BackBar, Body, Empty, H1, IconButton, Muted, Panel, PillarMark, Row, Screen } from "../components/ui";
+import { BackBar, Body, Button, Empty, H1, Muted, Panel, PillarMark, Row, Screen } from "../components/ui";
 import { PhotoStrip } from "../components/ItemPhotos";
 import { api } from "../lib/api";
 import { useCached } from "../lib/hooks";
@@ -13,7 +12,6 @@ import type { Item } from "../lib/types";
 /** Every moment you kept, from the Journal or by asking Magnus in Chat, newest first, by day. */
 export default function Moments() {
   const { data, loading, refresh } = useCached<{ items: Item[] }>("moments", () => api.items({ type: "moment" }), ["items"]);
-  const [adding, setAdding] = useState(false);
   // Ones just added show before the server has them.
   const known = new Set(data?.items.map((i) => i.id));
   const moments = [...localMoments().filter((i) => !known.has(i.id)), ...withWaitingPhotos(data?.items ?? [])].filter((i) => !i.deleted_at).sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -21,11 +19,11 @@ export default function Moments() {
 
   return (
     <Screen
-      header={<BackBar right={<IconButton icon="plus" label="Add a moment" size={24} onPress={() => setAdding(true)} />} />}
+      header={<BackBar />}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
       <H1>Moments</H1>
-      <Muted>Small things worth keeping. Add one here or in your Journal, or ask Magnus in Chat to note it. Tap one to edit it or add photos.</Muted>
+      <Muted>Small things worth keeping. You add them in your Journal. Tap one to edit it or add photos.</Muted>
       {days.map(([day, items]) => (
         <Panel key={day} tone="mind" title={day}>
           <View>
@@ -39,8 +37,8 @@ export default function Moments() {
           </View>
         </Panel>
       ))}
-      {!moments.length ? <Empty icon="flower" title="No moments yet" line="Add one with the plus, or say “note this: …” or “yaad rakhna …” in Chat." /> : null}
-      <MomentSheet visible={adding} onClose={() => setAdding(false)} />
+      {!moments.length ? <Empty icon="flower" title="No moments yet" line="They come from your Journal: a line, a photo or both." /> : null}
+      {!moments.length ? <Button kind="secondary" icon="notebook" title="Open the Journal" onPress={() => router.navigate("/journal")} /> : null}
     </Screen>
   );
 }

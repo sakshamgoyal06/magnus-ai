@@ -114,10 +114,18 @@ describe("the page", () => {
     expect(b.photos).toEqual([expect.objectContaining({ itemId: m.id, day: "2026-12-17", link: "https://pictures.test/u/items/a.jpg" })]);
     expect(b.people).toEqual([expect.objectContaining({ name: "Asha", days: 2 })]);
     expect(b.moved).toEqual([
-      { pillar: "health", things: [expect.objectContaining({ title: "Gym", line: "2 days" })], more: 0 },
+      { pillar: "health", things: [expect.objectContaining({ title: "Gym", line: "2 days", days: ["2026-12-15", "2026-12-17"] })], more: 0 },
       { pillar: "wealth", things: [expect.objectContaining({ title: "Send the form" })], more: 0 },
     ]);
     expect(b.days.filter((d) => d.wrote).map((d) => d.day)).toEqual(["2026-12-16", "2026-12-17"]);
+  });
+
+  it("sends everything that moved, so the ones past the first six can be opened too", async () => {
+    for (let i = 1; i <= 8; i++) await db.query(`insert into items (type, title, status, completed_at, source) values ('todo', $1, 'done', $2, 'app')`, [`Errand ${i}`, at("2026-12-17", `10:0${i}`).toISOString()]);
+    const [m] = (await book(db, "2026-12-14", SUN, ctx(at(SUN)))).moved;
+    expect(m).toMatchObject({ pillar: null, more: 2, rest: [{ title: "Errand 7" }, { title: "Errand 8" }] });
+    expect(m!.things).toHaveLength(6);
+    expect([...m!.things, ...m!.rest!].every((x) => x.itemId)).toBe(true);
   });
 
   it("the Journal opens on the last finished week, or this one so far", async () => {

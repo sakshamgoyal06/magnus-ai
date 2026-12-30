@@ -17,7 +17,8 @@ Write once at night; LifeOS counts it, puts the week together, and Magnus knows 
 - Everything on the page is gathered by code when it opens (`book` in `server/src/domain/weekBook.ts`). Claude (the stronger model, once a week) adds a short note, picks lines and says whether there was a trip.
 - A line is shown only if it is word for word in what was written, and never from a day with a low mood. Until the week is written, code picks one line a day.
 - Kept in `app_meta` under `journal_week:<sunday>`. In the export, and gone with "delete my journal".
-- In the app it is on top of the Journal until Wednesday, then further down. All weeks and trips are in `/weeks`.
+- In the Journal it is one quiet row under today (30 Dec: the card with words and photos "is popping too much"). All weeks and trips are in `/weeks`, under Previous days.
+- Your lines are at normal reading size. Everything under What moved opens: a goal's steps its goal, a to-do or book its page, a plain routine a sheet with the days it was done.
 
 ## Trips
 

@@ -4,7 +4,10 @@ import type { Pillar } from "./theme";
 
 export interface BookLine { day: string; text: string; entryId: string | null; itemId: string | null }
 export interface BookPhoto { itemId: string; path: string; link: string; day: string; title: string | null }
-export interface Moved { pillar: Pillar | null; things: { title: string; line: string | null; itemId: string | null }[]; more: number }
+/** One thing that moved. `goalId` is set for a goal's steps, `days` (when it was ticked) for a plain routine. */
+export interface MovedThing { title: string; line: string | null; itemId: string | null; goalId?: string | null; days?: string[] }
+/** `rest` is what didn't fit in `things`, and `more` how many that is: apps before Jan 2027 only show the number. */
+export interface Moved { pillar: Pillar | null; things: MovedThing[]; more: number; rest?: MovedThing[] }
 export interface Book {
   from: string; to: string; note: string | null;
   days: { day: string; mood: number | null; wrote: boolean }[];
@@ -34,8 +37,9 @@ export const daysBetween = (a: string, b: string) => Math.round((at(b) - at(a)) 
 export const weekdayName = (day: string) => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(at(day)).getUTCDay()]!;
 export const weekdayInitial = (day: string) => weekdayName(day)[0]!;
 
-/** A finished week is news until Wednesday; after that it sits lower down, under what you're writing. */
-export const isNews = (w: WeekRef, today: string) => !w.soFar && daysBetween(w.to, today) <= 3;
+/** The page that has the detail of something that moved. A plain routine has none: its days are shown in a sheet. */
+export const movedPage = (x: MovedThing): `/path/${string}` | `/item/${string}` | null =>
+  (x.goalId ? `/path/${x.goalId}` : x.itemId && !x.days ? `/item/${x.itemId}` : null);
 
 /** What to call a week in a list. */
 export const weekTitle = (w: WeekRef, today: string) => (w.soFar ? "This week so far" : daysBetween(w.to, today) <= 7 ? "Your week" : spanLabel(w.from, w.to));

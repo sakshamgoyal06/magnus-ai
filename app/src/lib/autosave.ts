@@ -24,6 +24,7 @@ export class Autosave<T extends Words> {
   set(patch: Partial<T>) {
     this.typed = { ...this.typed, ...patch };
     this.unsaved = { ...this.unsaved, ...patch };
+    this.state = "saving"; // never "Saved" beside words that aren't
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.flush(), this.opts.pause ?? PAUSE_MS);
     this.opts.changed?.();

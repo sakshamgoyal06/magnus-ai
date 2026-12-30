@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from "expo-router";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Alert, Pressable, RefreshControl, View } from "react-native";
 import { Icon } from "../../components/Icon";
 import { CategoryIcon, LinkText } from "../../components/SpendBits";
@@ -9,7 +9,10 @@ import {
   CATEGORY_META, clock, ESSENTIAL, PAID_LABEL, PAID_VIA, SOURCE_LABEL, SPEND_CATEGORIES, rupees, shortDate, spendsApi,
   type PaidVia, type RuleUndo, type Spend, type SpendCategory, type SpendDetail, type SpendPatch,
 } from "../../lib/spends";
+import { emit } from "../../lib/bus";
+import { saveText, withWaitingText } from "../../lib/sync";
 import { useTheme } from "../../lib/theme";
+import { useAutosave } from "../../lib/useAutosave";
 
 const KIND_LABEL: Record<string, string> = {
   refund: "Refund", reversal: "Reversed", transfer: "Transfer, not spending", cash_withdrawal: "Cash taken out",
@@ -20,10 +23,16 @@ const KIND_LABEL: Record<string, string> = {
 export default function SpendScreen() {
   const t = useTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { data, loading, refresh, error } = useCached<SpendDetail>(`money.spend.${id}`, () => spendsApi.detail(id), ["spends"]);
+  const { data, setData, loading, refresh, error } = useCached<SpendDetail>(`money.spend.${id}`, () => spendsApi.detail(id), ["spends"]);
   const [note, setNote] = useState<{ text: string; undo?: () => Promise<unknown> } | null>(null);
   const [busy, setBusy] = useState(false);
-  const s = data?.spend;
+  const path = `/v1/spends/${id}`;
+  const s = useMemo(() => (data?.spend ? withWaitingText(path, data.spend) : undefined), [data, path]);
+  /** Why and Notes save themselves. */
+  const saveWords = (p: Pick<SpendPatch, "reason" | "notes">) => {
+    setData((d) => (d ? { ...d, spend: { ...d.spend, ...p } } : d));
+    return saveText(path, { ...p, reviewed: true });
+  };
 
   async function run(text: string, fn: () => Promise<unknown>, undo?: () => Promise<unknown>) {
     setBusy(true);
@@ -82,7 +91,7 @@ export default function SpendScreen() {
     }
   }
 
-  if (!s) {
+  if (!s || !data) {
     return (
       <Screen header={<BackBar />}>
         <Muted>{error ?? (loading ? "Loading…" : "Not found.")}</Muted>
@@ -129,7 +138,7 @@ export default function SpendScreen() {
         </Card>
       ) : null}
 
-      <WhyCard s={s} busy={busy} onSave={save} />
+      <WhyCard s={s} busy={busy} onSave={save} onWords={saveWords} />
 
       <Card>
         <Label>Category</Label>
@@ -179,17 +188,21 @@ export default function SpendScreen() {
   );
 }
 
-function WhyCard({ s, busy, onSave }: { s: Spend; busy: boolean; onSave: (p: SpendPatch, text: string) => void }) {
-  const [reason, setReason] = useState(s.reason ?? "");
-  const [notes, setNotes] = useState(s.notes ?? "");
+function WhyCard({ s, busy, onSave, onWords }: {
+  s: Spend; busy: boolean; onSave: (p: SpendPatch, text: string) => void; onWords: (p: Pick<SpendPatch, "reason" | "notes">) => unknown;
+}) {
+  const words = useAutosave({ reason: s.reason ?? "", notes: s.notes ?? "" }, (w) => onWords({
+    ...(w.reason !== undefined ? { reason: w.reason.trim() || null } : {}), ...(w.notes !== undefined ? { notes: w.notes.trim() || null } : {}),
+  }), () => emit("spends"));
+  // The place and the amount keep a Save button: half a number, saved, would change the month's total.
   const [amount, setAmount] = useState(String(s.amount));
   const [merchant, setMerchant] = useState(s.merchant ?? "");
-  const [seen, setSeen] = useState(s);
-  if (seen !== s) { setSeen(s); setReason(s.reason ?? ""); setNotes(s.notes ?? ""); setAmount(String(s.amount)); setMerchant(s.merchant ?? ""); }
+  const [seen, setSeen] = useState({ amount: s.amount, merchant: s.merchant });
+  if (seen.amount !== s.amount || seen.merchant !== s.merchant) {
+    setSeen({ amount: s.amount, merchant: s.merchant }); setAmount(String(s.amount)); setMerchant(s.merchant ?? "");
+  }
   const n = Number(amount.replace(/[,₹\s]/g, ""));
   const p: SpendPatch = {};
-  if (reason.trim() !== (s.reason ?? "")) p.reason = reason.trim() || null;
-  if (notes.trim() !== (s.notes ?? "")) p.notes = notes.trim() || null;
   if (merchant.trim() !== (s.merchant ?? "")) p.merchant = merchant.trim() || null;
   if (Number.isFinite(n) && n > 0 && n !== s.amount) p.amount = n;
   const dirty = Object.keys(p).length > 0;
@@ -197,8 +210,8 @@ function WhyCard({ s, busy, onSave }: { s: Spend; busy: boolean; onSave: (p: Spe
     <Card>
       <Label>Why</Label>
       {s.reason_by === "magnus" ? <Muted>Magnus guessed this. Change it if it's wrong.</Muted> : null}
-      <Field value={reason} onChangeText={setReason} placeholder="What was it for?" />
-      <Field label="Notes" value={notes} onChangeText={setNotes} multiline placeholder="Anything to remember" />
+      <Field {...words.box("reason")} maxLength={300} placeholder="What was it for?" />
+      <Field label="Notes" {...words.box("notes")} maxLength={1000} multiline placeholder="Anything to remember" hint={words.hint} />
       <Field label="Place" value={merchant} onChangeText={setMerchant} />
       <Field label="Amount (₹)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad"
         hint={s.source === "gmail" ? "From the bank. Change it only if the bank got it wrong." : undefined} />

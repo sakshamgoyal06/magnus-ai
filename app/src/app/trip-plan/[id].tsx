@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from "expo-router";
-import React, { useEffect, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Alert, RefreshControl } from "react-native";
 import { friendlyError } from "../../components/BoardBits";
 import { BackBar, Button, Chip, Field, H1, Label, Muted, NavRow, Panel, Row, Screen } from "../../components/ui";
@@ -9,27 +9,36 @@ import { useCached } from "../../lib/hooks";
 import { tripWhen, type PlannedTrip } from "../../lib/learn";
 import { ymd } from "../../lib/logic";
 import { pickDate } from "../../lib/pickTime";
-import { refreshItems } from "../../lib/sync";
+import { refreshItems, saveText, withWaitingText } from "../../lib/sync";
 import type { Person } from "../../lib/types";
+import { useAutosave } from "../../lib/useAutosave";
 import { spanLabel } from "../../lib/weekBook";
 
 /** A trip still to come. Whatever is filled in here, Magnus plans with; nothing on it is required. */
 export default function TripPlan() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { data, loading, offline, error, refresh } = useCached<PlannedTrip>(`trip.${id}`, () => api.plannedTrip(id), ["trips"]);
+  const { data: stored, setData, loading, offline, error, refresh } = useCached<PlannedTrip>(`trip.${id}`, () => api.plannedTrip(id), ["trips"]);
   const everyone = useCached<{ people: Person[] }>("people", () => api.people(), ["people"]);
-  const [note, setNote] = useState("");
-  const [place, setPlace] = useState("");
-  const [dirty, setDirty] = useState(false);
+  const path = `/v1/trips/${id}`;
+  const data = useMemo(() => (stored ? withWaitingText(path, stored) : null), [stored, path]);
+  // The plans and the place save themselves.
+  const words = useAutosave({ note: data?.note ?? "", place: data?.place ?? "" }, (w) => {
+    const patch: Partial<Pick<PlannedTrip, "note" | "place">> = {};
+    if (w.note !== undefined) patch.note = w.note.trim() || null;
+    if (w.place?.trim()) patch.place = w.place.trim();
+    if (!Object.keys(patch).length) return;
+    setData((d) => (d ? { ...d, ...patch } : d));
+    return saveText(path, patch);
+  }, () => emit("trips"));
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const today = ymd(new Date());
-  useEffect(() => { if (data && !dirty) { setNote(data.note ?? ""); setPlace(data.place); } }, [data, dirty]);
 
   async function save(b: Parameters<typeof api.updateTrip>[1]): Promise<boolean> {
     setBusy(true);
     try {
+      await words.flush();
       await api.updateTrip(id, b);
       await refresh();
       emit("trips", "people");
@@ -91,11 +100,9 @@ export default function TripPlan() {
         ) : null}
       </Panel>
       <Panel tone="mind" icon="note" title="Plans">
-        <Field value={note} onChangeText={(v) => { setNote(v); setDirty(true); }} multiline maxLength={2000} placeholder="Where you'll stay, what you want to see, what it's for" style={{ minHeight: 88, textAlignVertical: "top" }} />
+        <Field {...words.box("note")} multiline maxLength={2000} placeholder="Where you'll stay, what you want to see, what it's for" style={{ minHeight: 88, textAlignVertical: "top" }} />
         <Label>Where</Label>
-        <Field value={place} onChangeText={(v) => { setPlace(v); setDirty(true); }} maxLength={80} />
-        {dirty ? <Button small title="Save" busy={busy} disabled={!place.trim()} style={{ alignSelf: "flex-start" }}
-          onPress={() => void save({ note: note.trim() || null, place: place.trim() }).then((ok) => { if (ok) setDirty(false); })} /> : null}
+        <Field {...words.box("place")} maxLength={80} hint={words.hint} />
       </Panel>
       {data.items.length ? (
         <Panel tone="mind" icon="list-checks" title="To do for this trip" line={data.starts_on ? null : "These come back on your first day, once you add it."}>

@@ -1,5 +1,6 @@
 import * as SQLite from "expo-sqlite";
 import type { Card, Item } from "./types";
+import { mergeText, type TextOp } from "./autosave";
 import { waitingToSend } from "./logic";
 
 /**
@@ -159,6 +160,19 @@ export function inOutbox(id: string): boolean {
 export function waitingPhotos(): { id: string; itemId: string; uri: string }[] {
   return local().getAllSync<{ id: string; payload: string }>("select id, payload from outbox where op = 'itemPhoto' order by created_at, rowid")
     .map((r) => ({ id: r.id, ...(JSON.parse(r.payload) as { itemId: string; uri: string }) }));
+}
+/** Words saved by themselves and not on the server yet, oldest first. */
+export function waitingText(): { id: string; op: TextOp }[] {
+  return local().getAllSync<{ id: string; payload: string }>("select id, payload from outbox where op = 'text' order by created_at, rowid")
+    .map((r) => ({ id: r.id, op: JSON.parse(r.payload) as TextOp }));
+}
+/** Put these words in the queue in place of older ones for the same thing, all or nothing. */
+export function enqueueText(id: string, next: TextOp) {
+  local().withTransactionSync(() => {
+    const older = waitingText().filter((w) => w.op.key === next.key);
+    for (const w of older) outboxDone(w.id);
+    enqueue(id, "text", mergeText(older.map((w) => w.op), next));
+  });
 }
 export function outboxDone(id: string) { local().runSync("delete from outbox where id = ?", [id]); }
 export function outboxFailed(id: string, attempts: number, nextAt: number, error: string) {

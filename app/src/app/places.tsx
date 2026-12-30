@@ -4,13 +4,14 @@ import { Alert, View } from "react-native";
 import { Map, type MapRef } from "../components/Map";
 import { Tile, type IconName } from "../components/Icon";
 import { BackBar, Body, Button, Card, Chip, Empty, Field, H1, H3, Muted, Row, Screen, Section, Sheet } from "../components/ui";
-import { useTopic } from "../lib/bus";
+import { emit, useTopic } from "../lib/bus";
 import { hereNow } from "../lib/here";
 import {
-  addPlaceHere, askLocation, directionsTo, editPlace, itemsForPlace, openInMaps, removePlace, restorePlace, savedPlaces, syncGeofences, syncPlaces,
+  addPlaceHere, askLocation, directionsTo, editPlace, itemsForPlace, openInMaps, removePlace, restorePlace, savedPlaces, syncGeofences, syncPlaces, writePlace,
 } from "../lib/places";
 import { distanceText, fitCamera, metres } from "../lib/placeText";
 import type { Place } from "../lib/types";
+import { useAutosave } from "../lib/useAutosave";
 
 const KIND_LABEL: Record<Place["kind"], string> = { pin: "Pin", place: "Place", home: "Home", work: "Work" };
 const KIND_ICON: Record<Place["kind"], IconName> = { pin: "map-pin", place: "flag", home: "house", work: "briefcase" };
@@ -107,22 +108,30 @@ export default function Places() {
 }
 
 function PlaceSheet({ place, onClose }: { place: Place; onClose: () => void }) {
-  const [name, setName] = useState(place.name);
-  const [note, setNote] = useState(place.note ?? "");
+  const [stored, setStored] = useState({ name: place.name, note: place.note ?? "" });
+  // The name and note save themselves, however the sheet is closed.
+  const words = useAutosave(stored, (w) => {
+    const patch: { name?: string; note?: string | null } = {};
+    if (w.name?.trim()) patch.name = w.name.trim();
+    if (w.note !== undefined) patch.note = w.note.trim() || null;
+    if (!Object.keys(patch).length) return;
+    setStored((s) => ({ name: patch.name ?? s.name, note: patch.note !== undefined ? patch.note ?? "" : s.note }));
+    return writePlace(place.id, patch);
+  }, () => { emit("places"); void syncGeofences(); });
   const [radius, setRadius] = useState(place.radius);
   const [busy, setBusy] = useState<string | null>(null);
   const items = itemsForPlace(place);
-  const changed = name.trim() !== place.name || (note.trim() || null) !== place.note || radius !== place.radius;
 
-  async function save() {
-    setBusy("save");
-    try { await editPlace(place.id, { name: name.trim() || place.name, note: note.trim() || null, radius }); onClose(); }
-    catch (e) { Alert.alert("Couldn't save", e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(null); }
+  async function pickRadius(r: number) {
+    const was = radius;
+    setRadius(r);
+    try { await words.flush(); await editPlace(place.id, { radius: r }); }
+    catch (e) { setRadius(was); Alert.alert("Couldn't save", e instanceof Error ? e.message : String(e)); }
   }
   async function remove() {
     setBusy("remove");
     try {
+      await words.flush();
       const gone = await removePlace(place.id);
       onClose();
       Alert.alert("Removed", `${place.name} is gone${gone.itemIds.length ? ` and ${gone.itemIds.length} thing${gone.itemIds.length > 1 ? "s" : ""} no longer point at it` : ""}.`, [
@@ -141,13 +150,12 @@ function PlaceSheet({ place, onClose }: { place: Place; onClose: () => void }) {
           <Button small icon="navigation-arrow" title="Take me there" onPress={() => directionsTo(place)} />
           <Button small kind="secondary" icon="arrow-square-out" title="Open in Maps" onPress={() => openInMaps(place)} />
         </Row>
-        <Field label="Name" value={name} onChangeText={setName} />
-        <Field label="Note" value={note} onChangeText={setNote} placeholder="B2 near pillar 14" />
+        <Field label="Name" {...words.box("name")} maxLength={120} />
+        <Field label="Note" {...words.box("note")} maxLength={300} placeholder="B2 near pillar 14" hint={words.hint} />
         <Muted>Arrived means within</Muted>
-        <Row gap={6}>{RADII.map((r) => <Chip key={r} label={`${r} m`} selected={radius === r} onPress={() => setRadius(r)} />)}</Row>
+        <Row gap={6}>{RADII.map((r) => <Chip key={r} label={`${r} m`} selected={radius === r} onPress={() => void pickRadius(r)} />)}</Row>
         {items.length ? <Body>To do here: {items.slice(0, 5).map((i) => i.title).join(", ")}{items.length > 5 ? ` and ${items.length - 5} more` : ""}</Body> : null}
         <Row gap={8}>
-          <Button title="Save" disabled={!changed} busy={busy === "save"} onPress={() => void save()} style={{ flex: 1 }} />
           <Button kind="ghost" icon="trash" title="Remove" busy={busy === "remove"} onPress={() => void remove()} />
         </Row>
       </View>

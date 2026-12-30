@@ -20,6 +20,9 @@ export function notesFrom(d: Record<ProfileTopic, NoteDraft>): Omit<ProfileNote,
   }));
 }
 
+/** The server keeps this much of each answer. */
+const MAX_WORDS = 1500;
+
 /** Placeholders per pillar, so the questions read naturally. */
 const PROMPTS: Record<Pillar, { now: string; matters: string; know: string }> = {
   health: { now: "e.g. sleeping ~6h, gym twice a week, back pain on long days", matters: "e.g. energy for work and playing with the kids", know: "e.g. vegetarian, knee injury, the health app sends my score" },
@@ -30,7 +33,7 @@ const PROMPTS: Record<Pillar, { now: string; matters: string; know: string }> = 
 
 export function AboutFields({ value, onChange }: { value: NoteDraft; onChange: (v: NoteDraft) => void }) {
   return (
-    <Field label="About you" value={value.know} onChangeText={(know) => onChange({ ...value, know })} multiline
+    <Field label="About you" value={value.know} onChangeText={(know) => onChange({ ...value, know })} multiline maxLength={MAX_WORDS}
       style={{ minHeight: 120, textAlignVertical: "top" }}
       placeholder="Work, city, who you live with, your routine, what a good week looks like, anything Magnus should always keep in mind."
       hint="In your own words. Hindi or Hinglish is fine." />
@@ -39,7 +42,7 @@ export function AboutFields({ value, onChange }: { value: NoteDraft; onChange: (
 
 export function PillarFields({ pillar, value, onChange }: { pillar: Pillar; value: NoteDraft; onChange: (v: NoteDraft) => void }) {
   const p = PROMPTS[pillar];
-  const multi = { multiline: true, style: { minHeight: 64, textAlignVertical: "top" as const } };
+  const multi = { multiline: true, maxLength: MAX_WORDS, style: { minHeight: 64, textAlignVertical: "top" as const } };
   return (
     <View style={{ gap: 10 }}>
       <Field label={`Where you are with ${PILLAR_LABEL[pillar].toLowerCase()} right now`} value={value.now_text} placeholder={p.now} onChangeText={(now_text) => onChange({ ...value, now_text })} {...multi} />

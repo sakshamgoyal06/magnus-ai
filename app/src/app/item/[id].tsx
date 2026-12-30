@@ -2,6 +2,8 @@ import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
 import { Alert, Linking, Pressable, View } from "react-native";
 import { Icon, Tile } from "../../components/Icon";
+import { textLanded, saveText, withWaitingText } from "../../lib/sync";
+import { useAutosave } from "../../lib/useAutosave";
 import { GmailDraftButton } from "../../components/GmailDraftButton";
 import { ItemPhotosCard } from "../../components/ItemPhotos";
 import { MoveSheet } from "../../components/MoveSheet";
@@ -30,20 +32,32 @@ export default function ItemScreen() {
   useTopic("items");
   const [item, setItem] = useState<Item | null>(() => cachedItem(id));
   const [children, setChildren] = useState<Item[]>([]);
-  const [title, setTitle] = useState(item?.title ?? "");
-  const [notes, setNotes] = useState(item?.notes ?? "");
   const [sheet, setSheet] = useState<null | "pause" | "done" | "when" | "more" | "move">(null);
   const [repeat, setRepeatState] = useState<Repeat | null>(null);
 
+  // The name and Notes save themselves: there's nothing to tap, and going straight back keeps every word.
+  const path = `/v1/items/${id}`;
+  const words = useAutosave({ title: item?.title ?? "", notes: item?.notes ?? "" }, (p) => {
+    const patch: Partial<Pick<Item, "title" | "notes">> = {};
+    if (p.title?.trim()) patch.title = p.title.trim();
+    if (p.notes !== undefined) patch.notes = p.notes || null;
+    const cur = cachedItem(id) ?? item;
+    if (!cur || !Object.keys(patch).length) return;
+    const next = { ...cur, ...patch };
+    patchCachedItem(next); setItem(next);
+    return saveText(path, patch);
+  }, () => emit("today", "items"));
+
   const load = useCallback(async () => {
     try {
+      await textLanded(path).catch(() => {});
       const r = await api.item(id);
+      r.item = withWaitingText(path, r.item);
       patchCachedItem(r.item);
       setItem(r.item); setChildren(r.children);
-      setTitle(r.item.title); setNotes(r.item.notes ?? "");
       setRepeatState((await comebacksApi.repeat(id).catch(() => ({ repeat: null }))).repeat);
     } catch { const c = cachedItem(id); if (c) setItem(c); /* offline: cached copy */ }
-  }, [id]);
+  }, [id, path]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { const c = cachedItem(id); if (c) setItem(c); }, [id, sheet]);
 
@@ -56,14 +70,6 @@ export default function ItemScreen() {
   const when = whenLabel(item, new Date());
   const didToday = doneForToday(item, new Date());
 
-  async function saveText() {
-    const patch: Record<string, unknown> = {};
-    if (title.trim() && title.trim() !== item!.title) patch.title = title.trim();
-    if ((notes || null) !== (item!.notes || null)) patch.notes = notes || null;
-    if (!Object.keys(patch).length) return;
-    patchCachedItem({ ...item!, title: (patch.title as string) ?? item!.title, notes: notes || null });
-    await editItem(item!.id, patch);
-  }
   /** Show the change at once (the cache is patched before the server answers), so a slow reply doesn't invite a second tap. */
   async function act(fn: () => Promise<void>) {
     const sent = fn();
@@ -72,6 +78,7 @@ export default function ItemScreen() {
   }
 
   async function remove() {
+    await words.flush(); // Undo brings it back with the last words
     await api.deleteItem(item!.id).catch(() => {});
     removeCachedItem(item!.id);
     void cancelReminder(item!.id);
@@ -123,7 +130,7 @@ export default function ItemScreen() {
   return (
     <Screen header={<Header />}>
       <Row gap={12}><Tile name={itemIcon(item)} tone={tone} kind="solid" size={44} /><Label onPress={() => setSheet("move")}>{[listMeta?.label ?? TYPE_LABEL[item.type] ?? item.type.replace("_", " "), item.pillar ? PILLAR_LABEL[item.pillar] : null, item.status !== "active" ? item.status : null].filter(Boolean).join(" · ")}</Label></Row>
-      <Field value={title} onChangeText={setTitle} onBlur={() => void saveText()} multiline style={{ fontSize: 24, lineHeight: 32, fontFamily: font.heading, borderWidth: 0, paddingHorizontal: 0, backgroundColor: "transparent" }} />
+      <Field {...words.box("title")} maxLength={300} accessibilityLabel="Name" multiline style={{ fontSize: 24, lineHeight: 32, fontFamily: font.heading, borderWidth: 0, paddingHorizontal: 0, backgroundColor: "transparent" }} />
       {item.needs_sort || (item.confidence != null && item.confidence < 0.8 && item.routed_by !== "you") ? (
         <Card>
           <Muted>{item.needs_sort ? "Magnus wasn't sure where this goes." : `Magnus guessed ${listMeta?.label ?? TYPE_LABEL[item.type]}.`}</Muted>
@@ -194,7 +201,7 @@ export default function ItemScreen() {
 
       {item.list === "watch" || item.list === "songs" ? <YouTubeCard item={item} onChange={(i) => { patchCachedItem(i); setItem(i); emit("items"); }} /> : null}
 
-      <Field label="Notes" value={notes} onChangeText={setNotes} onBlur={() => void saveText()} placeholder="Anything to remember" multiline />
+      <Field label="Notes" {...words.box("notes")} placeholder="Anything to remember" hint={words.hint} multiline />
 
       {children.length ? (
         <Panel tone={tone} icon="list-checks" title={item.list === "poetry" ? "Lines and drafts" : "Inside"} right={String(children.length)}>

@@ -108,3 +108,9 @@ Widgets draw the same icon paths (`SvgWidget`) in the same font. The app icon is
 a one-colour version for Android's themed icons. Run `app/design/brand.mjs` after changing a mark or a dye.
 
 Fonts, the app icon, the splash and the widgets are built into the app, so changes to them show up only in a new APK.
+
+## Writing saves itself
+
+A box on something that already exists (Notes on an item, a person, a trip, a journal entry, what Magnus knows) never needs a tap to save. Use `useAutosave` with `saveText`: words are saved after a short pause, when the box is left, when the page closes and when the app goes to the background. They go into the phone's send queue first, so it works with no signal, and an older version can't land on top of a newer one. The box says "Saves as you write", then "Saved".
+
+A Save or Add button stays only where a half-typed value would do harm or nothing exists yet: money amounts, a payment's place, account name and time zone, renaming a thread, and forms that create something.

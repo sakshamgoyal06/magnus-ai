@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from "expo-router";
-import React, { useEffect, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, RefreshControl, View } from "react-native";
 import { Icon, type IconName } from "../../components/Icon";
 import { ItemRow } from "../../components/ItemRow";
@@ -11,7 +11,9 @@ import { birthdayLine, likesOf, tripWhen, type PlannedTrip } from "../../lib/lea
 import { ymd } from "../../lib/logic";
 import { pickDate } from "../../lib/pickTime";
 import { useCached } from "../../lib/hooks";
+import { saveText, withWaitingText } from "../../lib/sync";
 import { useTheme } from "../../lib/theme";
+import { useAutosave } from "../../lib/useAutosave";
 import { type Item, type Person, type PersonRole } from "../../lib/types";
 
 type Data = { person: Person; trips?: PlannedTrip[]; items: (Item & { role: PersonRole })[] };
@@ -23,32 +25,30 @@ const ROLE_ICON: Record<PersonRole, IconName> = { wants: "gift", for: "hand-hear
 export default function PersonScreen() {
   const t = useTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { data, loading, refresh } = useCached<Data>(`person.${id}`, () => api.person(id), ["items", "people"]);
-  const [form, setForm] = useState({ name: "", relation: "", aliases: "", notes: "" });
-  const [dirty, setDirty] = useState(false);
+  const { data, setData, loading, refresh } = useCached<Data>(`person.${id}`, () => api.person(id), ["items", "people"]);
   const [merging, setMerging] = useState(false);
   const [editing, setEditing] = useState(false);
   const [liking, setLiking] = useState<string | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const today = ymd(new Date());
   const others = useCached<{ people: Person[] }>("people", () => api.people(), ["people"]);
-  const p = data?.person;
-  useEffect(() => {
-    if (p && !dirty) setForm({ name: p.name, relation: p.relation ?? "", aliases: p.aliases.join(", "), notes: p.notes ?? "" });
-  }, [p, dirty]);
-  const set = (k: keyof typeof form) => (v: string) => { setForm({ ...form, [k]: v }); setDirty(true); };
+  const path = `/v1/people/${id}`;
+  const p = useMemo(() => (data?.person ? withWaitingText(path, data.person) : undefined), [data, path]);
+  // Everything in the form saves itself.
+  const form = useAutosave({ name: p?.name ?? "", relation: p?.relation ?? "", aliases: p?.aliases.join(", ") ?? "", notes: p?.notes ?? "" }, (w) => {
+    const patch: Partial<Pick<Person, "name" | "relation" | "aliases" | "notes">> = {};
+    if (w.name?.trim()) patch.name = w.name.trim();
+    if (w.relation !== undefined) patch.relation = w.relation.trim() || null;
+    if (w.aliases !== undefined) patch.aliases = w.aliases.split(",").map((a) => a.trim()).filter(Boolean);
+    if (w.notes !== undefined) patch.notes = w.notes.trim() || null;
+    if (!Object.keys(patch).length) return;
+    setData((d) => (d ? { ...d, person: { ...d.person, ...patch } } : d));
+    return saveText(path, patch);
+  }, () => emit("people"));
 
-  async function save() {
-    await api.updatePerson(id, {
-      name: form.name.trim(), relation: form.relation.trim() || null,
-      aliases: form.aliases.split(",").map((a) => a.trim()).filter(Boolean),
-      notes: form.notes.trim() || null,
-    });
-    setDirty(false); setEditing(false); emit("people"); void refresh();
-  }
   /** One thing changed on the page itself, without opening the form. */
   async function set1(b: Parameters<typeof api.updatePerson>[1]) {
-    try { await api.updatePerson(id, b); emit("people"); await refresh(); }
+    try { await form.flush(); await api.updatePerson(id, b); emit("people"); await refresh(); }
     catch (e) { Alert.alert("Couldn't save that", friendlyError(e)); }
   }
   const likes = likesOf(p?.tastes ?? null);
@@ -94,7 +94,7 @@ export default function PersonScreen() {
   function mergeInto(other: Person) {
     Alert.alert(`Same person as ${other.name}?`, `Everything linked to ${p?.name ?? "this person"} moves to ${other.name}, and "${p?.name ?? ""}" becomes one of their nicknames.`, [
       { text: "Cancel", style: "cancel" },
-      { text: "Merge", onPress: () => void api.mergePerson(id, other.id).then(() => { emit("people", "items"); router.replace({ pathname: "/person/[id]", params: { id: other.id } }); }) },
+      { text: "Merge", onPress: () => void form.flush().then(() => api.mergePerson(id, other.id)).then(() => { emit("people", "items"); router.replace({ pathname: "/person/[id]", params: { id: other.id } }); }) },
     ]);
   }
 
@@ -114,16 +114,15 @@ export default function PersonScreen() {
           <H1>{p?.name ?? "Person"}</H1>
           <Muted>{[p?.relation, p?.aliases.length ? `also ${p.aliases.join(", ")}` : null].filter(Boolean).join(" · ") || "Who are they to you? Tap Edit."}</Muted>
         </View>
-        <Button small kind="ghost" title={editing ? "Close" : "Edit"} onPress={() => setEditing(!editing)} />
+        <Button small kind="ghost" title={editing ? "Done" : "Edit"} onPress={() => setEditing(!editing)} />
       </Row>
       {editing ? (
       <Card>
-        <Field label="Name" value={form.name} onChangeText={set("name")} />
-        <Field label="Who they are to you" value={form.relation} onChangeText={set("relation")} placeholder="wife, brother, friend…" />
-        <Field label="Also called" value={form.aliases} onChangeText={set("aliases")} hint="Comma separated. Magnus matches any of these." />
-        <Field label="Notes" value={form.notes} onChangeText={set("notes")} multiline />
+        <Field label="Name" {...form.box("name")} maxLength={80} />
+        <Field label="Who they are to you" {...form.box("relation")} maxLength={60} placeholder="wife, brother, friend…" />
+        <Field label="Also called" {...form.box("aliases")} hint="Comma separated. Magnus matches any of these." />
+        <Field label="Notes" {...form.box("notes")} maxLength={2000} hint={form.hint} multiline />
         <Row gap={8} style={{ flexWrap: "wrap" }}>
-          <Button title="Save" disabled={!dirty || !form.name.trim()} onPress={() => void save()} />
           {p?.photo ? <Button kind="ghost" title="Remove photo" onPress={() => void photo(() => api.removePersonPhoto(id))} /> : null}
           <Button kind="ghost" title="Forget person" onPress={remove} />
         </Row>

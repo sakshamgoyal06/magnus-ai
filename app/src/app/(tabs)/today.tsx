@@ -288,6 +288,7 @@ export default function Today() {
                 ].sort((a, b) => a.at.localeCompare(b.at)).map((r) => r.row)}
               </View>
             )}</Few>
+            <NavRow icon="calendar-dots" tone="time" label="See the whole week" line="What keeps slipping and where your time went." onPress={() => router.navigate("/week")} />
           </>
         ) : <Few items={waiting} max={6}>{(i) => <ItemRow key={i.id} item={i} />}</Few>}
 
@@ -327,6 +328,7 @@ export default function Today() {
       {/* 5. Ways out. They live under You, Lists and the Journal too, so here they are only words and an icon. */}
       <Row gap={8} style={{ flexWrap: "wrap", justifyContent: "center", paddingVertical: 4 }}>
         <Chip icon="brain" label="On my mind" onPress={() => router.push("/mind")} />
+        <Chip icon="calendar-dots" label="Week" onPress={() => router.navigate("/week")} />
         <Chip icon="repeat" label="Routines" onPress={() => router.push("/routines")} />
         <Chip icon={data.mode ? MODE_ICON[data.mode.kind] : "suitcase-rolling"} label="Modes" onPress={() => router.push("/modes")} />
         <Chip icon="moon-stars" label="Close the day" onPress={() => router.push("/close-day")} />

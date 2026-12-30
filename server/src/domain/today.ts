@@ -16,6 +16,16 @@ export function dayModeFor(score: number): DayMode {
 /** The three-tap fallback when no score came in. */
 export const TAP_SCORES = { good: 80, okay: 62, low: 40 } as const;
 
+/** Take back scores the health app gave for these days (its plan was paused). A score they tapped themselves stays. */
+export async function clearHealthScores(db: Db, days: string[]) {
+  if (!days.length) return;
+  await db.query(
+    `update day_log set health_score = null, score_source = null, day_mode = null, updated_at = now()
+     where day = any($1::date[]) and score_source = 'health_app'`,
+    [days],
+  );
+}
+
 export async function setHealthScore(db: Db, day: string, score: number, source: "tap" | "health_app") {
   const mode = dayModeFor(score);
   const [row] = await db.query(

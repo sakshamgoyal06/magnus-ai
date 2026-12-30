@@ -3,7 +3,7 @@ import React, { useEffect, useState } from "react";
 import { RefreshControl, View } from "react-native";
 import { Icon } from "../../components/Icon";
 import { ItemRow } from "../../components/ItemRow";
-import { Body, Button, Few, H1, Mono, Muted, Panel, PillarMark, ProgressBar, Row, Screen } from "../../components/ui";
+import { Body, Button, Few, H1, IconButton, Mono, Muted, Panel, PillarMark, ProgressBar, Row, Screen } from "../../components/ui";
 import { ProfileButton } from "../../components/ProfileButton";
 import { markDone } from "../../lib/actions";
 import { api } from "../../lib/api";
@@ -35,7 +35,10 @@ export default function Week() {
   return (
     <Screen inTabs refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}>
       <Row style={{ justifyContent: "space-between", marginTop: 8 }}>
-        <H1>Week</H1>
+        <Row gap={4} style={{ flex: 1 }}>
+          <IconButton icon="arrow-left" label="Back to Today" onPress={() => router.navigate("/today")} />
+          <H1>Week</H1>
+        </Row>
         <Row gap={12}><Button small kind="secondary" title="Goals" onPress={() => router.push("/goals")} /><ProfileButton /></Row>
       </Row>
       {offline ? <Muted>Offline · showing saved copy</Muted> : null}
@@ -80,6 +83,13 @@ export default function Week() {
         </Panel>
       ) : null}
 
+      {/* Moved to another day three times or more: worth deciding, not moving again. */}
+      {data?.moved?.length ? (
+        <Panel icon="arrow-clockwise" title="Keeps slipping" line="Open one to do it, make it smaller, or let it go.">
+          <Few items={data.moved} max={4}>{(i) => <ItemRow key={i.id} item={i} onCheck={() => void markDone(i)} right={<Muted>{`Moved ${i.moved_count} times`}</Muted>} />}</Few>
+        </Panel>
+      ) : null}
+
         <Panel icon="chart-bar" title="Last 7 days" line={`${data?.done.length ?? 0} things done`}>
           {PILLARS.map((p) => (
             <View key={p} style={{ gap: 4 }}>
@@ -88,7 +98,7 @@ export default function Week() {
             </View>
           ))}
         </Panel>
-      <Button title="Sunday review" kind="secondary" onPress={() => router.push("/review")} />
+      <Button title="Sunday sweep" icon="broom" kind="secondary" onPress={() => router.push("/sweep")} />
     </Screen>
   );
 }

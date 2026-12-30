@@ -1,3 +1,4 @@
+import { AHEAD_DAYS, calendarToSend } from "./calendarAhead";
 import type { LearnCard, PlannedTrip } from "./learn";
 import { fetch as streamingFetch } from "expo/fetch";
 import * as Network from "expo-network";
@@ -233,8 +234,8 @@ async function captureStream(
   touch();
   try {
     let res: Awaited<ReturnType<typeof streamingFetch>>;
-    // Today's phone calendar, so a task-dump plan can fit around it. Never blocks sending.
-    const calendar = await todaysCalendar();
+    // The phone's calendar, so a day plan fits around it and "am I free on Thursday?" has an answer. Never blocks sending.
+    const { calendar, ahead } = await phoneCalendar();
     // Where the phone is (last known, no wait), so "this is where I parked" can pin it. Kept only for a pin.
     const here = await hereNow();
     try {
@@ -242,7 +243,7 @@ async function captureStream(
         method: "POST",
         signal: ctrl.signal,
         headers: { authorization: `Bearer ${c.token}`, "content-type": "application/json", accept: "text/event-stream", ...FEATURES },
-        body: JSON.stringify({ clientId: u.clientId, kind: u.kind, text: u.text, capturedAt: u.capturedAt, ...(calendar.length ? { calendar } : {}), ...(here ? { here } : {}) }),
+        body: JSON.stringify({ clientId: u.clientId, kind: u.kind, text: u.text, capturedAt: u.capturedAt, ...(calendar.length ? { calendar } : {}), ...(ahead ? { calendarAhead: ahead } : {}), ...(here ? { here } : {}) }),
       });
     } catch (e) {
       if (on.signal.aborted) throw new StoppedError();
@@ -318,6 +319,8 @@ export const api = {
     ];
     const here = u.kind === "text" || u.kind === "voice" ? await hereNow() : null;
     if (here) parts.push({ name: "here", value: JSON.stringify(here) });
+    const { ahead } = u.kind !== "share" && !u.bedtime ? await phoneCalendar() : { ahead: null };
+    if (ahead) parts.push({ name: "calendarAhead", value: JSON.stringify(ahead) });
     if (u.audioUri) parts.push({ name: "audio", filename: "voice.m4a", type: "audio/mp4", bytes: await readFile(u.audioUri, "voice recording") });
     for (const [i, uri] of (u.imageUris ?? []).entries()) {
       parts.push({ name: "images", filename: `photo-${i}.jpg`, type: "image/jpeg", bytes: await readFile(uri, "photo") });
@@ -461,13 +464,16 @@ export interface HistoryRow {
   feedback?: "up" | "down" | null;
 }
 
-/** Today's events from the phone's calendar for the chat, or none if calendar access is off or fails. */
-async function todaysCalendar(): Promise<{ title: string; start: string; end: string; allDay: boolean }[]> {
+/** The phone's calendar for the chat: today, and the coming two weeks. Nothing if access is off, slow or fails. */
+async function phoneCalendar(): Promise<ReturnType<typeof calendarToSend>> {
+  const now = new Date();
   try {
-    const { todaysEvents } = await import("./calendar");
-    const events = await Promise.race([todaysEvents(), new Promise<never[]>((r) => setTimeout(() => r([]), 1500))]);
-    return events.slice(0, 40).map((e) => ({ title: e.title.slice(0, 200), start: e.start.toISOString(), end: e.end.toISOString(), allDay: !!e.allDay }));
+    const { readEvents } = await import("./calendar");
+    const start = new Date(now); start.setHours(0, 0, 0, 0);
+    const end = new Date(start); end.setDate(end.getDate() + AHEAD_DAYS);
+    const events = await Promise.race([readEvents(start, end), new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
+    return calendarToSend(events, now);
   } catch {
-    return [];
+    return calendarToSend(null, now);
   }
 }

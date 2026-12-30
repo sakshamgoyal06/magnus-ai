@@ -29,6 +29,7 @@ import type { PhotoStore } from "./boardPhotos.js";
 import { matchPeople, peopleFor, tagPerson, untagPerson, type ItemPerson, type Person, type PersonRole } from "./people.js";
 import { likesAsk, personToAsk, removeLike, type LearnCard } from "./learn.js";
 import { deleteTrip, describeTrips, hangOnTrip, learnReady, liveTrips, noteTrip, restoreTrip, tripIn, tripViews, type Trip } from "./trips.js";
+import { describeAhead, type CalendarAhead } from "./phoneCalendar.js";
 import { deletePlace, describePlaces, listPlaces, restorePlace, savePlace, type LatLng, type Place, type PlaceFinder, type PlaceHit } from "./places.js";
 
 export interface CaptureInput {
@@ -44,6 +45,8 @@ export interface CaptureInput {
   capturedAt?: string | null;
   /** Today's events from the phone's calendar, sent by the chat so a task-dump plan can fit around them. */
   calendar?: { title: string; start: string; end?: string | null; allDay?: boolean | null }[] | null;
+  /** The phone's calendar from today on, so "am I free on Thursday?" gets a real answer. Never stored. */
+  calendarAhead?: CalendarAhead | null;
   /**
    * Where the phone was when this was sent (its last known position, never a fresh fix). Used only to pin a
    * spot ("this is where I parked") and to search near them; it is never stored otherwise.
@@ -313,7 +316,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       poemSeeds: seeds.map((s) => s.title),
       mood,
       via: input.kind,
-      context,
+      context: input.calendarAhead ? { ...context, phone: describeAhead(input.calendarAhead, today, deps.timeZone) } : context,
       money,
       organize,
       recall,

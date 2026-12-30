@@ -1,5 +1,5 @@
 import type { Db } from "../db/db.js";
-import { setHealthScore } from "./today.js";
+import { clearHealthScores, setHealthScore } from "./today.js";
 
 /**
  * The health app link. Magnus Health (a separate app) serves a read-only 7-day summary at
@@ -79,6 +79,23 @@ export async function fetchHealthSummary(cfg: HealthLinkConfig, fetchFn: FetchFn
 }
 
 /**
+ * While the plan is paused the health app still sends a score, and it is 0. That means "not scored",
+ * not "a bad day": read as 0 it made LifeOS plan low-energy days for as long as the pause lasted. So a
+ * paused day has no score anywhere in LifeOS. Its steps, sleep and training stay.
+ */
+export function withoutPausedScores(s: HealthSummary): HealthSummary {
+  const paused = new Set(pausedDays(s));
+  if (!paused.size) return s;
+  return {
+    ...s,
+    status: s.status && paused.has(s.today) ? { ...s.status, score: undefined, onTrack: undefined } : s.status,
+    days: s.days?.map((d) => (paused.has(d.date) ? { ...d, score: null, onTrack: false } : d)),
+  };
+}
+
+const pausedDays = (s: HealthSummary): string[] => (s.days ?? []).filter((d) => d.flag === "paused").map((d) => d.date);
+
+/**
  * The kept copy, or null. Checks the table exists first: a request runs in one transaction, and a
  * failed select (health_link.sql not run yet) would abort the whole chat reply.
  */
@@ -88,7 +105,7 @@ export async function readHealthSummary(db: Db): Promise<{ summary: HealthSummar
   const [row] = await db.query<{ summary: HealthSummary | null; fetched_at: string | null; error: string | null }>(
     `select summary, fetched_at::text, error from health_summaries`,
   );
-  return row ? { summary: row.summary, fetchedAt: row.fetched_at, error: row.error } : null;
+  return row ? { summary: row.summary && withoutPausedScores(row.summary), fetchedAt: row.fetched_at, error: row.error } : null;
 }
 
 /**
@@ -138,7 +155,9 @@ export async function syncHealth(db: Db, cfg: HealthLinkConfig, today: string, f
     // JSON text, like every jsonb parameter (db.ts).
     [JSON.stringify(summary)],
   );
-  const score = summary.status?.score;
+  // A score saved before the pause was noticed goes too, so the day stops counting as a low one.
+  await clearHealthScores(db, pausedDays(summary));
+  const score = withoutPausedScores(summary).status?.score;
   if (summary.today === today && typeof score === "number" && Number.isFinite(score)) {
     await setHealthScore(db, today, Math.max(0, Math.min(100, Math.round(score))), "health_app");
   }
@@ -155,7 +174,7 @@ function hm(minutes: number): string {
 function dayLine(d: HealthDay, isToday: boolean): string {
   const parts: string[] = [];
   const r = d.readings ?? {};
-  if (d.score != null) parts.push(`score ${d.score}${d.onTrack ? " (on track)" : ""}`);
+  if (d.score != null && d.flag !== "paused") parts.push(`score ${d.score}${d.onTrack ? " (on track)" : ""}`);
   if (r.steps) parts.push(`${r.steps.toLocaleString("en-IN")} steps`);
   if (r.sleepMinutes) parts.push(`slept ${hm(r.sleepMinutes)}`);
   if (r.restingHr) parts.push(`resting HR ${r.restingHr}`);
@@ -185,11 +204,13 @@ export function describeHealth(s: HealthSummary | null, fetchedAt: string | null
   const age = fetchedAt ? now.getTime() - Date.parse(fetchedAt) : Infinity;
   out.push(`From their Magnus Health app (read-only${age > STALE_MS ? `, last synced ${fetchedAt?.slice(0, 16).replace("T", " ")} UTC, may be out of date` : ""}). Use it when they ask about health, training or food, or to plan their day; don't recite it unprompted. Never give diet, training or medical advice; that's the health app's coach.`);
   const st = s.status ?? {};
+  const paused = s.days?.some((d) => d.date === s.today && d.flag === "paused") ?? false;
   const head: string[] = [];
-  if (typeof st.score === "number") head.push(`today's health score ${st.score}/100${st.onTrack ? ", on track" : ""}`);
+  if (paused) head.push("their health plan is paused, so there is no score today (not a low one)");
+  else if (typeof st.score === "number") head.push(`today's health score ${st.score}/100${st.onTrack ? ", on track" : ""}`);
   if (st.isTrainingDay != null) head.push(st.isTrainingDay ? "a training day" : "a rest day");
   if (st.week?.onTrackDays != null) head.push(`${st.week.onTrackDays} of ${st.week.goal ?? 7} on-track days this week${st.week.mostMissed ? ` (most missed: ${st.week.mostMissed})` : ""}`);
-  if (st.logging?.daysSinceLog) head.push(`no food logged for ${st.logging.daysSinceLog} day${st.logging.daysSinceLog === 1 ? "" : "s"} (last ${st.logging.lastLogDate})`);
+  if (st.logging?.daysSinceLog && !paused) head.push(`no food logged for ${st.logging.daysSinceLog} day${st.logging.daysSinceLog === 1 ? "" : "s"} (last ${st.logging.lastLogDate})`);
   if (head.length) out.push(`Status: ${head.join("; ")}.`);
   const t = s.targets;
   if (t) {

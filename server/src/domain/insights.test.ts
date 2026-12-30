@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ScopedDb } from "../db/db.js";
 import { createTestDb } from "../db/testDb.js";
 import { monthInsights } from "./insights.js";
+import { editSpend } from "./spends.js";
 
 let db: ScopedDb;
 beforeEach(async () => { db = await createTestDb(); });
@@ -30,5 +31,20 @@ describe("month insights", () => {
     expect(Object.values(i.flags).sort()).toEqual(["8× your usual eating out", "big"]);
     expect(i.unknown).toEqual({ count: 1, amount: 700 });
     expect(i.moved).toBe(20000);
+  });
+
+  it("a big spend stops standing out once the person has explained it, not when Claude has", async () => {
+    await spend(40000, "Landlord", "other", "2026-12-05T08:00:00Z");
+    await spend(20000, "Acme", "other", "2026-12-06T08:00:00Z");
+    const ids = Object.fromEntries((await db.query<{ id: string; merchant: string }>(`select id, merchant from spends`)).map((r) => [r.merchant, r.id]));
+    const flags = async () => Object.keys((await monthInsights(db, "2026-12", "Asia/Kolkata")).flags).sort();
+    expect(await flags()).toEqual(Object.values(ids).sort());
+    await editSpend(db, ids.Acme, { category: "shopping" });
+    await db.query(`update spends set reason = 'Looks like a shop', reason_by = 'magnus' where id = $1`, [ids.Acme]);
+    await editSpend(db, ids.Landlord, { category: "rent", reason: "Rent" });
+    expect(await flags()).toEqual([ids.Acme]);
+    await editSpend(db, ids.Acme, { reason: "New chair" });
+    expect(await flags()).toEqual([]);
+    expect((await monthInsights(db, "2026-12", "Asia/Kolkata")).top[0].amount).toBe(40000);
   });
 });

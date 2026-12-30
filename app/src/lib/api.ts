@@ -1,3 +1,4 @@
+import type { LearnCard, PlannedTrip } from "./learn";
 import { fetch as streamingFetch } from "expo/fetch";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
@@ -81,7 +82,7 @@ export function setConnection(c: Connection | null) { conn = c; }
 export function getConnection() { return conn; }
 
 /** Tells the server what this app can show: own lists, people and the new kinds (older apps get starter lists only). */
-const FEATURES = { "x-lifeos-features": "organize journal places routines counts" } as const;
+const FEATURES = { "x-lifeos-features": "organize journal places routines counts learn" } as const;
 
 /** Called when the server says this session is no longer valid (401). The root layout sends the user to sign-in. */
 let unauthorized: (() => void) | null = null;
@@ -425,12 +426,24 @@ export const api = {
   setItemPerson: (id: string, b: { personId?: string; name?: string; role: PersonRole; remove?: boolean }) =>
     request<{ people: ItemPerson[] }>(`/v1/items/${id}/people`, { method: "POST", json: b }),
   people: () => request<{ people: Person[] }>("/v1/people"),
-  person: (id: string) => request<{ person: Person; items: (Item & { role: PersonRole })[] }>(`/v1/people/${id}`),
+  person: (id: string) => request<{ person: Person; items: (Item & { role: PersonRole })[]; trips?: PlannedTrip[] }>(`/v1/people/${id}`),
   createPerson: (b: { name: string; aliases?: string[]; relation?: string | null; tastes?: string | null; birthday?: string | null; notes?: string | null }) =>
     request<Person>("/v1/people", { method: "POST", json: b }),
   updatePerson: (id: string, b: { name?: string; aliases?: string[]; relation?: string | null; tastes?: string | null; birthday?: string | null; notes?: string | null }) =>
     request<Person>(`/v1/people/${id}`, { method: "PATCH", json: b }),
   mergePerson: (id: string, into: string) => request<Person>(`/v1/people/${id}/merge`, { method: "POST", json: { into } }),
+  async setPersonPhoto(id: string, uri: string) {
+    return upload<Person>(`/v1/people/${id}/photo`, [{ name: "image", filename: "photo.jpg", type: "image/jpeg", bytes: await readFile(uri, "photo") }], 90_000);
+  },
+  removePersonPhoto: (id: string) => request<Person>(`/v1/people/${id}/photo`, { method: "DELETE" }),
+  // Trips still to come, and yes or no to something Magnus wondered about a person.
+  trips: () => request<{ trips: PlannedTrip[] }>("/v1/trips"),
+  plannedTrip: (id: string) => request<PlannedTrip>(`/v1/trips/${id}`),
+  updateTrip: (id: string, b: { place?: string; startsOn?: string | null; endsOn?: string | null; people?: string[]; addPerson?: string; note?: string | null }) =>
+    request<PlannedTrip>(`/v1/trips/${id}`, { method: "PATCH", json: b }),
+  deleteTrip: (id: string) => request<{ ok: boolean }>(`/v1/trips/${id}`, { method: "DELETE" }),
+  answerLike: (captureId: string, b: { personId: string; text: string; answer: "yes" | "no" | null }) =>
+    request<{ card: LearnCard }>(`/v1/captures/${captureId}/likes`, { method: "POST", json: b }),
   deletePerson: (id: string) => request<{ ok: boolean }>(`/v1/people/${id}`, { method: "DELETE" }),
   search: (q: string) => request<{ items: Item[] }>(`/v1/search?q=${encodeURIComponent(q)}`),
   // Weekly close: Ask (search over everything), On my mind, the Sunday sweep.

@@ -34,7 +34,7 @@ export function OffYourMind({ clientId }: { clientId: string }) {
       {waiting ? <Muted>{waiting}</Muted> : answer?.undone ? <Muted>Undone. Your words are still in Chat.</Muted> : (
         <>
           {answer?.reply ? <Body>{answer.reply}</Body> : null}
-          {cards.map((c, i) => {
+          {cards.filter((c) => c.kind !== "learn").map((c, i) => {
             const item = "item" in c ? c.item : null;
             if (!item) return <Row key={i} gap={12} style={{ minHeight: 44 }}><Icon name="check" size={18} /><Body style={{ flex: 1 }}>{headline(c)}</Body></Row>;
             return (

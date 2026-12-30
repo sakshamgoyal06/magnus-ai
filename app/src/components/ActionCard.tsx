@@ -20,6 +20,7 @@ import { CountedCard } from "./Counted";
 import { Icon, Tile, type IconName } from "./Icon";
 import { itemIcon } from "./ItemRow";
 import { PhotoStrip } from "./ItemPhotos";
+import { LearnCardBody } from "./LearnCard";
 import { Muted, Pill, Row } from "./ui";
 import { PlaceCardBody, placeHeadline } from "./PlaceCards";
 
@@ -48,12 +49,17 @@ export function headline(c: Card): string {
     case "journal": return "Kept in your journal";
     case "routine": return { created: c.routine.kind === "block" ? "Blocked in your week" : "In your week", updated: "Routine changed", stopped: "Routine stopped" }[c.action];
     case "spend": return SPEND_HEADLINE[c.outcome];
+    case "learn": return "Tell me a bit more";
     case "place": case "place_pin": case "place_choices": return placeHeadline(c);
   }
 }
 
 /** A card for each change Magnus made. Edit opens the item; Undo reverses the whole capture. */
-export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () => Promise<void>; undone?: boolean }) {
+export function ActionCard({ card, onUndo, undone, captureId, onCard }: {
+  card: Card; onUndo?: () => Promise<void>; undone?: boolean; captureId?: string | null;
+  /** The card changed after it was sent (a yes or no): keep it that way on the phone. */
+  onCard?: (c: Card) => void;
+}) {
   const t = useTheme();
   const [busy, setBusy] = useState(false);
   const [answered, setAnswered] = useState(false);
@@ -124,6 +130,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
               <Muted>{describe(card.routine)}</Muted>
             </>
           ) : null}
+          {card.kind === "learn" ? <Muted>Only if you like. It helps me plan.</Muted> : null}
           {card.kind === "person" ? (
             <>
               <Text style={{ fontFamily: font.bodySemi, fontSize: 17, lineHeight: 23, color: t.ink }}>{card.person.name}</Text>
@@ -132,6 +139,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
           ) : null}
         </View>
       </Row>
+      {card.kind === "learn" && !undone ? <LearnCardBody card={card} captureId={captureId ?? null} onCard={onCard} /> : null}
       {card.kind === "journal" ? <Muted numberOfLines={3} style={{ textDecorationLine: undone ? "line-through" : "none" }}>“{card.text}”</Muted> : null}
       {card.kind === "journal" && card.entryId && card.counted?.length && !undone ? <CountedCard entryId={card.entryId} counted={card.counted} /> : null}
       {card.kind === "place" || card.kind === "place_pin" || card.kind === "place_choices" ? <PlaceCardBody card={card} undone={!!undone} /> : null}
@@ -173,6 +181,7 @@ export function ActionCard({ card, onUndo, undone }: { card: Card; onUndo?: () =
 function cardIcon(c: Card, item: Item | null): IconName {
   if (item) return itemIcon(item);
   if (c.kind === "spend") return CATEGORY_META[c.spend.category]?.icon ?? "tag";
+  if (c.kind === "learn") return "chat-circle";
   if (c.kind === "mode") return MODE_ICON[c.mode.kind] ?? "cloud-rain";
   if (c.kind === "journal") return "notebook";
   if (c.kind === "routine") return c.routine.kind === "block" ? "briefcase" : "repeat";

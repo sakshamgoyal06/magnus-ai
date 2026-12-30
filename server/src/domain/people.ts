@@ -1,4 +1,5 @@
 import type { Db } from "../db/db.js";
+import { learnReady } from "./trips.js";
 import type { Item } from "./types.js";
 
 export const PERSON_ROLES = ["with", "for", "about", "owed_by", "seen", "wants"] as const;
@@ -12,6 +13,10 @@ export interface Person {
   birthday: string | null;
   notes: string | null;
   tastes: string | null;
+  /** Storage path of their photo. Missing until learn.sql has been run. */
+  photo?: string | null;
+  /** A signed link to it, added when the app is answered. Never stored. */
+  photo_link?: string;
   deleted_at: string | null;
   created_at: string;
   updated_at: string;
@@ -99,6 +104,7 @@ export async function mergePeople(db: Db, fromId: string, intoId: string): Promi
     );
     await tx.query(`delete from item_people where person_id = $1`, [from.id]);
     await tx.query(`update people set deleted_at = now(), updated_at = now() where id = $1`, [from.id]);
+    if (await learnReady(tx)) await tx.query(`update trips set people = array(select distinct unnest(array_replace(people, $1::uuid, $2::uuid))) where $1::uuid = any(people)`, [from.id, into.id]);
     const merged = await updatePerson(tx, into.id, {
       aliases: [...into.aliases, from.name, ...from.aliases],
       relation: into.relation ?? from.relation,
@@ -106,6 +112,10 @@ export async function mergePeople(db: Db, fromId: string, intoId: string): Promi
       notes: [into.notes, from.notes].filter(Boolean).join("\n") || null,
       tastes: [into.tastes, from.tastes].filter(Boolean).join("; ") || null,
     });
+    if (from.photo && !into.photo) {
+      const [withPhoto] = await tx.query<Person>(`update people set photo = $2 where id = $1 returning *`, [into.id, from.photo]);
+      return withPhoto ?? merged;
+    }
     return merged;
   });
 }

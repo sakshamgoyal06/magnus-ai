@@ -18,6 +18,7 @@
  *    "related": [{"id": "...", "type": "list_item", "list": "watch", "status": "active", "title": "Panchayat", "text": null, "people": []}],
  *    "open": [{"id": "...", "type": "todo", "list": null, "status": "active", "title": "Book Roxie for dinner"}]}
  * kind is an item type, or one of: spend, update, move, tag, person, journal, talk (nothing filed, only a reply).
+ * With "trips": [] on a case, also: trip (note_trip) and hint (guess_likes).
  * list is optional; when given it must match too. when: true means it must come with a date or time.
  * open is the open items list the router sees (for "done", "paid", updates).
  *
@@ -44,6 +45,8 @@ interface Case {
   related?: OrganizeContext["related"];
   open?: BrainInput["openItems"];
   via?: "text" | "voice";
+  /** The trips Magnus knows ([] for none). Left out: the app that doesn't ask for more. */
+  trips?: string[];
 }
 
 /** What one action amounts to, in the same words as the expectations. */
@@ -63,6 +66,8 @@ export function actionKind(a: BrainAction): { kind: string; list: string | null;
     case "find_place": return { kind: "find_place", list: null };
     case "pin_place": return { kind: "pin", list: null };
     case "set_routine": return { kind: "routine", list: null, when: true };
+    case "note_trip": return { kind: "trip", list: null, when: !!(a.input.starts_on || a.input.month) };
+    case "guess_likes": return { kind: "hint", list: null };
   }
 }
 
@@ -111,6 +116,7 @@ async function main() {
       now: "Thursday 10 December 2026, 6:00 PM", today: "2026-12-10", timeZone: "Asia/Kolkata",
       activeMode: null, openItems: c.open ?? [], poemSeeds: [], via: c.via ?? "text",
       organize: { lists: [...starters, ...(c.lists ?? [])], canCreateLists: true, people: c.people ?? [], lessons: [], related: c.related ?? [] },
+      learn: c.trips ? { trips: c.trips } : null,
     };
     const out = await brain.process(input);
     const did = out.actions.map(actionKind);

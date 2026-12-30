@@ -45,6 +45,9 @@ import {
 import { actOnPick, forgetWhatNow, notePomodoro, runWhatNow, whatNowProfile, type WhatNowWriter } from "./domain/pickNow.js";
 import { youtubeRoutes } from "./routes/youtube.js";
 import { decideCandidate, journalCandidates, lessonFromEdit } from "./domain/organize.js";
+import { learnRoutes } from "./routes/learn.js";
+import { learnReady } from "./domain/trips.js";
+import { removeAllPeoplePhotos } from "./domain/peoplePhotos.js";
 import { organizeRoutes } from "./routes/organize.js";
 import { boardRoutes } from "./routes/board.js";
 import { rhythmRoutes } from "./routes/rhythm.js";
@@ -190,6 +193,8 @@ export function createApp(deps: AppDeps) {
   const countsOn = (req: Request) => /\bcounts\b/.test(req.get("x-lifeos-features") ?? "");
   /** Newer apps send x-lifeos-features: routines and show routine cards; older ones get the routine's item as a normal card. */
   const routineCardOn = (req: Request) => /\broutines\b/.test(req.get("x-lifeos-features") ?? "");
+  /** Newer apps send x-lifeos-features: learn and show the card that asks for a bit more; older ones get no trips or questions. */
+  const learnOn = (req: Request) => /\blearn\b/.test(req.get("x-lifeos-features") ?? "");
   /** Apps with maps send x-lifeos-features: places and show pin and "Is it this one?" cards; older ones get neither. */
   const placesOn = (req: Request) => /\bplaces\b/.test(req.get("x-lifeos-features") ?? "");
   /** Map calls aren't AI: only the per-person daily caps apply, not the AI budget. */
@@ -365,7 +370,7 @@ export function createApp(deps: AppDeps) {
     const audio = files.audio?.[0];
     const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
     const result = await processCapture(
-      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), photos: { store: deps.photos ?? null, userId: me().id } },
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req), photos: { store: deps.photos ?? null, userId: me().id } },
       {
         ...body, bedtime: !!body.bedtime,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
@@ -430,7 +435,7 @@ export function createApp(deps: AppDeps) {
     try {
       res.write(sse("start", {}));
       const result = await processCapture(
-        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req) },
+        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req) },
         { ...body, audio: null, images: [] },
         {
           signal: stop.signal,
@@ -995,7 +1000,8 @@ export function createApp(deps: AppDeps) {
   }));
 
   youtubeRoutes(r, h, { db, google, googleFor: () => googleFor(db), today, now, tz });
-  organizeRoutes(r, h, { db, today });
+  organizeRoutes(r, h, { db, today, photos: deps.photos ?? null });
+  learnRoutes(r, h, { db, photos: deps.photos ?? null, userId: () => me().id, today, tz });
   comebackRoutes(r, h, { db, today, tz, now });
   rhythmRoutes(r, h, { db, tz, now });
   placeRoutes(r, h, { db, finder: deps.maps ?? null, today, tz, now, limit: mapLimit });
@@ -1253,6 +1259,7 @@ export function createApp(deps: AppDeps) {
     ];
     const out: Record<string, unknown> = { exportedAt: new Date().toISOString(), user: await meJson() };
     if (await pathsReady(db)) tables.push("goal_paths", "path_log");
+    if (await learnReady(db)) tables.push("trips");
     for (const t of tables) out[t] = await db.query(`select * from ${t} order by 1`);
     res.setHeader("content-disposition", `attachment; filename="lifeos-export-${today()}.json"`);
     res.json(out);
@@ -1264,6 +1271,7 @@ export function createApp(deps: AppDeps) {
     await googleFor(db)?.disconnect().catch(() => {});
     await removeAllPictures(db, deps.photos ?? null).catch((e) => console.error("board pictures not removed", e));
     await removeAllItemPhotos(db, deps.photos ?? null).catch((e) => console.error("item photos not removed", e));
+    await removeAllPeoplePhotos(db, deps.photos ?? null).catch((e) => console.error("people photos not removed", e));
     forgetUser(u.id);
     await sys((d) => deleteAccount(d, u.id));
     res.json({ ok: true });

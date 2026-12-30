@@ -51,6 +51,8 @@ export interface ListSummary extends List { want: number; doing: number; done_th
 export type PersonRole = "with" | "for" | "about" | "owed_by" | "seen" | "wants";
 export interface Person {
   id: string; name: string; aliases: string[]; relation: string | null; birthday: string | null; notes: string | null; tastes: string | null;
+  /** Where their photo is kept, and a link to it that runs out. */
+  photo?: string | null; photo_link?: string;
   created_at: string; updated_at: string;
 }
 export interface ItemPerson { item_id: string; person_id: string; role: PersonRole; name: string }
@@ -84,6 +86,8 @@ export type Card =
   | { kind: "place"; place: Place; created: boolean; item?: Item }
   /** "Pin this" when the phone didn't send where it is: tap Pin where I am. */
   | { kind: "place_pin"; name: string; note: string | null; itemId: string | null }
+  /** What else a message told Magnus, and the few things he'd like to know. */
+  | import("./learn").LearnCard
   /** Map matches to pick from. Nothing is saved until one is tapped. */
   | { kind: "place_choices"; query: string; near: string | null; choices: PlaceHit[]; itemId: string | null; itemTitle: string | null; error?: string | null };
 

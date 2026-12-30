@@ -4,6 +4,7 @@ import {
   ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
   type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle,
 } from "react-native";
+import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { font, radius, tabular, tint, useTheme, type Pillar, type Tone } from "../lib/theme";
 import { Icon, Tile, type IconName } from "./Icon";
@@ -110,6 +111,14 @@ export function Initial({ name, size = 40 }: { name: string; size?: number }) {
       <Text style={{ fontFamily: font.bodySemi, fontSize: size * 0.42, color: t.ink }}>{Array.from(name.trim())[0]?.toUpperCase() ?? "?"}</Text>
     </View>
   );
+}
+/** Someone's photo, or their first letter until there is one. */
+export function Avatar({ person, size = 40 }: { person: { name: string; photo?: string | null; photo_link?: string }; size?: number }) {
+  const t = useTheme();
+  if (!person.photo) return <Initial name={person.name} size={size} />;
+  // The link changes, the photo doesn't: with the path as the key, a photo seen once shows offline too.
+  return <Image source={{ uri: person.photo_link ?? "", cacheKey: person.photo }} accessibilityLabel={person.name} contentFit="cover"
+    style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: t.sunk }} />;
 }
 /** Times, counts and money: digits that line up. */
 export function Mono({ color, style, ...p }: TP) {

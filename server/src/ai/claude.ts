@@ -124,6 +124,7 @@ const SAVE_ITEM = {
       }),
       bring_up: nullable({ ...str, description: "Only for \"next time I see / talk to / meet <person>\" (\"agli baar Maa se baat ho\"): that person's name. The thing then comes back whenever they do; leave remind_at null." }),
       place_id: nullable({ ...str, description: "Only when Saved places are listed: the id of the saved place this happens at (\"buy atta at DMart\" when DMart is saved). Never invent ids." }),
+      on_trip: { type: "boolean", description: "Only with a trip: true when it can only be done once they're there (\"look for blue pottery in Jaipur\"). False for what comes before (flights, packing, leave)." },
     },
   },
 } as const;
@@ -286,7 +287,7 @@ const REMEMBER_PERSON = {
       aliases: nullable({ type: "array", items: str, description: "Other words they use for this person: 'wife', 'maa', a nickname." }),
       relation: nullable({ ...str, description: "wife, mother, friend, colleague..." }),
       birthday: nullable(date),
-      tastes: nullable({ ...str, description: "What they like and don't, in a few words, for picks for both of you." }),
+      tastes: nullable({ ...str, description: "What they like and don't, in a few words. This replaces what's stored, so repeat the tastes already known (in People) and add the new one, separated by semicolons." }),
     },
   },
 } as const;
@@ -363,6 +364,56 @@ export function describePlacesBlock(p: NonNullable<BrainInput["places"]>): strin
       : "- Map search is not set up yet: if they ask where a place is, say you can't look places up yet; they can pin a place by standing there.",
   ];
   return out.join("\n");
+}
+
+const NOTE_TRIP = {
+  name: "note_trip",
+  description:
+    "Keep a trip they say they're going on, even in passing: \"when I go to Jaipur in February, remind me to...\", \"we're off to Goa from the 12th to the 15th with Aman\". " +
+    "Also to add to one already known: its days, who's coming, plans (\"we'll stay near Amer\"). Not for a place they only dream of (that's the travel list) or a trip already over.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["place", "starts_on", "ends_on", "month", "with", "note"],
+    properties: {
+      place: { ...str, description: "Just the place, short: \"Jaipur\". For a known trip, its name as listed." },
+      starts_on: nullable({ ...date, description: "The first day, ONLY if they said it. Never a guess." }),
+      ends_on: nullable({ ...date, description: "The last day, only if they said it or a length (\"for 5 days\")." }),
+      month: nullable({ ...str, description: "YYYY-MM, when they only named a month: the next one to come." }),
+      with: nullable({ type: "array", items: str, description: "Who is going along, by the name they use. Not the people they buy things for." }),
+      note: nullable({ ...str, description: "Anything else they said about the trip itself, in their words: where they stay, what they want to do. Not the to-dos you save." }),
+    },
+  },
+} as const;
+
+const GUESS_LIKES = {
+  name: "guess_likes",
+  description:
+    "Something the message hints at about a person's taste but doesn't say: buying blue pottery for Dad suggests he likes blue pottery. The app asks them yes or no; nothing is saved until yes. " +
+    "At most one per message, only when it would help pick something for that person later. When they say it outright (\"Dad loves blue pottery\") use remember_person instead.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["person", "likes"],
+    properties: {
+      person: { ...str, description: "The person, by the name they use." },
+      likes: { ...str, description: "What they may like, two to five words, so that \"<person> likes <this>\" reads right: \"blue pottery\"." },
+    },
+  },
+} as const;
+
+/** Trips and hints, sent only to apps that show the "tell me more" card. */
+export function describeLearnBlock(l: NonNullable<BrainInput["learn"]>): string {
+  return [
+    "Learning about them (this app shows a small card under your reply that asks for what's missing):",
+    l.trips.length ? "Trips they're going on (place | when | who | plans | to do):" : "No trips known yet.",
+    ...l.trips,
+    "- A trip they mention is a note_trip call next to whatever else you save. This replaces the rule about asking \"When's the trip?\": don't ask for its days, who's going or plans in your reply, the card does. Don't save the trip as an event or a todo.",
+    "- set_mode away stays as it is: call it too when they give the first and last day.",
+    "- When they answer (\"12 to 18 Feb, with my wife\"), call note_trip with that place again; things to do there move by themselves, so don't reschedule them.",
+    "- Use what you know: suggest or remind with the trip's days, company and plans in mind, and people's tastes when it's about them.",
+    "- Never guess about health, money, faith, or how two people get along.",
+  ].join("\n");
 }
 
 const SET_ROUTINE = {
@@ -612,10 +663,12 @@ export class ClaudeBrain implements Brain {
         ...(input.coach === "start" || input.coach === "continue" ? [{ type: "text" as const, text: describePlate(input.plate ?? []) }] : []),
         ...(input.load ? [{ type: "text" as const, text: describeLoad(input.load) }] : []),
         ...(input.places ? [{ type: "text" as const, text: describePlacesBlock(input.places) }] : []),
+        ...(input.learn ? [{ type: "text" as const, text: describeLearnBlock(input.learn) }] : []),
       ],
       tools: [
         ...(input.organize ? ORGANIZE_TOOLS : CAPTURE_TOOLS),
         ...(input.places ? [PIN_PLACE, ...(input.places.canSearch ? [FIND_PLACE] : [])] : []),
+        ...(input.learn ? [NOTE_TRIP, GUESS_LIKES] : []),
       ],
       tool_choice: { type: "auto" },
       messages: [

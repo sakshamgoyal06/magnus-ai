@@ -14,10 +14,10 @@ import { Markdown } from "../../components/Markdown";
 import { ProfileButton } from "../../components/ProfileButton";
 import { Card, H1, H2, Muted, NavRow, Row } from "../../components/ui";
 import { api, type HistoryRow } from "../../lib/api";
-import { useTopic } from "../../lib/bus";
+import { emit, useTopic } from "../../lib/bus";
 import { buildTurns, plainText, type ChatEntry } from "../../lib/chatLogic";
 import { editInComposer, fillComposer } from "../../lib/composer";
-import { chatRows, enqueue, oldestChatAt, putChat, type ChatRow } from "../../lib/db";
+import { chatRows, enqueue, oldestChatAt, putChat, updateChat, type ChatRow } from "../../lib/db";
 import { useLive } from "../../lib/live";
 import { hhmm } from "../../lib/logic";
 import { flush, rateReply, replaceTurn, resendable, sendQueuedNow, undoCapture } from "../../lib/sync";
@@ -431,7 +431,8 @@ function Magnus({ row, canRetry, last, onLongPress, onCopy, onRate, onRetry }: {
       {row.cards.length ? (
         <View style={{ width: "100%", gap: 8 }}>
           {row.cards.map((c, i) => (
-            <ActionCard key={i} card={c} undone={row.undone}
+            <ActionCard key={i} card={c} undone={row.undone} captureId={row.captureId}
+              onCard={(next) => { updateChat(row.id, { cards: row.cards.map((x, j) => (j === i ? next : x)) }); emit("chat"); }}
               onUndo={row.captureId && !row.undone ? () => undoCapture(row.id, row.captureId!, row.cards) : undefined} />
           ))}
         </View>

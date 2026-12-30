@@ -26,7 +26,9 @@ import { describePreview, type LinkPreview } from "./linkPreview.js";
 import { checkReasons, closestOpen, ensureWhen, type CheckReason } from "./filing.js";
 import { attachPhotos, detachPhotos, itemPhotosReady, storeItemPhotos, withPhotoLinks } from "./itemPhotos.js";
 import type { PhotoStore } from "./boardPhotos.js";
-import { peopleFor, tagPerson, untagPerson, type ItemPerson, type Person, type PersonRole } from "./people.js";
+import { matchPeople, peopleFor, tagPerson, untagPerson, type ItemPerson, type Person, type PersonRole } from "./people.js";
+import { likesAsk, personToAsk, removeLike, type LearnCard } from "./learn.js";
+import { deleteTrip, describeTrips, hangOnTrip, learnReady, liveTrips, noteTrip, restoreTrip, tripIn, tripViews, type Trip } from "./trips.js";
 import { deletePlace, describePlaces, listPlaces, restorePlace, savePlace, type LatLng, type Place, type PlaceFinder, type PlaceHit } from "./places.js";
 
 export interface CaptureInput {
@@ -89,13 +91,16 @@ export type Card =
   | { kind: "place"; place: Place; created: boolean; item?: Item }
   /** "Pin this" without a position from the phone: the card asks them to tap Pin where I am. */
   | { kind: "place_pin"; name: string; note: string | null; itemId: string | null }
+  /** What else the message told Magnus (a trip, someone new) and the few things he'd like to know. Newer apps only. */
+  | LearnCard
   /** Map matches to pick from ("Is it this one?"). Nothing is saved until they tap one. */
   | { kind: "place_choices"; query: string; near: string | null; choices: PlaceHit[]; itemId: string | null; itemTitle: string | null; error?: string | null };
 
 interface UndoStep {
   op: "delete" | "restore_state" | "end_mode" | "mode_restore" | "spend_delete" | "spend_restore" | "spend_undelete"
     | "list_archive" | "person_delete" | "person_restore" | "untag" | "retag" | "placement" | "journal_delete"
-    | "place_delete" | "place_restore" | "routine_delete" | "routine_restore" | "photos_detach";
+    | "place_delete" | "place_restore" | "routine_delete" | "routine_restore" | "photos_detach"
+    | "trip_delete" | "trip_restore";
   /** journal_delete: the entry's client id. */
   id: string;
   /** mode_restore: the last day it had. */
@@ -110,6 +115,8 @@ interface UndoStep {
   routine?: Routine;
   /** photos_detach: the photos this capture added to a moment that was already there. */
   paths?: string[];
+  /** trip_restore: the trip as it was. */
+  trip?: Trip;
   /** place_restore: the pin as it was before it moved. */
   place?: Place;
 }
@@ -154,6 +161,8 @@ export interface CaptureDeps {
    * allowSearch says whether this user is under today's search limit.
    */
   places?: { finder: PlaceFinder | null; allowSearch?: () => Promise<boolean> } | null;
+  /** The app shows the "tell me more" card (it sends x-lifeos-features: learn). Older apps get neither trips nor questions. */
+  learn?: boolean;
   /** Where photos sent with a moment are kept. Null: photos are only read, not kept. */
   photos?: { store: PhotoStore | null; userId: string } | null;
 }
@@ -248,7 +257,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   const clock = { tz: deps.timeZone, now };
   // "Gym in the morning, read in the evening": how their days go, not today's list.
   const steady = !input.sharedUrl && talksRoutine(words);
-  const [mode, planned, openItems, seeds, chosen, { preview, organize }, recallRows, mood, context, money, coaching, started, plateLoad, savedPlaces, week] = await Promise.all([
+  const [mode, planned, openItems, seeds, chosen, { preview, organize }, recallRows, mood, context, money, coaching, started, plateLoad, savedPlaces, week, learn] = await Promise.all([
     activeMode(db, today),
     nextMode(db, today),
     // Match before make: only the open items closest to these words, not every open item.
@@ -268,6 +277,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     openLoad(db, today, deps.timeZone, true),
     deps.places ? listPlaces(db, { limit: 60 }).catch(() => [] as Place[]) : Promise.resolve([] as Place[]),
     describeRhythm(db, clock, steady || wantsCoaching(words) || isTaskDump({ text: words, sharedUrl: input.sharedUrl ?? null }) ? { today: input.calendar ?? [] } : {}),
+    deps.learn && deps.organize ? learnReady(db).then(async (ok) => (ok ? { trips: await tripViews(db, await liveTrips(db, today)) } : null)) : Promise.resolve(null),
   ]);
   const recall = recallRows === undefined ? null : describeRecall(recallRows ?? EMPTY_ASK, { includeItems: !organize });
 
@@ -316,6 +326,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       places: deps.places
         ? { lines: describePlaces(savedPlaces, input.here ?? null), canSearch: !!deps.places.finder, here: !!input.here }
         : null,
+      learn: learn ? { trips: describeTrips(learn.trips) } : null,
     });
     // The dump turn only asks: the plan is saved once it's talked through.
     actions = coach === "start" ? out.actions.filter((a) => !COACH_HOLD.has(a.tool)) : out.actions;
@@ -378,7 +389,27 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   };
   const asCard = (changes: PeopleChange[]): CardPerson[] => changes.map((c) => ({ name: c.name, role: c.role, added: c.added }));
 
+  const learned: { trips: Set<string>; people: string[]; created: Set<string>; hints: { person: string; likes: string }[] } =
+    { trips: new Set(), people: [], created: new Set(), hints: [] };
+
   await db.transaction(async (tx) => {
+    // Trips first, so what's saved in the same message can hang on them.
+    if (learn && coach !== "start") {
+      for (const action of actions) {
+        if (action.tool !== "note_trip" || learned.trips.size >= 3) continue;
+        const r = await noteTrip(tx, action.input, today, deps.timeZone);
+        if (!r) continue;
+        for (const id of r.createdPeople) { undo.push({ op: "person_delete", id }); learned.created.add(id); }
+        undo.push(r.before ? { op: "trip_restore", id: r.trip.id, trip: r.before } : { op: "trip_delete", id: r.trip.id });
+        for (const i of r.moved) {
+          undo.push({ op: "restore_state", id: i.id, state: i });
+          cards.push({ kind: "updated", item: (await getItem(tx, i.id))!, action: "reschedule" });
+        }
+        learned.trips.add(r.trip.id);
+        learned.people.push(...r.trip.people);
+      }
+    }
+    const trips = learn ? await liveTrips(tx, today) : [];
     for (const action of actions) {
       if (action.tool === "save_item") {
         const own = plainWords(action.input.original_text || action.input.title);
@@ -422,6 +453,10 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
             `update items set place_id = $2, place = coalesce(nullif(place, ''), $3) where id = $1 returning *`, [item.id, place.id, place.name],
           );
         }
+        // "Look for pottery when I'm in Jaipur": it belongs to that trip and comes back when they get there.
+        const trip = a.repeat || !["todo", "reminder", "shopping", "follow_up"].includes(a.type) ? null
+          : tripIn(trips, a.title, a.place, a.notes, a.original_text);
+        if (trip) item = await hangOnTrip(tx, item, trip, { there: !!a.on_trip, guessed: whenGuessed || (!!a.on_trip && !trip.starts_on), tz: deps.timeZone });
         // Comebacks: "every morning" repeats the reminder; "next time I see Maa" ties it to her.
         let repeat: string | null = null;
         let bringUp: string | null = null;
@@ -440,7 +475,10 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
           const needsSort = (modelConfidence ?? 1) < SORT_BELOW || (a.type === "list_item" && !list);
           const alternatives = (a.alternatives ?? []).filter((x) => x.list !== list || x.type !== a.type).slice(0, 2);
           const changes = a.people?.length ? await applyPeople(tx, item, a.people) : [];
-          for (const c of changes) if (c.createdPerson) undo.push({ op: "person_delete", id: c.personId });
+          for (const c of changes) {
+            learned.people.push(c.personId);
+            if (c.createdPerson) { undo.push({ op: "person_delete", id: c.personId }); learned.created.add(c.personId); }
+          }
           // The unsure mark comes from rules, not the model's own number.
           const check = modelInfo.model === "code"
             ? { reasons: [] as CheckReason[], confidence: 1 }
@@ -456,7 +494,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
           cards.push({
             kind: "saved", item, people, newList,
             ...(check.reasons.length ? { check: check.reasons } : {}),
-            ...(whenGuessed ? { whenGuessed: true } : {}),
+            ...(whenGuessed && (item.due_date || item.remind_at) ? { whenGuessed: true } : {}),
             ...comeback,
           });
         } else {
@@ -562,6 +600,8 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
         const r = await rememberPerson(tx, action.input);
         undo.push(r.before ? { op: "person_restore", id: r.person.id, person: r.before } : { op: "person_delete", id: r.person.id });
         cards.push({ kind: "person", person: r.person, created: !r.before });
+        learned.people.push(r.person.id);
+        if (!r.before) learned.created.add(r.person.id);
       } else if (action.tool === "journal_candidate") {
         // A write-up of the day, or something heavy, goes straight into the journal; a feeling in passing waits for tonight's keep-or-skip.
         const whole = !!action.input.heavy || (!!action.input.whole_entry && !journalCandidates.some((c) => c.state === "kept"));
@@ -600,6 +640,21 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       const over = check.days.filter((d) => d.level === "over").map((d) => d.day);
       const note = touched.some((r) => r.days.some((d) => over.includes(d))) ? overNote(check) : null;
       if (note) reply = [reply, note].filter(Boolean).join("\n\n");
+    }
+
+    // What else this message told him, and what he'd like to know, on one card. Nobody is asked anything at bedtime.
+    if (learn) {
+      const asking = coach !== "bed" && coach !== "start";
+      const likes: LearnCard["likes"] = [];
+      for (const a of actions) {
+        if (!asking || a.tool !== "guess_likes" || likes.length) continue;
+        const [person, ...others] = await matchPeople(tx, a.input.person);
+        const ask = person && !others.length ? await likesAsk(tx, person, a.input.likes) : null;
+        if (ask) likes.push(ask);
+      }
+      const people = asking ? await personToAsk(tx, learned.people, learned.created) : [];
+      const kept = await tripViews(tx, (await liveTrips(tx, today)).filter((t) => learned.trips.has(t.id)));
+      if (kept.length || people.length || likes.length) cards.push({ kind: "learn", trips: kept, people, likes });
     }
 
     // Places come last so "for_item" can point at something saved in this same message.
@@ -684,7 +739,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       [capture.id, reply, JSON.stringify({
         cards, undo, ...modelInfo, ...(preview ? { preview } : {}), ...(heard ? { heard } : {}),
         // "asking" keeps the coaching open for the next message; saving the plan closes it.
-        ...(coach === "start" || coach === "continue" ? { coach: cards.some((c) => c.kind !== "spend") ? "done" : "asking" } : {}),
+        ...(coach === "start" || coach === "continue" ? { coach: cards.some((c) => c.kind !== "spend" && c.kind !== "learn") ? "done" : "asking" } : {}),
         ...(coach === "start" ? { coachStart: true } : {}),
         // Pointed out the open load: once a day is enough.
         ...(load?.nudge && cards.some((c) => c.kind !== "spend") ? { loadNudge: today } : {}),
@@ -879,12 +934,16 @@ export async function rateCapture(db: Db, captureId: string, rating: "up" | "dow
 }
 
 export async function undoCapture(db: Db, captureId: string, timeZone: string, now = new Date()): Promise<boolean> {
-  const [cap] = await db.query<{ result: { undo: UndoStep[] } | null; undone_at: string | null }>(
+  const [cap] = await db.query<{ result: { undo: UndoStep[]; cards?: Card[] } | null; undone_at: string | null }>(
     `select result, undone_at from captures where id = $1`, [captureId],
   );
   if (!cap?.result?.undo || cap.undone_at) return false;
   const today = localDate(now, timeZone);
   await db.transaction(async (tx) => {
+    // A "yes, she likes them" given on this message's card goes too.
+    for (const c of cap.result!.cards ?? []) {
+      if (c.kind === "learn") for (const l of c.likes) if (l.answer === "yes") await removeLike(tx, l.personId, l.text);
+    }
     for (const step of [...cap.result!.undo].reverse()) {
       if (step.op === "delete") await softDelete(tx, step.id);
       else if (step.op === "spend_delete") await setSpendDeleted(tx, step.id, true);
@@ -903,6 +962,8 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
         await restorePlace(tx, step.id);
         await tx.query(`update places set lat = $2, lng = $3, note = $4, updated_at = now() where id = $1`, [step.id, step.place.lat, step.place.lng, step.place.note]);
       }
+      else if (step.op === "trip_delete") await deleteTrip(tx, step.id);
+      else if (step.op === "trip_restore" && step.trip) await restoreTrip(tx, step.trip);
       else if (step.op === "list_archive") await archiveList(tx, step.id);
       else if (step.op === "person_delete") await tx.query(`delete from people where id = $1`, [step.id]);
       else if (step.op === "person_restore" && step.person) {

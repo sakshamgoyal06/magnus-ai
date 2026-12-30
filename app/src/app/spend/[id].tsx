@@ -48,7 +48,7 @@ export default function SpendScreen() {
     for (const k of Object.keys(p) as (keyof SpendPatch)[]) {
       if (k === "justThis") back.justThis = p.justThis;
       else if (k === "settled") back.settled = !s.settled_at;
-      else if (k === "reviewed" || k === "spentOn") continue;
+      else if (k === "reviewed" || k === "saidOther" || k === "spentOn") continue;
       else (back as Record<string, unknown>)[k] = (s as unknown as Record<string, unknown>)[k];
     }
     void run(text, () => spendsApi.edit(s.id, p), () => spendsApi.edit(s.id, back));
@@ -63,10 +63,10 @@ export default function SpendScreen() {
     if (!s) return;
     const old = s.category;
     const label = CATEGORY_META[c].label;
-    if (!s.merchant) { save({ category: c, justThis: true }, `Moved to ${label}.`); return; }
+    if (!s.merchant) { save({ category: c, justThis: true, saidOther: c === "other" }, `Moved to ${label}.`); return; }
     let undo: RuleUndo | null = null;
     void run(`Moved to ${label}. ${s.merchant} goes there from now on.`, async () => {
-      const r = await spendsApi.edit(s.id, { category: c });
+      const r = await spendsApi.edit(s.id, { category: c, saidOther: c === "other" });
       undo = r.ruleUndo ?? null;
       setAlways({ spendId: s.id, category: c, undo, on: true });
     }, () => {
@@ -85,7 +85,7 @@ export default function SpendScreen() {
       });
     } else {
       void run(`${s.merchant} goes to ${label} from now on.`, async () => {
-        const r = await spendsApi.edit(s.id, { category: always.category });
+        const r = await spendsApi.edit(s.id, { category: always.category, saidOther: always.category === "other" });
         setAlways({ ...always, undo: r.ruleUndo ?? null, on: true });
       });
     }

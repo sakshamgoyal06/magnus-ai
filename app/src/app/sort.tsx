@@ -11,8 +11,8 @@ import {
 } from "../lib/spends";
 import { font, tabular, useTheme } from "../lib/theme";
 
-/** The categories a sorting answer can be (Transfers and Other have their own buttons). */
-const PICKS = SPEND_CATEGORIES.filter((c) => c !== "other" && c !== "transfers");
+/** The categories a sorting answer can be (Transfers has its own button). Other is an answer too. */
+const PICKS = SPEND_CATEGORIES.filter((c) => c !== "transfers");
 type Answer = { category: SpendCategory } | { notSpending: true } | { remove: true };
 type Done = { text: string; undo: () => Promise<unknown> };
 

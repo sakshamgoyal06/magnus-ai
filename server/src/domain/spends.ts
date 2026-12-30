@@ -1019,7 +1019,9 @@ export async function spendDetail(db: Db, id: string) {
 }
 
 export type SpendPatch = Partial<Pick<Spend, "amount" | "merchant" | "category" | "direction" | "reason" | "notes" | "essential" | "my_share" | "split_with" | "paid_via">>
-  & { justThis?: boolean; spentOn?: string; reviewed?: boolean; settled?: boolean; restoreRule?: RuleUndo };
+  & { justThis?: boolean; spentOn?: string; reviewed?: boolean; settled?: boolean; restoreRule?: RuleUndo;
+    /** The person picked Other themselves: it's sorted, so it leaves Sort unknowns. Any other category change clears this. */
+    saidOther?: boolean };
 
 /**
  * What a category change did to the merchant's rule and its other spends, so "Just this one" (or Undo)
@@ -1050,12 +1052,14 @@ export async function editSpend(db: Db, id: string, p: SpendPatch, timeZone = "A
          settled_at = case when $22::boolean is null then settled_at when $22 then now() else null end,
          kind = case when $5::text in ('transfers') and kind = 'purchase' then 'transfer'
                      when $5::text is not null and $5::text not in ('transfers') and kind = 'transfer' then 'purchase' else kind end,
+         suggestion = case when $5::text is null then suggestion when $23::boolean then '{"kind":"said_other"}'::jsonb else null end,
          reviewed_at = coalesce(reviewed_at, now()), edited_at = now()
        where id = $1 returning id, merchant_key`,
       [id, p.amount ?? null, has("merchant"), p.merchant ?? null, p.category ?? null, p.direction ?? null, merchantKey(p.merchant ?? null),
        has("reason"), p.reason ?? null, has("notes"), p.notes ?? null, has("essential"), p.essential ?? null,
        has("my_share"), p.my_share ?? null, has("split_with"), p.split_with ?? null, has("paid_via"), p.paid_via ?? null,
-       p.spentOn ?? null, p.spentOn ? zonedNoon(p.spentOn, timeZone) : null, p.settled ?? null],
+       p.spentOn ?? null, p.spentOn ? zonedNoon(p.spentOn, timeZone) : null, p.settled ?? null,
+       p.category === "other" && !!p.saidOther],
     );
     if (!s) return null;
     let alsoMoved = 0;
@@ -1063,12 +1067,14 @@ export async function editSpend(db: Db, id: string, p: SpendPatch, timeZone = "A
     if (p.restoreRule && s.merchant_key) {
       // "Just this one" after the fact: the rule and the other spends go back to how they were.
       const r = p.restoreRule;
-      if (r.hadRule && r.prev) {
+      if (r.hadRule) {
         await tx.query(`update spend_rules set category = $2, updated_at = now() where merchant_key = $1`, [s.merchant_key, r.prev]);
       } else if (!r.hadRule) {
         await tx.query(
           `delete from spend_rules where merchant_key = $1 and essential is null and reason is null and subscription is null`, [s.merchant_key],
         );
+        // A rule that also holds need/want stays, but no longer files the payee anywhere.
+        await tx.query(`update spend_rules set category = null, updated_at = now() where merchant_key = $1`, [s.merchant_key]);
       }
       for (const m of r.moved) {
         await tx.query(

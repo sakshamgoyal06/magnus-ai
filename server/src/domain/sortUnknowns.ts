@@ -19,7 +19,14 @@ export interface UnknownGroup {
 }
 
 const UNKNOWN = `deleted_at is null and status <> 'void' and direction = 'debit' and category = 'other'
-  and kind not in ('transfer', 'wallet_load')`;
+  and kind not in ('transfer', 'wallet_load')
+  and coalesce(suggestion->>'kind', '') <> 'said_other'
+  and (merchant_key is null or merchant_key not in (select r.merchant_key from spend_rules r where r.category = 'other'))`;
+
+/** The spends still waiting for a category. "Other" picked by the person (or set for the payee) is an answer, not an unknown. */
+export async function unknownIds(db: Db): Promise<Set<string>> {
+  return new Set((await db.query<{ id: string }>(`select id from spends where ${UNKNOWN}`)).map((s) => s.id));
+}
 
 export async function unknownSpends(db: Db): Promise<{ groups: UnknownGroup[]; unread: number; total: number }> {
   const spends = await db.query<Spend & { merchant_key: string | null; suggestion: UnknownGroup["suggestion"] }>(
@@ -58,10 +65,10 @@ export async function sortSpends(db: Db, ids: string[], a: SortAnswer & { essent
     const r = await editSpend(db, id, {
       category, ...(a.essential != null ? { essential: a.essential } : {}), ...(a.reason ? { reason: a.reason } : {}),
       justThis: !(a.always ?? true) || i > 0, reviewed: true,
+      saidOther: category === "other",
     });
     if (i === 0) ruleUndo = r?.ruleUndo;
   }
-  await db.query(`update spends set suggestion = null where id = any($1::uuid[])`, [ids]);
   return { sorted: before.length, before, ruleUndo };
 }
 
@@ -121,7 +128,9 @@ export async function claudeSort(db: Db, google: Google, ai: SpendReader & Spend
     const cur = await getSpend(db, s.id);
     if (!cur || cur.deleted_at) continue;
     if (cur.category !== "other") { res.filed++; continue; } // filed by the payee's rule a moment ago
-    if (c.confidence >= SURE) {
+    // "Other" from Claude is no answer: it stays on the list for the person.
+    const unsure = c.category === "other" && (c.kind === "purchase" || c.kind === "person" || c.kind === "refund");
+    if (c.confidence >= SURE && !unsure) {
       if (c.kind === "not_a_transaction") { await setSpendDeleted(db, s.id, true); res.removed++; continue; }
       const category: SpendCategory = c.kind === "own_account" || c.kind === "card_bill" ? "transfers" : c.category;
       await editSpend(db, s.id, { category, ...(cur.merchant ? {} : c.payee ? { merchant: c.payee } : {}) });

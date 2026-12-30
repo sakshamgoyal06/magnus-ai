@@ -1201,7 +1201,7 @@ export function createApp(deps: AppDeps) {
       essential: z.boolean().nullable().optional(), my_share: z.number().nonnegative().nullable().optional(),
       split_with: z.string().max(200).nullable().optional(), paid_via: z.enum(["upi", "card", "netbanking", "cash", "wallet"]).nullable().optional(),
       spentOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), reviewed: z.boolean().optional(), settled: z.boolean().optional(),
-      justThis: z.boolean().optional(),
+      justThis: z.boolean().optional(), saidOther: z.boolean().optional(),
       restoreRule: z.object({
         hadRule: z.boolean(), prev: z.enum(SPEND_CATEGORIES).nullable(), to: z.enum(SPEND_CATEGORIES),
         moved: z.array(z.object({ id: z.string().uuid(), category: z.enum(SPEND_CATEGORIES) })).max(2000),

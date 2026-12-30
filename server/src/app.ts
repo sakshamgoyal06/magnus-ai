@@ -63,7 +63,7 @@ import { closeRoutes } from "./routes/close.js";
 import { weekBookRoutes } from "./routes/weekBook.js";
 import { yearRoutes } from "./routes/newYear.js";
 import { pathRoutes } from "./routes/path.js";
-import { pathsReady, syncPaths } from "./domain/path.js";
+import { pathsReady, syncPaths, resultsReady } from "./domain/path.js";
 import type { PathCoach } from "./ai/path.js";
 import type { YearCoach } from "./ai/newYear.js";
 import { itemPhotoRoutes } from "./routes/itemPhotos.js";
@@ -195,6 +195,8 @@ export function createApp(deps: AppDeps) {
   const routineCardOn = (req: Request) => /\broutines\b/.test(req.get("x-lifeos-features") ?? "");
   /** Newer apps send x-lifeos-features: learn and show the card that asks for a bit more; older ones get no trips or questions. */
   const learnOn = (req: Request) => /\blearn\b/.test(req.get("x-lifeos-features") ?? "");
+  /** Newer apps send x-lifeos-features: goals and show what a message logged for a goal; for older ones chat logs nothing for goals. */
+  const goalsOn = (req: Request) => /\bgoals\b/.test(req.get("x-lifeos-features") ?? "");
   /** Apps with maps send x-lifeos-features: places and show pin and "Is it this one?" cards; older ones get neither. */
   const placesOn = (req: Request) => /\bplaces\b/.test(req.get("x-lifeos-features") ?? "");
   /** Map calls aren't AI: only the per-person daily caps apply, not the AI budget. */
@@ -379,7 +381,7 @@ export function createApp(deps: AppDeps) {
     const audio = files.audio?.[0];
     const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
     const result = await processCapture(
-      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req), photos: { store: deps.photos ?? null, userId: me().id } },
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req), goals: goalsOn(req), photos: { store: deps.photos ?? null, userId: me().id } },
       {
         ...body, bedtime: !!body.bedtime,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
@@ -445,7 +447,7 @@ export function createApp(deps: AppDeps) {
     try {
       res.write(sse("start", {}));
       const result = await processCapture(
-        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req) },
+        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req), goals: goalsOn(req) },
         { ...body, audio: null, images: [] },
         {
           signal: stop.signal,
@@ -1269,6 +1271,7 @@ export function createApp(deps: AppDeps) {
     ];
     const out: Record<string, unknown> = { exportedAt: new Date().toISOString(), user: await meJson() };
     if (await pathsReady(db)) tables.push("goal_paths", "path_log");
+    if (await resultsReady(db)) tables.push("goal_log");
     if (await learnReady(db)) tables.push("trips");
     for (const t of tables) out[t] = await db.query(`select * from ${t} order by 1`);
     res.setHeader("content-disposition", `attachment; filename="lifeos-export-${today()}.json"`);

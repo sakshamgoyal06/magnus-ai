@@ -2,9 +2,10 @@ import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import React, { useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
-import { askTitle, goLine, nextName, spareLine, ticked, type PathView } from "../lib/path";
+import { askTitle, goLine, logVerb, measureText, nextName, spareLine, ticked, type PathView } from "../lib/path";
 import { keepView, pathApi } from "../lib/pathApi";
 import { font, radius, tabular, useTheme } from "../lib/theme";
+import { LogSheet } from "./GoalLog";
 import { Icon, type IconName } from "./Icon";
 import { Body, Button, Card, H3, Muted, Row } from "./ui";
 
@@ -20,6 +21,8 @@ export const openPath = (p: PathView, ask?: "reached" | "plan" | "change") => {
 export function PathCard({ path, today, onChange, own }: { path: PathView; today: string; onChange: (p: PathView) => void; /** On the goal's own page: no title, nothing to open. */ own?: boolean }) {
   const t = useTheme();
   const [busy, setBusy] = useState<string | null>(null);
+  const [logging, setLogging] = useState(false);
+  const sheet = logging ? <LogSheet path={path} today={today} onClose={() => setLogging(false)} onChange={onChange} /> : null;
   const { pillar } = path.goal;
   const dye = t.dye[pillar];
   const ink = t.onDye;
@@ -38,10 +41,10 @@ export function PathCard({ path, today, onChange, own }: { path: PathView; today
       <Card style={{ gap: 12 }}>
         {own ? null : <Muted>{path.goal.title}</Muted>}
         {path.state === "check"
-          ? <><H3>Every step is done. Did you make it?</H3><Body>{m.title}{m.proof ? `. Your sign for it: ${m.proof}` : ""}</Body></>
+          ? <><H3>{m.met ? `${measureText(m, path.tracks)}. Did you make it?` : "Every step is done. Did you make it?"}</H3><Body>{m.title}{m.proof ? `. Your sign for it: ${m.proof}` : ""}</Body></>
           : <><H3>Next stretch: {m.title}</H3><Body>Pick the steps from how the last one really went. Two minutes.</Body></>}
         <Row gap={8}>
-          {path.state === "check" ? <><Button small title="Yes, made it" onPress={() => openPath(path, "reached")} /><Button small kind="secondary" title="Not yet" onPress={() => openPath(path, "plan")} /></>
+          {path.state === "check" ? <><Button small title="Yes, made it" onPress={() => openPath(path, "reached")} /><Button small kind="secondary" title="Not yet" busy={busy === "reopen"} onPress={() => (m.met ? void run("reopen", () => pathApi.reopen(id, m.id)) : openPath(path, "plan"))} /></>
             : <Button small title="Plan the steps" onPress={() => openPath(path, "plan")} />}
         </Row>
       </Card>
@@ -64,6 +67,8 @@ export function PathCard({ path, today, onChange, own }: { path: PathView; today
           {did.length ? <Button small kind="ghost" title="Undo" busy={busy === "undo"} disabled={!!busy} onPress={() => void tick(null)} />
             : path.today.paused ? null : <Button small kind="secondary" title="Do it today" busy={busy === "step"} disabled={!!busy} onPress={() => void tick("step")} />}
         </Row>
+        {did.length && path.canLog ? <Button small kind="secondary" icon="pencil-simple" title={logVerb(path, true)} onPress={() => setLogging(true)} style={{ alignSelf: "flex-start", marginLeft: 42 }} /> : null}
+        {sheet}
       </Card>
     );
   }
@@ -91,10 +96,16 @@ export function PathCard({ path, today, onChange, own }: { path: PathView; today
           {small ? <DyeButton title="Did the whole step" busy={busy === "step"} disabled={!!busy} onPress={() => void tick("step")} />
             : path.small ? <DyeButton title="Did the small one" busy={busy === "small"} disabled={!!busy} onPress={() => void tick("small")} /> : null}
         </Row>
+        {path.canLog ? <Pressable onPress={() => setLogging(true)} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: "row", gap: 8, alignItems: "center", minHeight: 36, opacity: pressed ? 0.6 : 1 })}>
+          <Icon name="pencil-simple" size={17} color={ink} />
+          <Text style={{ flex: 1, fontFamily: font.bodySemi, fontSize: 16, color: ink }}>{logVerb(path)}</Text>
+          <Icon name="caret-right" size={16} color={ink} />
+        </Pressable> : null}
         <Text style={{ fontFamily: font.bodyMedium, fontSize: 14, lineHeight: 19, color: ink }}>
           {small ? `The whole step: ${s.title}` : [path.small ? `Bad day? ${path.small}` : null, own ? null : spareLine(path, today)].filter(Boolean).join(". ")}
         </Text>
       </View>
+      {sheet}
       {path.ask ? (
         <Card style={{ gap: 10 }}>
           <H3>{askTitle(path)}</H3>

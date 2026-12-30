@@ -45,6 +45,8 @@ export default function Goals() {
   const pathOf = (g: Goal) => paths.data?.paths.find((p) => p.goal.id === g.id) ?? null;
   const cardFor = (g: Goal) => board.data?.cards.find((c) => c.goal_id === g.id) ?? null;
 
+  const bare = paths.data ? goals.filter((g) => g.status === "focus" && !pathOf(g)) : [];
+
   async function close(g: Goal, status: "done" | "dropped") {
     await api.closeGoal(g.id, status);
     void refresh(); emit("today", "board", "paths");
@@ -74,6 +76,10 @@ export default function Goals() {
         <Button small kind="secondary" icon="images" title="Board" onPress={() => router.push("/board")} />
         <Button small kind="secondary" icon="arrow-counter-clockwise" title="Redo season" onPress={() => setEditing(true)} />
       </Row>
+      {bare.length ? (
+        <Notice icon="list-checks" title={bare.length === 1 ? "One goal has no daily steps yet" : `${bare.length} goals have no daily steps yet`}
+          line="See the milestones and steps Magnus suggests, and lock in the ones you like." onPress={() => router.push("/path/setup")} />
+      ) : null}
       <Notice icon="repeat" title="Your normal week" line="Gym, reading, work hours: what your days are made of, and whether it fits." onPress={() => router.push("/routines")} />
       <Notice icon="confetti" title={`Plan ${planYear}`} line="Look back, choose your year's goals, and give each a bad-day minimum." onPress={() => router.push({ pathname: "/new-year", params: { force: "1" } })} />
       {order.map((p) => {
@@ -97,7 +103,7 @@ export default function Goals() {
                     const m = path.milestones.find((x) => x.id === path.currentId);
                     return (
                       <Pressable onPress={() => openPath(path)} accessibilityRole="button" accessibilityLabel={`The path to ${g.title}`} style={({ pressed }) => ({ gap: 6, paddingVertical: 6, opacity: pressed ? 0.6 : 1 })}>
-                        <ProgressBar value={along(path)} color={t.dye[p]} />
+                        {g.target ? null : <ProgressBar value={along(path)} color={t.dye[p]} />}
                         <Row gap={8}><Muted style={{ flex: 1 }}>{m ? `Next stop: ${m.title}. ${path.state === "step" ? `${spareLine(path, ymd(nowD))}.` : path.state === "check" ? "Did you make it?" : "Needs its steps."}` : null}</Muted><Icon name="caret-right" size={16} color={t.muted} /></Row>
                       </Pressable>
                     );

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { along, blankDraft, dueChoices, fitLine, goLine, lockBody, move, nextName, niceDay, pickDays, planWords, ready, spareLine, tellText } from "./path.ts";
+import { addMilestone, along, blankDraft, canCatchUp, dayName, draftFrom, justReached, logAmount, logShape, logVerb, measureText, oneOf, readNumber, trackLine, withUnit, dueChoices, fitLine, goLine, lockBody, move, nextName, niceDay, pickDays, planWords, ready, spareLine, tellText } from "./path.ts";
 import { WEEK } from "./rhythm.ts";
 
 const today = "2027-01-04";
@@ -65,4 +65,55 @@ test("how far along, the message to a friend, and reordering", () => {
   assert.match(tellText({ goal: { title: "Make a zine", due_date: "2027-03-31" } as never, days: ["mon", "wed"], milestones: [ms()] }, today), /Make a zine, by 31 Mar\. I'm on it on Mon, Wed\. First stop: Two pages drawn, by 29 Jan/);
   assert.deepEqual(move([1, 2, 3], 0, 1), [2, 1, 3]);
   assert.deepEqual(move([1, 2, 3], 0, -1), [1, 2, 3]);
+});
+
+const track = (over = {}) => ({ id: "t", kind: "count" as const, label: "Poems finished", unit: "poems", list: "poetry", from: null, health: null, ...over });
+
+test("what a log is about follows what the goal counts", () => {
+  assert.equal(logShape({ tracks: [track()] }).kind, "write");
+  assert.equal(logShape({ tracks: [track({ list: "read", unit: "books" })] }).kind, "pick");
+  assert.equal(logShape({ tracks: [track({ kind: "best", list: null })] }).kind, "number");
+  assert.equal(logShape({}).kind, "words");
+  assert.equal(logVerb({ tracks: [track()] }), "Write today's line");
+});
+
+test("one of them, and numbers as people type them", () => {
+  assert.deepEqual(["poems", "stories", "movies", "books"].map(oneOf), ["poem", "story", "movie", "book"]);
+  assert.deepEqual(["2.5", "2,500", "", "two", "-1"].map(readNumber), [2.5, 2500, null, null, null]);
+});
+
+test("a goal's numbers in words", () => {
+  assert.deepEqual([withUnit(150000, "₹"), withUnit(5, "km"), withUnit(5, "")], ["₹1,50,000", "5 km", "5"]);
+  assert.equal(measureText(ms({ measure: { track: "t", at: 5 } }), [track({ kind: "best", unit: "km" })]), "When you do 5 km in one go");
+  assert.deepEqual(trackLine(track({ value: 1, target: 12 })), { big: "1", small: "of 12 poems" });
+  assert.deepEqual(trackLine(track({ kind: "latest", unit: "kg", value: 78.4, target: 75 })), { big: "78.4 kg", small: "now, 75 kg to reach" });
+  assert.equal(logAmount({ amount: 20, track_id: null }), "20 pages");
+  assert.equal(logAmount({ amount: 2, track_id: "t" }, [track({ unit: "rounds" })]), "2 rounds");
+  assert.equal(measureText(ms({ measure: { track: "t", at: 4 } }), [track()]), "When you have 4 poems");
+  assert.equal(measureText(ms(), [track()]), null);
+});
+
+test("sees the milestone a log just reached, once", () => {
+  const before = { milestones: [ms()] }, after = { milestones: [ms({ reached_on: today })] };
+  assert.equal(justReached(before, after).length, 1);
+  assert.equal(justReached(after, after).length, 0);
+});
+
+test("days: names, and a week to say it was done after all", () => {
+  assert.deepEqual([dayName(today, today), dayName("2027-01-03", today), dayName("2027-01-01", today)], ["Today", "Yesterday", "Fri 1 Jan"]);
+  assert.equal(canCatchUp({ day: "2027-01-01", state: "missed" }, today), true);
+  assert.equal(canCatchUp({ day: "2026-12-20", state: "missed" }, today), false);
+  assert.equal(canCatchUp({ day: "2027-01-01", state: "step" }, today), false);
+});
+
+test("a new milestone goes before the goal itself", () => {
+  const all = addMilestone([ms({ id: "a" }), ms({ id: "goal" })], ms({ id: "new" }));
+  assert.deepEqual(all.map((m) => m.id), ["a", "new", "goal"]);
+});
+
+test("an old goal's draft starts from what it already has", () => {
+  const d = draftFrom({ goal: { id: "g", title: "Write 10 poems", pillar: "joy", why: null, measure: null, due_date: null }, action: "Write a line", days: ["mon", "wed"], time: "09:00", minutes: 10 }, "k", "2026-12-30");
+  assert.equal(d.due, "2027-12-31");
+  assert.deepEqual([d.goalId, d.days, d.minutes], ["g", ["mon", "wed"], 10]);
+  assert.equal(ready(d, "week"), true);
 });

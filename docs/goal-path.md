@@ -44,3 +44,32 @@ Ways in: Goals ("New goal", "Break it into daily steps") and the last page of th
 - Questions and splitting a step use the fast model; the plan and each new stretch use the smart one.
 
 Needs `supabase/migrations/20261229000000_goal_paths.sql`. Until it's run, goals have no paths and the rest works as before.
+
+# Logging what you did, and keeping what you made
+
+Saksham, 30 Dec 2026: "my logging is able to tell what I've done, what I've not done, and the things that I finished I'm
+able to store also. So for poem to edit later, for books I'm able to say okay, this is in my read list and this is what
+I've read." And: every goal ends in done or not done, but it gets there through milestones and daily steps.
+
+- **A milestone is known by a number or by your word.** A goal has up to three numbers (`tracks`): `count` (finished
+  things on one of your lists), `best` (most in one go), `total` (adds up), `latest` (newest reading). A milestone can
+  point at one: "4 poems", "3 km". It's marked reached by itself when the number gets there, and opens again if the log
+  is taken back. "Not yet" holds it open.
+- **Alongside.** A milestone can run next to the others with no step of its own: saving for a trip while planning it.
+- **A log can be the step.** One sheet: a line of the poem, pages of a book, a number, or a few words. It ticks the day
+  as the step or the small one, or is just kept. A missed day can be filled in for a week.
+- **Lines build a draft.** Each logged line is added to the piece being written, an item on its list. "It's finished"
+  gives it a name and counts it. It's an ordinary item, so it opens and changes like any other. A finished book does the
+  same on Read. Finishing it from the list counts too; "Don't count it" leaves it out.
+- **Day by day** shows the last four weeks: done, not done, what was logged. No streaks.
+- **From chat and the journal.** "Wrote a line today: ..." is logged through `log_goal`, on a card with Edit and Undo.
+  Words are kept exactly as written.
+- **Magnus Health** can tick an exercise step (`by_workout`) and bring the weight. Read only.
+- **If the steps run out before the number**, the last repeating step goes on in fives instead of asking for a new plan.
+- **Older goals** come in at `path/setup`: a plan is drafted for each focus goal without a path, on the days it has.
+  Nothing changes until one is locked. The time shown is the time it gets.
+
+Code: `server/src/domain/goalResults.ts` (log, finish, count), `path.ts` (numbers into milestones),
+`app/src/components/GoalLog.tsx`, `MilestoneSheet.tsx`, `app/src/app/path/setup.tsx`.
+
+Needs `supabase/migrations/20261231000000_goal_results.sql`. Until it's run, paths work as before and the log is hidden.

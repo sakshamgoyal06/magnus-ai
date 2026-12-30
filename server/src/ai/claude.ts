@@ -402,6 +402,44 @@ const GUESS_LIKES = {
   },
 } as const;
 
+const LOG_GOAL = {
+  name: "log_goal",
+  description:
+    "Log what they did for a goal whose line says \"locked in\": a line they wrote for a poem, a number (\"ran 2 rounds\", \"saved 5000\"), pages of a book on their list, or something they finished (a whole poem, a book). " +
+    "Milestones move by themselves from what's logged. One call per goal.",
+  // Not strict, like save_item: the strict tools together may not hold more nullable fields. fillShape fills what's missing.
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["goal_id", "did_step"],
+    properties: {
+      goal_id: { ...str, description: "The goal's id from the Goals list. Never invent ids." },
+      did_step: { type: "boolean", description: "True when what they did is today's step or the same kind of work. False when they only report a number or an old result." },
+      note: nullable({ ...str, description: "Their exact words worth keeping: the line of the poem exactly as said, or a short remark on how it went. Never translated, never yours." }),
+      track: nullable({ ...str, description: "With amount: the track id from the goal's numbers." }),
+      amount: nullable({ type: "number", description: "The number they gave, in that track's unit; or pages read, with item_id." }),
+      item_id: nullable({ ...str, description: "The book or other list item it was about, by id from the open items." }),
+      finished: nullable({
+        type: "object", additionalProperties: false, required: ["title", "text"],
+        description: "Only when a whole thing is finished: \"finished the poem\", \"done with Sapiens\".",
+        properties: {
+          title: nullable({ ...str, description: "Its name, if they gave one." }),
+          text: nullable({ ...str, description: "The whole poem or story exactly as given, line breaks kept. Null for a book." }),
+        },
+      }),
+      day: nullable({ ...date, description: "YYYY-MM-DD. Only when it wasn't today." }),
+    },
+  },
+} as const;
+
+/** Sent only to apps that show the goal card, when a goal is locked in. */
+export const GOALS_BLOCK = `Logging for locked goals (this app shows a card for it, with Undo):
+- When they tell you what they did for a locked goal, and there is anything to keep (a line, a number, pages, a finished thing), call log_goal. It also ticks the day's step when did_step is true, so don't call update_item for that step as well. A bare "done" with nothing to keep stays update_item on the step.
+- A line for a goal about poems or stories is log_goal with the line in note, not a save_item on the poetry list.
+- Finishing a book or poem that counts for a locked goal is log_goal with finished, not update_item. For a book, give item_id when it's on their list.
+- When they ask how a goal is going, use its milestone, numbers and days from the Goals lines. Say what's done and what isn't, plainly, without guilt.
+- Never work out or change a milestone yourself: the app does it from what's logged.`;
+
 /** Trips and hints, sent only to apps that show the "tell me more" card. */
 export function describeLearnBlock(l: NonNullable<BrainInput["learn"]>): string {
   return [
@@ -664,11 +702,13 @@ export class ClaudeBrain implements Brain {
         ...(input.load ? [{ type: "text" as const, text: describeLoad(input.load) }] : []),
         ...(input.places ? [{ type: "text" as const, text: describePlacesBlock(input.places) }] : []),
         ...(input.learn ? [{ type: "text" as const, text: describeLearnBlock(input.learn) }] : []),
+        ...(input.goals ? [{ type: "text" as const, text: GOALS_BLOCK }] : []),
       ],
       tools: [
         ...(input.organize ? ORGANIZE_TOOLS : CAPTURE_TOOLS),
         ...(input.places ? [PIN_PLACE, ...(input.places.canSearch ? [FIND_PLACE] : [])] : []),
         ...(input.learn ? [NOTE_TRIP, GUESS_LIKES] : []),
+        ...(input.goals ? [LOG_GOAL] : []),
       ],
       tool_choice: { type: "auto" },
       messages: [

@@ -16,7 +16,31 @@ export interface Milestone {
   id: string; title: string; /** How they'll know it's true. */ proof: string | null; due: string;
   /** Goes it should take: the steps' own total once it has steps, an estimate before. */
   sessions: number; steps: Step[]; reached_on: string | null;
+  /** The number that makes it true, on one of the goal's tracks. Missing: only they can say. */
+  measure?: Measure | null;
+  /** Runs alongside the others ("Money saved" while planning the trip): no steps of its own, never the one they're on. */
+  side?: boolean;
+  /** Their numbers reached it, so losing the number takes it back. */
+  auto?: boolean;
+  /** They said "not yet" to a number: only they can call it now. */
+  hold?: boolean;
+  /** The "Reached" moment made for it. */
+  moment_id?: string | null;
 }
+/**
+ * count: done items on a list (poems, books). best: the highest single log (rounds without stopping).
+ * total: every log added up (money saved). latest: the last log (weight, monthly income).
+ */
+export type TrackKind = "count" | "best" | "total" | "latest";
+export const TRACK_KINDS = ["count", "best", "total", "latest"] as const;
+export interface Track {
+  id: string; kind: TrackKind; label: string; unit: string; /** count only: the list's slug. */ list: string | null;
+  /** Where they were before the path: 3 books already, 80 kg. */
+  from: number | null; /** Weigh-ins from Magnus Health fill it in. */ health: "weight" | null;
+  /** Items on the list that don't count for this goal. */ skip: string[];
+}
+export interface Measure { track: string; at: number }
+export interface Amount { track_id: string | null; amount: number | null; day: string }
 export interface Tick { step_id: string; day: string; kind: "step" | "small"; source: "tick" | "extra"; title: string }
 export interface Offer { stepId: string; small: boolean }
 
@@ -57,20 +81,22 @@ export function nthGoalDay(days: Weekday[], from: string, n: number): string {
 }
 
 export const stepSessions = (steps: Step[]) => steps.reduce((s, x) => s + x.times, 0);
-export const sessionsOf = (m: Milestone) => (m.steps.length ? stepSessions(m.steps) : m.sessions);
+export const sessionsOf = (m: Milestone) => (m.side ? 0 : m.steps.length ? stepSessions(m.steps) : m.sessions);
 
 /** Goes done at a step. The small version keeps the day, but doesn't move the step on. */
 export const doneOf = (stepId: string, log: Tick[]) => log.filter((l) => l.step_id === stepId && l.kind === "step").length;
 export const leftIn = (m: Milestone, log: Tick[]) => (m.steps.length ? m.steps.reduce((s, x) => s + Math.max(0, x.times - doneOf(x.id, log)), 0) : m.sessions);
 
-export const currentMilestone = (ms: Milestone[]) => ms.find((m) => !m.reached_on) ?? null;
+export const currentMilestone = (ms: Milestone[]) => ms.find((m) => !m.reached_on && !m.side) ?? null;
 export const currentStep = (m: Milestone | null, log: Tick[]) => m?.steps.find((s) => doneOf(s.id, log) < s.times) ?? null;
 
 /** step: something to do. check: every step is done, is the milestone true? plan: the next stretch has no steps yet. */
 export type PathState = "step" | "check" | "plan" | "finished";
-export function stateOf(ms: Milestone[], log: Tick[]): PathState {
+export function stateOf(ms: Milestone[], log: Tick[], met: Set<string> = new Set()): PathState {
   const m = currentMilestone(ms);
   if (!m) return "finished";
+  // The number is there: whatever steps are left, the question is whether they made it.
+  if (met.has(m.id)) return "check";
   if (!m.steps.length) return "plan";
   return currentStep(m, log) ? "step" : "check";
 }
@@ -111,7 +137,8 @@ export function layOut(ms: Milestone[], days: Weekday[], start: string, by: stri
   const fits = needed <= available;
   const stretch = needed ? Math.max(1, Math.min(MAX_SLACK, available / needed)) : 1;
   let sum = 0;
-  const out = ms.map((m) => { sum += sessionsOf(m); return { ...m, due: nthGoalDay(days, start, Math.max(1, Math.floor(sum * stretch))) }; });
+  // One that runs alongside is due with the next one after it.
+  const out = ms.map((m, i) => { sum += sessionsOf(m); return { ...m, due: nthGoalDay(days, start, Math.max(1, Math.floor((sum + (m.side ? sessionsOf(ms.slice(i).find((x) => !x.side) ?? m) : 0)) * stretch))) }; });
   const weeks = Math.max(1, (daysBetween(start, by) + 1) / 7);
   const need = Math.ceil(needed / weeks);
   return { milestones: out, lands: out[out.length - 1]?.due ?? start, fits, available, needed, needDays: fits ? null : need <= 7 && need > days.length ? need : null };
@@ -151,4 +178,55 @@ export function strip(days: Weekday[], log: Tick[], lockedOn: string, today: str
     if (d <= lockedOn || off.has(d) || !days.includes(weekdayOf(d))) return "off";
     return d === today ? "ahead" : "missed";
   });
+}
+
+// ---------------------------------------------------------------- numbers
+
+/** Where a track stands. Null: nothing to go on yet. `counted` is how many finished items are on its list. */
+export function valueOf(t: Track, logs: Amount[], counted = 0): number | null {
+  if (t.kind === "count") return (t.from ?? 0) + counted;
+  const mine = logs.filter((l) => l.track_id === t.id && l.amount != null).map((l) => l.amount!);
+  if (!mine.length) return t.from;
+  if (t.kind === "total") return tidy(mine.reduce((a, b) => a + b, t.from ?? 0));
+  if (t.kind === "best") return Math.max(...mine, t.from ?? -Infinity);
+  return mine[mine.length - 1]!;
+}
+const tidy = (n: number) => Math.round(n * 100) / 100;
+
+/** A number that goes down (weight) is one that starts above where it's going. */
+export const goesDown = (t: Track, logs: Amount[], at: number) => {
+  if (t.kind !== "latest") return false;
+  const start = t.from ?? logs.find((l) => l.track_id === t.id && l.amount != null)?.amount ?? null;
+  return start != null && at < start;
+};
+
+/** Whether the number got there. One that moves both ways counts once it has been there, so a heavier morning takes nothing back. */
+export function isMet(m: Pick<Milestone, "measure">, tracks: Track[], logs: Amount[], counts: Record<string, number>): boolean {
+  const t = m.measure && tracks.find((x) => x.id === m.measure!.track);
+  if (!t) return false;
+  const at = m.measure!.at;
+  if (t.kind !== "latest") return (valueOf(t, logs, counts[t.id] ?? 0) ?? -Infinity) >= at;
+  const down = goesDown(t, logs, at);
+  return logs.some((l) => l.track_id === t.id && l.amount != null && (down ? l.amount <= at : l.amount >= at));
+}
+
+/** Steps run out before the number is there: the step they repeat simply goes on. Null: nothing to repeat, so ask. */
+export function goOn(m: Milestone, log: Tick[], by = 5): Milestone | null {
+  if (!m.measure || !m.steps.length || currentStep(m, log)) return null;
+  const again = [...m.steps].reverse().find((s) => s.times > 1);
+  return again ? { ...m, steps: m.steps.map((s) => (s.id === again.id ? { ...s, times: Math.max(s.times, doneOf(s.id, log)) + by } : s)) } : null;
+}
+
+/** The next stretch of the same practice: the step they were repeating carries on, so nothing needs planning. */
+export function carryOn(from: Milestone, to: Milestone, id: string): Step[] {
+  const again = [...from.steps].reverse().find((s) => s.times > 1);
+  return again && to.measure && !to.steps.length ? [{ ...again, id, times: Math.max(2, to.sessions) }] : [];
+}
+
+/** Every measure points at a track that exists, and the last milestone is the goal itself, never one alongside. */
+export function sound(ms: Milestone[], tracks: Track[]): Milestone[] {
+  return ms.map((m, i) => ({
+    ...m, measure: m.measure && tracks.some((t) => t.id === m.measure!.track) && Number.isFinite(m.measure.at) ? m.measure : null,
+    side: !!m.side && i < ms.length - 1,
+  }));
 }

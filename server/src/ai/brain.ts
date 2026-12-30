@@ -230,6 +230,22 @@ export const SetRoutine = z.object({
 });
 export type SetRoutine = z.infer<typeof SetRoutine>;
 
+/** What they did for a locked goal: a line, a number, pages, or something finished. */
+export const LogGoal = z.object({
+  goal_id: z.string(),
+  /** Their exact words worth keeping with it: the line of the poem, a remark about the run. */
+  note: z.string().max(8000).nullable(),
+  track: z.string().max(60).nullable(),
+  amount: z.number().nullable(),
+  /** The book the pages were of, by id. */
+  item_id: z.string().nullable(),
+  did_step: z.boolean().nullable(),
+  finished: z.object({ title: z.string().max(300).nullable().default(null), text: z.string().max(20_000).nullable().default(null) }).nullable(),
+  /** The day it was, when not today. */
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+});
+export type LogGoal = z.infer<typeof LogGoal>;
+
 export type BrainAction =
   | { tool: "save_item"; input: SaveItem }
   | { tool: "update_item"; input: UpdateItem }
@@ -244,7 +260,8 @@ export type BrainAction =
   | { tool: "find_place"; input: FindPlace }
   | { tool: "pin_place"; input: PinPlace }
   | { tool: "note_trip"; input: NoteTrip }
-  | { tool: "guess_likes"; input: GuessLikes };
+  | { tool: "guess_likes"; input: GuessLikes }
+  | { tool: "log_goal"; input: LogGoal };
 
 export interface BrainInput {
   text: string | null;
@@ -302,6 +319,8 @@ export interface BrainInput {
   places?: { lines: string[]; canSearch: boolean; here: boolean } | null;
   /** For apps that show the "tell me more" card: the trips Magnus knows about, one line each. */
   learn?: { trips: string[] } | null;
+  /** The app can show what a message logged for a goal, and they have a locked goal. */
+  goals?: boolean;
 }
 
 export interface OrganizeContext {
@@ -347,13 +366,13 @@ export function parseToolCall(name: string, input: unknown): BrainAction | null 
   const schemas: Record<string, z.ZodTypeAny> = {
     save_item: SaveItem, update_item: UpdateItem, set_mode: SetMode, log_spend: LogSpend, edit_spend: EditSpend,
     move_item: MoveItem, tag_people: TagPeople, remember_person: RememberPerson, journal_candidate: JournalCandidate,
-    find_place: FindPlace, pin_place: PinPlace, set_routine: SetRoutine, note_trip: NoteTrip, guess_likes: GuessLikes,
+    find_place: FindPlace, pin_place: PinPlace, set_routine: SetRoutine, note_trip: NoteTrip, guess_likes: GuessLikes, log_goal: LogGoal,
   };
   const schema = schemas[name];
   if (!schema) return null;
   const parsed = schema.safeParse(
     name === "save_item" ? fillNulls(input, SAVE_ITEM_NESTED)
-      : name === "log_spend" || name === "edit_spend" || name === "move_item" || name === "remember_person" || name === "find_place" || name === "pin_place" || name === "set_routine" || name === "note_trip" ? fillShape(input, (schema as z.ZodObject<z.ZodRawShape>).shape) : input,
+      : name === "log_spend" || name === "edit_spend" || name === "move_item" || name === "remember_person" || name === "find_place" || name === "pin_place" || name === "set_routine" || name === "note_trip" || name === "log_goal" ? fillShape(input, (schema as z.ZodObject<z.ZodRawShape>).shape) : input,
   );
   if (!parsed.success) return null;
   return { tool: name, input: parsed.data } as BrainAction;

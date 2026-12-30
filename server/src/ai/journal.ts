@@ -151,7 +151,7 @@ const STRUCTURE_ENTRY = {
           properties: {
             ref: { ...str, description: "The reference from the list, e.g. R2." },
             quote: { ...str, description: "The few words in the entry that say it was done, copied exactly." },
-            amount: { anyOf: [{ type: "number" }, { type: "null" }], description: "P only: how many more units, when said (\"read 20 pages\": 20)." },
+            amount: { anyOf: [{ type: "number" }, { type: "null" }], description: "P: how many more units, when said (\"read 20 pages\": 20). M: the number they gave for it (\"ran 2 rounds\": 2), in its unit. Leave an M out when no number was said." },
             reached: { anyOf: [{ type: "number" }, { type: "null" }], description: "P only: where they got to, when said (\"on page 120 now\": 120)." },
           },
         },

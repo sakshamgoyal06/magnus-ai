@@ -9,6 +9,7 @@ import { runResumeTriggers } from "./domain/resume.js";
 import { checkGmail, checkNewSpends } from "./domain/moneyAlerts.js";
 import { syncGmailSpends, type SpendReader } from "./domain/spends.js";
 import { localDate } from "./domain/time.js";
+import { logsFromHealth } from "./domain/goalResults.js";
 import { healthDue, healthToken, syncHealth, type FetchFn } from "./domain/health.js";
 import { pruneLog, tagOpenItems, weeklyTasteSummary, type WhatNowWriter } from "./domain/pickNow.js";
 import type { Google } from "./google/google.js";
@@ -111,7 +112,11 @@ export async function runUserJobs(root: Db, u: { id: string; time_zone: string; 
   if (deps.health) {
     try {
       const token = (await healthToken(db)) ?? (u.is_owner ? deps.health.ownerToken ?? null : null);
-      if (token && (await healthDue(db, now))) await syncHealth(db, { url: deps.health.url, token }, today, deps.health.fetchFn);
+      if (token && (await healthDue(db, now))) {
+        const summary = await syncHealth(db, { url: deps.health.url, token }, today, deps.health.fetchFn);
+        // Weigh-ins and workouts move the goals that are measured by them.
+        await logsFromHealth(db, summary, { tz, now });
+      }
     } catch (e) {
       console.error("health sync", e instanceof Error ? e.message : e);
     }

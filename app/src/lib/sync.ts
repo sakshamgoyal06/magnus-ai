@@ -76,6 +76,16 @@ export async function call<T>(op: { method: "POST" | "PATCH" | "DELETE" | "PUT";
   return typeof r === "symbol" ? null : ((r as T) ?? null);
 }
 
+/** The same, for words that must not get lost: null still means kept for later, but a no from the server is an error. */
+export async function callOrThrow<T>(op: { method: "POST" | "PATCH" | "DELETE" | "PUT"; path: string; json?: unknown }, id = newId()): Promise<T | null> {
+  enqueue(id, "call", op);
+  emit("outbox");
+  const r = await runOne(id, "call", op);
+  if (typeof r === "symbol") return null;
+  if (r == null) throw new Error("LifeOS couldn't take that just now. Your words are still here, so try again in a bit.");
+  return r as T;
+}
+
 /** A photo for an item, kept on the phone until it's sent. It goes after the item itself. Call flush() to send. */
 export function queueItemPhoto(itemId: string, uri: string) {
   const id = newId();

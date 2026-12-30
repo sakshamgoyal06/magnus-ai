@@ -6,15 +6,17 @@ import { WEEKDAYS } from "../domain/comebacks.js";
 import type { Goal } from "../domain/goals.js";
 import { describeHistory, goalHistory } from "../domain/newYear.js";
 import {
-  CHANGE_KINDS, changePath, keepPlan, lockPath, makeMilestones, pathView, PathError, pathViews, reachMilestone, restartPath, setSteps, tickPath,
+  CHANGE_KINDS, changePath, keepPlan, lockPath, goalsToSetUp, makeMilestones, makeTracks, pathView, PathError, pathViews, reachMilestone, reopenMilestone, restartPath, setMilestones, setSteps, tickPath,
 } from "../domain/path.js";
 import { BUILT_IN_QUESTIONS, builtInNext, builtInPlan } from "../domain/pathBuiltIn.js";
-import { goalDays, layOut } from "../domain/pathPlan.js";
+import { countResult, editLog, finishResult, logGoal, removeLog } from "../domain/goalResults.js";
+import { listLists } from "../domain/lists.js";
+import { goalDays, layOut, sound, TRACK_KINDS } from "../domain/pathPlan.js";
 import { listProfile } from "../domain/profile.js";
 import { cleanDays, PARTS } from "../domain/rhythm.js";
 import { tryRoutine } from "../domain/routines.js";
 import { localDate } from "../domain/time.js";
-import { Pillar } from "../domain/types.js";
+import { ListName, Pillar, Rating } from "../domain/types.js";
 import { recordUsage } from "../domain/usage.js";
 
 type Handler = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) => void;
@@ -26,7 +28,15 @@ const Clock = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/);
 const Minutes = z.number().int().min(5).max(240);
 const GoalBody = z.object({ id: z.string().uuid().nullish(), pillar: Pillar, title: z.string().trim().min(1).max(200), why: line.nullish(), measure: line.nullish(), due: date });
 const StepBody = z.object({ id: z.string().max(40).nullish(), title: z.string().trim().min(1).max(300), minutes: z.number().min(1).max(240), times: z.number().min(1).max(200) });
-const MilestoneBody = z.object({ id: z.string().max(40).nullish(), title: z.string().trim().min(1).max(300), proof: line.nullish(), sessions: z.number().min(1).max(400), steps: z.array(StepBody).max(20).optional() });
+const MilestoneBody = z.object({ id: z.string().max(40).nullish(), title: z.string().trim().min(1).max(300), proof: line.nullish(), sessions: z.number().min(0).max(400), steps: z.array(StepBody).max(20).optional(),
+  measure: z.object({ track: z.string().max(40), at: z.number().finite() }).nullish(), side: z.boolean().optional() });
+const TrackBody = z.object({
+  id: z.string().min(1).max(40), kind: z.enum(TRACK_KINDS), label: z.string().trim().min(1).max(80), unit: z.string().max(30).nullish(), list: ListName.nullish(),
+  from: z.number().finite().nullish(), health: z.literal("weight").nullish(),
+});
+const Tracks = z.array(TrackBody).max(4).optional();
+const Key = z.string().min(8).max(80);
+const Amount = z.number().finite().min(0).max(1e9);
 const IfThen = z.object({ if: line, then: line });
 
 /** A goal's path: the journey that breaks it down and locks it in, the step for today, milestones, and changing the plan. */
@@ -73,19 +83,21 @@ export function pathRoutes(r: Router, h: Handler, deps: { db: Db; coach: PathCoa
           ...(saved?.milestones?.length ? [`milestones: ${saved.milestones.join("; ")}`] : []), ...(saved?.habit?.action ? [`steady action: ${saved.habit.action}`] : []),
           ...(saved?.minimum ? [`bad-day version: ${saved.minimum}`] : []), ...(saved?.fail_safe ? [`if ${saved.fail_safe.if}, then ${saved.fail_safe.then}`] : []),
         ],
+        lists: (await listLists(db)).map((l) => ({ slug: l.slug, name: l.name })),
         history: [...(older ? describeHistory(older) : []), ...(past && (past.done || past.slipped || past.dropped) ? describeHistory(past) : [])],
       },
     };
   }
 
   /** The plan with its dates, and what the days they picked would look like in a real week. */
-  async function laidOut(p: PlanDraft["milestones"] | z.infer<typeof MilestoneBody>[], b: { days: z.infer<typeof Days>; due: string; minutes: number; part?: z.infer<typeof PartBody>; at?: string | null; goalId?: string | null }) {
-    const { milestones, ...fit } = layOut(makeMilestones(p), cleanDays(b.days), today(), b.due);
+  async function laidOut(p: PlanDraft["milestones"] | z.infer<typeof MilestoneBody>[], b: { tracks?: z.infer<typeof TrackBody>[]; days: z.infer<typeof Days>; due: string; minutes: number; part?: z.infer<typeof PartBody>; at?: string | null; goalId?: string | null }) {
+    const { milestones, ...fit } = layOut(sound(makeMilestones(p), makeTracks(b.tracks)), cleanDays(b.days), today(), b.due);
     return { milestones, fit, week: await tryRoutine(db, { days: b.days, minutes: b.minutes, part: b.part ?? null, at: b.at ?? null, goalId: b.goalId ?? null }, ctx()) };
   }
   const PartBody = z.enum(PARTS).nullish();
   const When = { days: Days, minutes: Minutes, part: PartBody, at: Clock.nullish() };
 
+  r.get("/paths/setup", h(async (_req, res) => { res.json({ goals: await goalsToSetUp(db) }); }));
   r.get("/paths", h(async (_req, res) => { res.json({ paths: await pathViews(db, ctx()) }); }));
 
   // ---- the journey
@@ -103,20 +115,21 @@ export function pathRoutes(r: Router, h: Handler, deps: { db: Db; coach: PathCoa
     const out = await ask("path_plan", (c) => c.plan({ ...input, ...pace, answers: b.answers, feedback: b.feedback }));
     const plan = out ?? builtInPlan({
       title: b.goal.title, measure: b.goal.measure, milestones: saved?.milestones, action: saved?.habit?.action, small: saved?.minimum, obstacle: saved?.fail_safe,
-    }, pace);
-    res.json({ ...(await laidOut(plan.milestones, { ...b, due: b.goal.due, goalId: b.goal.id })), small: plan.small, obstacles: plan.obstacles, by: out ? "magnus" : "built_in" });
+    }, pace, input.pillar);
+    res.json({ ...(await laidOut(plan.milestones, { ...b, tracks: plan.tracks, due: b.goal.due, goalId: b.goal.id })), small: plan.small, obstacles: plan.obstacles,
+      tracks: plan.tracks ?? [], byWorkout: !!plan.byWorkout, doneMeans: plan.doneMeans || b.goal.measure || null, by: out ? "magnus" : "built_in" });
   }));
 
   // Dates and the week again after they change a milestone, a step, the days or the date. Plain code, so it's quick.
   r.post("/paths/fit", h(async (req, res) => {
-    const b = z.object({ milestones: z.array(MilestoneBody).min(1).max(8), due: date, goalId: z.string().uuid().nullish(), ...When }).parse(req.body);
+    const b = z.object({ milestones: z.array(MilestoneBody).min(1).max(8), due: date, goalId: z.string().uuid().nullish(), tracks: Tracks, ...When }).parse(req.body);
     res.json(await laidOut(b.milestones, b));
   }));
 
   r.post("/paths", guard(async (req, res) => {
     const b = z.object({
       lockKey: z.string().min(8).max(80), goal: GoalBody, milestones: z.array(MilestoneBody).min(1).max(8), ...When,
-      small: line.nullish(), obstacle: IfThen.nullish(), witness: z.string().max(80).nullish(),
+      small: line.nullish(), obstacle: IfThen.nullish(), witness: z.string().max(80).nullish(), tracks: Tracks, byWorkout: z.boolean().optional(),
     }).parse(req.body);
     res.status(201).json(await lockPath(db, b, ctx()));
   }));
@@ -134,6 +147,41 @@ export function pathRoutes(r: Router, h: Handler, deps: { db: Db; coach: PathCoa
   r.post("/paths/:id/reached", guard(async (req, res) => { 
     const b = z.object({ milestoneId: z.string().max(40).optional() }).parse(req.body ?? {});
     res.json(await reachMilestone(db, id(req), ctx(), b.milestoneId));
+  }));
+  r.post("/paths/:id/reopen", guard(async (req, res) => {
+    const b = z.object({ milestoneId: z.string().max(40) }).parse(req.body);
+    res.json(await reopenMilestone(db, id(req), b.milestoneId, ctx()));
+  }));
+  r.put("/paths/:id/milestones", guard(async (req, res) => {
+    const b = z.object({ milestones: z.array(MilestoneBody).min(1).max(10), tracks: Tracks, measure: line.nullable().optional(), byWorkout: z.boolean().optional() }).parse(req.body);
+    res.json(await setMilestones(db, id(req), b, ctx()));
+  }));
+
+  // ---- what they did, and what they finished
+  const logId = (req: Request) => z.string().uuid().parse(req.params.logId);
+  r.post("/paths/:id/log", guard(async (req, res) => {
+    const b = z.object({
+      key: Key, note: z.string().max(8000).nullish(), amount: Amount.nullish(), trackId: z.string().max(40).nullish(), itemId: z.string().uuid().nullish(),
+      day: date.nullish(), tick: z.enum(["step", "small"]).nullish(), had: z.number().int().min(0).optional(),
+    }).parse(req.body);
+    res.json((await logGoal(db, id(req), b, ctx())).path);
+  }));
+  r.patch("/paths/:id/log/:logId", guard(async (req, res) => {
+    const b = z.object({ note: z.string().max(8000).nullable().optional(), amount: Amount.nullable().optional() }).parse(req.body);
+    res.json(await editLog(db, id(req), logId(req), b, ctx()));
+  }));
+  r.delete("/paths/:id/log/:logId", guard(async (req, res) => { res.json(await removeLog(db, id(req), logId(req), ctx())); }));
+  r.post("/paths/:id/results", guard(async (req, res) => {
+    const b = z.object({
+      key: Key, itemId: z.string().uuid().nullish(), title: z.string().max(300).nullish(), text: z.string().max(20_000).nullable().optional(), rating: Rating.nullish(),
+      trackId: z.string().max(40).nullish(), day: date.nullish(), tick: z.boolean().optional(), had: z.number().int().min(0).optional(),
+    }).parse(req.body);
+    const out = await finishResult(db, id(req), b, ctx());
+    res.json({ path: out.path, item: out.item });
+  }));
+  r.put("/paths/:id/results/:itemId", guard(async (req, res) => {
+    const b = z.object({ count: z.boolean() }).parse(req.body);
+    res.json(await countResult(db, id(req), z.string().uuid().parse(req.params.itemId), b.count, ctx()));
   }));
   r.put("/paths/:id/steps", guard(async (req, res) => {
     const b = z.object({ steps: z.array(StepBody).min(1).max(20) }).parse(req.body);

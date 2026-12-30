@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Alert, Linking, Pressable, View } from "react-native";
 import { Icon, Tile } from "../../components/Icon";
 import { GmailDraftButton } from "../../components/GmailDraftButton";
+import { ItemGoal } from "../../components/ItemGoal";
 import { ItemPhotosCard } from "../../components/ItemPhotos";
 import { MoveSheet } from "../../components/MoveSheet";
 import { PeopleCard } from "../../components/PeopleCard";
@@ -191,6 +192,7 @@ export default function ItemScreen() {
       </Panel>
 
       <PeopleCard item={item} />
+      <ItemGoal item={item} onChange={() => void load()} />
 
       {item.list === "watch" || item.list === "songs" ? <YouTubeCard item={item} onChange={(i) => { patchCachedItem(i); setItem(i); emit("items"); }} /> : null}
 

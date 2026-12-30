@@ -43,8 +43,8 @@ export default function Lists() {
   // Before the first fetch (or offline on an old cache) show the starter lists. After it, an empty
   // starter list stays out of the way until something lands on it; lists you made always show.
   const live = data?.lists ? data.lists.filter((l) => !l.archived_at) : null;
-  const slugs = live ? live.filter((l) => !l.starter || l.want || l.doing || l.done_this_year).map((l) => l.slug) : [...LISTS];
-  const hidden = live ? live.filter((l) => l.starter && !l.want && !l.doing && !l.done_this_year).map((l) => listMeta(l.slug).label) : [];
+  const slugs = live ? live.filter((l) => !l.starter || l.want || l.doing || l.done_this_year || l.done).map((l) => l.slug) : [...LISTS];
+  const hidden = live ? live.filter((l) => l.starter && !l.want && !l.doing && !l.done_this_year && !l.done).map((l) => listMeta(l.slug).label) : [];
   const counts = (l: string) => {
     const s = data?.lists.find((x) => x.slug === l);
     if (s) return s;

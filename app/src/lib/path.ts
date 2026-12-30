@@ -6,7 +6,13 @@ import { describeDays, span, WEEK, type DayLoad, type Part, type RPillar, type W
  * plain Node.
  */
 export interface PStep { id: string; title: string; minutes: number; times: number; done?: number }
-export interface PMilestone { id: string; title: string; proof: string | null; due: string; sessions: number; steps: PStep[]; reached_on: string | null; left?: number; total?: number }
+export interface PMilestone { id: string; title: string; proof: string | null; due: string; sessions: number; steps: PStep[]; reached_on: string | null; left?: number; total?: number;
+  measure?: { track: string; at: number } | null; side?: boolean; auto?: boolean; met?: boolean; /** "1 of 3 poems" */ line?: string | null }
+export type TrackKind = "count" | "best" | "total" | "latest";
+export interface PTrack { id: string; kind: TrackKind; label: string; unit: string; list: string | null; from: number | null; health: "weight" | null; value?: number | null; target?: number | null }
+export interface GoalLog { id: string; kind: "log" | "finish"; track_id: string | null; day: string; amount: number | null; note: string | null; item_id: string | null; item_title?: string | null; source: "you" | "chat" | "journal" | "health" }
+export interface GoalItem { id: string; track: string; title: string; notes: string | null; status: string; progress: { current?: number; total?: number; unit?: string } | null; on: string | null }
+export interface HistoryDay { day: string; state: StripDay; did: string[]; logs: GoalLog[]; finished: { id: string; title: string }[] }
 export interface FailSafe { if: string; then: string }
 export type StripDay = "step" | "small" | "missed" | "off" | "ahead";
 export type ChangeKind = "later" | "fewer_days" | "more_days" | "smaller";
@@ -22,7 +28,11 @@ export interface PathView {
   spare: number; lands: string | null; ask: "missed" | "late" | null; options: PathOption[];
   strip: StripDay[]; changes: { on: string; kind: ChangeKind; reason: string | null; line: string }[];
   totals: { steps: number; small: number; days: number };
+  /** Missing on a copy kept from before the update. */
+  canLog?: boolean; byWorkout?: boolean; tracks?: PTrack[]; results?: GoalItem[]; working?: GoalItem[]; waiting?: { id: string; title: string; track: string }[]; history?: HistoryDay[];
 }
+/** A focus goal with no path yet, with the days it already keeps. */
+export interface ToSetUp { goal: { id: string; title: string; pillar: RPillar; why: string | null; measure: string | null; due_date: string | null }; action: string | null; days: Weekday[]; time: string | null; minutes: number }
 export interface Fit { lands: string; fits: boolean; available: number; needed: number; needDays: number | null }
 export interface WeekTry { time: string; days: Pick<DayLoad, "day" | "left" | "level">[] }
 export interface Question { q: string; options: string[] }
@@ -40,6 +50,7 @@ export interface PathDraft {
   /** What the plan was made from. When it no longer matches, the plan is made again. */
   madeFrom: string | null;
   small: string; obstacles: FailSafe[]; obstacle: FailSafe; witness: string;
+  tracks?: PTrack[]; byWorkout?: boolean;
 }
 
 export const blankDraft = (lockKey: string): PathDraft => ({
@@ -76,13 +87,17 @@ export function pickDays(loads: Pick<DayLoad, "day" | "left">[], n = 4): Weekday
 export function lockBody(d: PathDraft) {
   return {
     lockKey: d.lockKey, goal: goalBody(d), days: d.days, minutes: d.minutes, part: d.part === "any" ? null : d.part,
+    /** The time they were shown is the time they get. */
+    at: d.week?.time ?? null,
     milestones: d.milestones.filter((m) => m.title.trim()).map(milestoneBody),
     small: d.small.trim() || null, obstacle: d.obstacle.if.trim() && d.obstacle.then.trim() ? d.obstacle : null, witness: d.witness.trim() || null,
+    tracks: (d.tracks ?? []).map(trackBody), byWorkout: !!d.byWorkout,
   };
 }
 export const goalBody = (d: PathDraft) => ({ id: d.goalId, pillar: d.pillar, title: d.title.trim(), why: d.why.trim() || null, measure: d.measure.trim() || null, due: d.due });
 export const stepBody = (s: PStep) => ({ id: s.id, title: s.title.trim(), minutes: s.minutes, times: s.times });
-export const milestoneBody = (m: PMilestone) => ({ id: m.id, title: m.title.trim(), proof: m.proof?.trim() || null, sessions: m.sessions, steps: m.steps.filter((s) => s.title.trim()).map(stepBody) });
+export const milestoneBody = (m: PMilestone) => ({ id: m.id, title: m.title.trim(), proof: m.proof?.trim() || null, sessions: m.sessions, steps: m.steps.filter((s) => s.title.trim()).map(stepBody), measure: m.measure ?? null, side: !!m.side });
+export const trackBody = ({ id, kind, label, unit, list, from, health }: PTrack) => ({ id, kind, label, unit, list, from, health });
 
 // ---------------------------------------------------------------- dates
 
@@ -159,3 +174,72 @@ export const move = <T,>(xs: T[], from: number, by: number): T[] => {
   [out[from], out[to]] = [out[to]!, out[from]!];
   return out;
 };
+
+// ---------------------------------------------------------------- what they did
+
+/** Lists of things they write: what's logged is a line of the piece. */
+export const WRITES = new Set(["poetry", "stories"]);
+/** What a log for this goal is about: a line they write, pages of a book, a number, or just words. */
+export function logShape(p: Pick<PathView, "tracks">): { kind: "write" | "pick" | "number" | "words"; list: PTrack | null; numbers: PTrack[] } {
+  const tracks = p.tracks ?? [];
+  const list = tracks.find((x) => x.kind === "count") ?? null;
+  const numbers = tracks.filter((x) => x.kind !== "count");
+  return { list, numbers, kind: list ? (WRITES.has(list.list ?? "") ? "write" : "pick") : numbers.length ? "number" : "words" };
+}
+/** The button that opens it. */
+export const logVerb = (p: Pick<PathView, "tracks">, again = false) => ({ write: again ? "Write another line" : "Write today's line", pick: "Log what you did", number: "Log how it went", words: "Note what you did" })[logShape(p).kind];
+
+/** "poems" to "poem": what one of them is called. */
+export const oneOf = (unit: string) => (/[^aeiou\s]ies$/i.test(unit) && !/movies$/i.test(unit) ? unit.replace(/ies$/i, "y") : unit.replace(/s$/i, ""));
+
+export const num = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+/** "20 pages", but "₹1,50,000". */
+export const withUnit = (n: number, unit?: string | null) => (!unit ? num(n) : /^[₹$€£¥]$/.test(unit.trim()) ? `${unit.trim()}${num(n)}` : `${num(n)} ${unit}`);
+/** "2,500.5" or "2.5" as typed. Null when it isn't a number yet. */
+export function readNumber(s: string): number | null {
+  const n = Number(s.replace(/,/g, "").trim());
+  return s.trim() && Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+/** "4 of 12", "best 2.5, going for 5", for a tile on the goal's page. */
+export function trackLine(x: PTrack): { big: string; small: string } {
+  if (x.kind === "best" || x.kind === "latest") {
+    if (x.value == null) return x.target != null ? { big: withUnit(x.target, x.unit), small: "to reach" } : { big: "–", small: "nothing logged yet" };
+    return { big: withUnit(x.value, x.unit), small: [x.kind === "best" ? "best so far" : "now", x.target != null ? `${withUnit(x.target, x.unit)} to reach` : null].filter(Boolean).join(", ") };
+  }
+  const going = x.target != null ? `of ${withUnit(x.target, x.unit)}` : x.unit;
+  return { big: x.value == null ? "0" : num(x.value), small: going };
+}
+export const logAmount = (l: Pick<GoalLog, "amount" | "track_id">, tracks: PTrack[] = [], pages = "pages") => {
+  if (l.amount == null) return null;
+  const unit = l.track_id ? tracks.find((x) => x.id === l.track_id)?.unit ?? "" : pages;
+  return withUnit(l.amount, unit);
+};
+
+/** Milestones reached by what was just logged. */
+export const justReached = (before: Pick<PathView, "milestones">, after: Pick<PathView, "milestones">) =>
+  after.milestones.filter((m) => m.reached_on && !before.milestones.find((b) => b.id === m.id)?.reached_on);
+
+const SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const dayName = (day: string, today: string) => (day === today ? "Today" : day === addDays(today, -1) ? "Yesterday" : `${SHORT[utc(day).getUTCDay()]} ${niceDay(day, today)}`);
+/** Late is fine for a week. */
+export const canCatchUp = (h: Pick<HistoryDay, "day" | "state">, today: string) => h.state === "missed" && daysTo(h.day, today) <= 7;
+
+/** How a milestone is known: by a number, or by their own word. */
+export function measureText(m: Pick<PMilestone, "measure" | "line">, tracks: PTrack[] = []): string | null {
+  if (m.line) return m.line;
+  const x = m.measure && tracks.find((y) => y.id === m.measure!.track);
+  return x ? ((n) => (x.kind === "best" ? `When you do ${n} in one go` : x.kind === "latest" ? `When it's ${n}` : `When you have ${n}`))(withUnit(m.measure!.at, x.unit)) : null;
+}
+
+/** New milestones go before the last one: the last is the goal itself. */
+export const addMilestone = (ms: PMilestone[], m: PMilestone) => (ms.length < 2 ? [m, ...ms].sort((a, b) => b.steps.length - a.steps.length) : [...ms.slice(0, -1), m, ms[ms.length - 1]!]);
+
+/** Drafting an old goal: what it already has, so nothing is asked again. */
+export function draftFrom(g: ToSetUp, lockKey: string, today: string): PathDraft {
+  const year = today.slice(5) > "12-14" ? Number(today.slice(0, 4)) + 1 : Number(today.slice(0, 4));
+  return {
+    ...blankDraft(lockKey), stage: "way", goalId: g.goal.id, pillar: g.goal.pillar, title: g.goal.title, why: g.goal.why ?? "", measure: g.goal.measure ?? "",
+    due: g.goal.due_date && g.goal.due_date > today ? g.goal.due_date : `${year}-12-31`, questions: [], days: g.days, minutes: g.minutes,
+  };
+}

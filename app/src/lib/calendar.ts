@@ -22,12 +22,15 @@ export const setChosenCalendars = (ids: string[] | null) => setKv("calendars.cho
 
 export interface CalEvent extends Span { location: string | null; color: string; calendar: string }
 
-export async function eventsBetween(start: Date, end: Date): Promise<CalEvent[]> {
-  if (!(await calendarAllowed())) return [];
+export const eventsBetween = async (start: Date, end: Date): Promise<CalEvent[]> => (await readEvents(start, end)) ?? [];
+
+/** The same, but null when there is no calendar to read (no access, or none chosen), which is not the same as a free one. */
+export async function readEvents(start: Date, end: Date): Promise<CalEvent[] | null> {
+  if (!(await calendarAllowed())) return null;
   const cals = await Calendar.getCalendars();
   const chosen = chosenCalendars();
   const use = chosen ? cals.filter((c) => chosen.includes(c.id)) : cals;
-  if (!use.length) return [];
+  if (!use.length) return null;
   const colors = new Map(cals.map((c) => [c.id, c.color ?? "#888"]));
   const names = new Map(cals.map((c) => [c.id, c.title]));
   const evs = await Calendar.listEvents(use, start, end);

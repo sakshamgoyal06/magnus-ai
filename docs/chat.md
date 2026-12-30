@@ -41,3 +41,13 @@ Not copied: Claude's voice mode (Magnus has dictation, see chat-box.md), artifac
 - `POST /v1/captures/stream` `{ clientId, kind: "text" | "voice", text, capturedAt? }`: server-sent events as above.
 - `POST /v1/captures/:id/feedback` `{ rating: "up" | "down" | null, note? }`: stored in `captures.result.feedback`. `GET /v1/captures` returns `feedback`.
 - No database migration: both live in existing columns.
+
+## Your coming calendar
+
+Each message carries the phone's calendar for today and the next 14 days (`calendarAhead` on `/captures` and
+`/captures/stream`), so "am I free on Thursday?" has an answer. `app/src/lib/calendarAhead.ts` picks what to send,
+`server/src/domain/phoneCalendar.ts` turns it into one line per busy day. It is used for that one answer and never stored.
+
+- `through` is the last day read in full. Magnus is told he can't see past it, so a cut-off day never looks free.
+- No calendar access, none chosen, or a slow read sends nothing, which is different from an empty calendar.
+- `calendar` (today only) stays as it was: the day plan for a task dump uses it.

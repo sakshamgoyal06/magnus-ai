@@ -207,6 +207,14 @@ export function createApp(deps: AppDeps) {
     (v) => (typeof v === "string" ? (() => { try { return JSON.parse(v); } catch { return null; } })() : v),
     z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).nullish(),
   );
+  /** The phone's calendar from today on. A bad one is dropped: it must never stop a message. */
+  const CalendarAhead = z.preprocess(
+    (v) => (typeof v === "string" ? (() => { try { return JSON.parse(v); } catch { return null; } })() : v),
+    z.object({
+      through: date,
+      events: z.array(z.object({ title: z.string().max(300), start: z.string().max(40), end: z.string().max(40).nullish(), allDay: z.boolean().nullish() })).max(200),
+    }).nullish().catch(null),
+  );
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -362,6 +370,7 @@ export function createApp(deps: AppDeps) {
       listSlug: z.string().max(60).optional(),
       capturedAt: z.string().optional(),
       here: Here,
+      calendarAhead: CalendarAhead,
       bedtime: z.literal("1").optional(),
     }).parse(req.body);
     const [seen] = await db.query(`select 1 from captures where client_id = $1`, [body.clientId]);
@@ -406,6 +415,7 @@ export function createApp(deps: AppDeps) {
         title: z.string().max(300), start: z.string().max(40), end: z.string().max(40).nullish(), allDay: z.boolean().nullish(),
       })).max(60).nullish(),
       here: Here,
+      calendarAhead: CalendarAhead,
     }).parse(req.body);
     const user = res.locals.user as AuthUser;
     const key = `${user.id}:${body.clientId}`;

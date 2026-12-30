@@ -133,6 +133,17 @@ describe("API", () => {
     expect(stopped.body).toEqual({ ok: true, stopped: false });
   });
 
+  it("a broken phone calendar never stops a message", async () => {
+    for (const [n, calendarAhead] of [{ through: "soon" }, "{nope", { through: "2026-12-10", events: [{ title: "Dentist", start: "2026-12-05T04:30:00Z" }] }].entries()) {
+      const r = await fetch(`${base}/v1/captures/stream`, {
+        method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ clientId: `client-ahead-${n}`, kind: "text", text: `am I free on day ${n}?`, calendarAhead }),
+      });
+      expect(r.status).toBe(200);
+      expect(await r.text()).toContain("event: done");
+    }
+  });
+
   it("closes the day over the API, and keeps the nudge time", async () => {
     const r = await call("/v1/day/review");
     expect(r.body.closed).toBeNull();

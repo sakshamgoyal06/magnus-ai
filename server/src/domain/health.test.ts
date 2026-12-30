@@ -4,6 +4,7 @@ import { createTestDb } from "../db/testDb.js";
 import { runUserJobs } from "../jobs.js";
 import { chatContext, describeContext } from "./chatContext.js";
 import { describeHealth, fetchHealthSummary, healthDue, healthToken, readHealthSummary, syncHealth, type FetchFn, type HealthSummary } from "./health.js";
+import { setHealthScore } from "./today.js";
 
 const TODAY = "2026-12-21";
 const cfg = { url: "https://health.example/", token: "mgt_test" };
@@ -78,6 +79,34 @@ describe("health app link", () => {
   it("doesn't set a score from a summary for another day", async () => {
     await syncHealth(db, cfg, "2026-12-22", answering(200, summary()));
     expect(await db.query(`select 1 from day_log`)).toEqual([]);
+  });
+
+  it("a paused plan is no score, not a score of 0", async () => {
+    // Before the pause was noticed the 0 was saved as a low-energy day; a score they tapped is theirs.
+    await setHealthScore(db, TODAY, 0, "health_app");
+    await setHealthScore(db, "2026-12-20", 30, "tap");
+    const s = summary();
+    const paused = summary({
+      status: { ...s.status, score: 0, onTrack: false, logging: { lastLogDate: "2026-12-18", daysSinceLog: 3 }, pauses: [{ scope: "all", reason: "travel", endDate: "2027-01-04" }] },
+      days: [{ date: "2026-12-20", score: 0, flag: "paused" }, { date: TODAY, score: 0, onTrack: false, flag: "paused", readings: { steps: 12000 } }],
+    });
+    await syncHealth(db, cfg, TODAY, answering(200, paused));
+    const days = await db.query(`select day::text, health_score, score_source, day_mode from day_log order by day`);
+    expect(days).toEqual([
+      { day: "2026-12-20", health_score: 30, score_source: "tap", day_mode: "recover" },
+      { day: TODAY, health_score: null, score_source: null, day_mode: null },
+    ]);
+    const kept = (await readHealthSummary(db))!.summary!;
+    expect(kept.status?.score).toBeUndefined();
+    expect(kept.days?.map((d) => d.score)).toEqual([null, null]);
+    for (const text of [describeHealth(kept, new Date().toISOString())!, describeHealth(paused, new Date().toISOString())!]) {
+      expect(text).toContain("plan is paused, so there is no score today");
+      expect(text).toContain("12,000 steps, plan paused");
+      expect(text).not.toMatch(/score 0|0\/100|no food logged/);
+    }
+    // The plan starts again: the score counts again.
+    await syncHealth(db, cfg, TODAY, answering(200, summary()));
+    expect((await db.query<{ day_mode: string }>(`select day_mode from day_log where day = $1`, [TODAY]))[0]!.day_mode).toBe("push");
   });
 
   it("keeps the old copy and the error when a fetch fails", async () => {

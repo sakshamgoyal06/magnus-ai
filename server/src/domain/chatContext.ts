@@ -25,6 +25,8 @@ export interface ChatContext {
   moments?: { day: string; text: string; photos: number }[];
   threads: { title: string; kind: string; status: string; days: number }[];
   upcoming: { when: string; type: string; title: string }[];
+  /** The phone's calendar for the coming days as lines (phoneCalendar.ts), when the app sent it. */
+  phone?: string[];
   goals: {
     id?: string; pillar: string; title: string; status: string; why?: string | null; measure?: string | null;
     /** Open items linked to the goal. Empty means it has no next step. */
@@ -154,6 +156,7 @@ export function describeContext(c: ChatContext): string {
   }
   if (c.health) out.push(c.health);
   if (c.upcoming.length) out.push("Coming up (next 7 days):", ...c.upcoming.map((u) => `- ${u.when} · ${u.type} · ${u.title}`));
+  if (c.phone?.length) out.push(...c.phone);
   if (c.threads.length) {
     out.push("On their mind (from the journal):", ...c.threads.map((t) => `- ${t.title} (${t.kind}, ${t.status}, ${t.days} days)`));
   }

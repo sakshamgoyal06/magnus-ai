@@ -1,30 +1,60 @@
 name: router-eval
 
-# Scores the capture router on the private labelled set (stored as the ROUTER_EVAL_CASES secret,
-# never in this public repository). Logs show only counts and kinds, no words.
+# The filing check: scores the capture router on the private labelled set (stored as the
+# ROUTER_EVAL_CASES secret, never in this public repository). Logs show only counts and kinds, no words.
+#
+# Every run calls the real AI and costs money, so it never starts by itself, and it is disabled in GitHub
+# Actions. ALWAYS ASK SAKSHAM BEFORE ENABLING OR RUNNING IT, each time. See docs/filing-check.md.
+#
+# Hard limits: MAX_RUNS this month (UTC) for each set, and MAX_USD for one run.
+# The most a month can cost: 8 x $0.30 + 1 x $0.60 = $3.00.
 on:
   workflow_dispatch:
     inputs:
-      smart:
-        description: "Force the smart model (Sonnet) for every case instead of the real router"
-        type: boolean
-        default: false
-  pull_request:
-    paths: ["server/src/ai/**", "server/src/domain/organize.ts", "server/src/domain/filing.ts", "server/src/domain/captures.ts", "server/src/scripts/evalRouter.ts"]
+      set:
+        description: "core: 25 samples, the everyday check. full: every sample, once a month at most"
+        type: choice
+        options: [core, full]
+        default: core
+
+permissions:
+  contents: read
+  actions: read
+
+# One at a time, so two runs can't both take the month's last slot.
+concurrency:
+  group: router-eval
 
 jobs:
   eval:
     runs-on: ubuntu-latest
-    # Forks never get the secrets; skip there instead of failing.
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: server
     env:
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      ROUTER_EVAL_CASES: ${{ secrets.ROUTER_EVAL_CASES }}
+      SET: ${{ inputs.set }}
+      MAX_RUNS: ${{ inputs.set == 'full' && '1' || '8' }}
+      MAX_USD: ${{ inputs.set == 'full' && '0.60' || '0.30' }}
     steps:
       - uses: actions/checkout@v4
+      # Each run that gets past this leaves a marker before any AI call, so runs that fail count too.
+      # If the count can't be read, the run stops here.
+      - name: Check this month's limit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          month=$(date -u +%Y-%m)
+          used=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=filing-check-$SET-$month&per_page=100" --jq '.total_count')
+          [[ "$used" =~ ^[0-9]+$ ]] || { echo "::error::Could not read this month's count."; exit 1; }
+          echo "$SET runs used in $month: $used of $MAX_RUNS" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$used" -ge "$MAX_RUNS" ]; then
+            echo "::error::This month's limit of $MAX_RUNS $SET runs is used up. No AI calls were made."
+            exit 1
+          fi
+          echo "MARKER=filing-check-$SET-$month" >> "$GITHUB_ENV"
+          echo "$SET" > "$RUNNER_TEMP/marker.txt"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -32,13 +62,20 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: npm ci
       - name: Write cases
+        env:
+          ROUTER_EVAL_CASES: ${{ secrets.ROUTER_EVAL_CASES }}
         run: |
-          if [ -z "$ROUTER_EVAL_CASES" ] || [ -z "$ANTHROPIC_API_KEY" ]; then
-            echo "ROUTER_EVAL_CASES or ANTHROPIC_API_KEY secret not set; skipping." >> "$GITHUB_STEP_SUMMARY"
-            echo "skip=1" >> "$GITHUB_ENV"
-            exit 0
-          fi
+          set -euo pipefail
+          [ -n "$ROUTER_EVAL_CASES" ] || { echo "::error::The ROUTER_EVAL_CASES secret is not set."; exit 1; }
           printf '%s' "$ROUTER_EVAL_CASES" | base64 -d > "$RUNNER_TEMP/cases.jsonl"
+      - name: Count this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.MARKER }}
+          path: ${{ runner.temp }}/marker.txt
+          if-no-files-found: error
+          retention-days: 40
       - name: Score
-        if: env.skip != '1'
-        run: npx tsx src/scripts/evalRouter.ts "$RUNNER_TEMP/cases.jsonl" --quiet --min 75 ${{ inputs.smart && '--smart' || '' }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: npx tsx src/scripts/evalRouter.ts "$RUNNER_TEMP/cases.jsonl" --quiet --min 75 --max-usd "$MAX_USD" ${{ inputs.set == 'core' && '--core' || '' }}

@@ -4,7 +4,7 @@ import { PERSON_ROLES } from "../domain/people.js";
 import { REPEAT_EVERY, WEEKDAYS } from "../domain/comebacks.js";
 import { PARTS, PRIORITIES } from "../domain/rhythm.js";
 import { describeContext } from "../domain/chatContext.js";
-import { parseToolCall, SPEND_CATEGORY_NAMES, type Brain, type BrainAction, type BrainInput, type BrainOutput, type OrganizeContext } from "./brain.js";
+import { checkToolCall, SPEND_CATEGORY_NAMES, type Brain, type BrainAction, type BrainInput, type BrainOutput, type OrganizeContext } from "./brain.js";
 
 const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
 const str = { type: "string" };
@@ -635,6 +635,8 @@ export class ClaudeBrain implements Brain {
     apiKey?: string; model: string; effort: "low" | "medium" | "high";
     /** "off": answer straight away with no thinking first. Much faster; for the everyday tier. */
     thinking?: "off" | "adaptive";
+    /** How long the fixed instructions stay cached. An hour suits real use; the filing check's calls are seconds apart, so 5 minutes is cheaper. */
+    cacheTtl?: "5m" | "1h";
   }) {
     this.client = new Anthropic(opts.apiKey ? { apiKey: opts.apiKey } : {});
   }
@@ -678,7 +680,7 @@ export class ClaudeBrain implements Brain {
     const noThinking = this.opts.thinking === "off" ? thinkingOff(this.opts.model) : null;
     // Messages come minutes or hours apart, so the default 5-minute cache was almost never hit.
     // An hour keeps the fixed instructions warm across a normal stretch of use.
-    const cache = { type: "ephemeral" as const, ttl: "1h" as const };
+    const cache = { type: "ephemeral" as const, ttl: this.opts.cacheTtl ?? ("1h" as const) };
     const fixed: Anthropic.Beta.Messages.BetaTextBlockParam[] = [
       { type: "text" as const, text: noThinking ? `${SYSTEM}\n\n${NO_THINKING_NOTE}` : SYSTEM },
       ...(input.organize ? [{ type: "text" as const, text: ORGANIZE }] : []),
@@ -738,6 +740,7 @@ export class ClaudeBrain implements Brain {
     const usage = {
       input: response.usage.input_tokens, output: response.usage.output_tokens,
       cacheRead: response.usage.cache_read_input_tokens ?? 0,
+      cacheWrite: response.usage.cache_creation_input_tokens ?? 0,
     };
 
     if (response.stop_reason === "refusal") {
@@ -745,17 +748,18 @@ export class ClaudeBrain implements Brain {
     }
     const actions: BrainAction[] = [];
     let invalid = 0;
+    const problems: string[] = [];
     const texts: string[] = [];
     for (const block of response.content) {
       if (block.type === "tool_use") {
-        const action = parseToolCall(block.name, block.input);
-        if (action) actions.push(action);
-        else invalid++;
+        const checked = checkToolCall(block.name, block.input);
+        if (checked.ok) actions.push(checked.action);
+        else { invalid++; problems.push(...checked.problems); }
       } else if (block.type === "text" && block.text.trim()) {
         texts.push(block.text.trim());
       }
     }
-    return { actions, reply: texts.join("\n") || null, invalid, model: response.model, usage };
+    return { actions, reply: texts.join("\n") || null, invalid, model: response.model, usage, ...(problems.length ? { problems } : {}) };
   }
 }
 

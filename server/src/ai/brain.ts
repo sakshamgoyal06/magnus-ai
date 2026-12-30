@@ -354,7 +354,9 @@ export interface BrainOutput {
   model?: string;
   /** The model declined; the router tries the next tier. */
   refused?: boolean;
-  usage?: { input: number; output: number; cacheRead: number };
+  usage?: { input: number; output: number; cacheRead: number; cacheWrite?: number };
+  /** Why tool calls failed validation: tool, field and kind of problem, never the person's words. */
+  problems?: string[];
 }
 
 /** The seam the capture pipeline depends on: Claude in production, a fake in tests. */
@@ -363,19 +365,25 @@ export interface Brain {
 }
 
 export function parseToolCall(name: string, input: unknown): BrainAction | null {
+  const r = checkToolCall(name, input);
+  return r.ok ? r.action : null;
+}
+
+/** The same check, saying what was wrong: "save_item fit.minutes too_small". Field names only, no values. */
+export function checkToolCall(name: string, input: unknown): { ok: true; action: BrainAction } | { ok: false; problems: string[] } {
   const schemas: Record<string, z.ZodTypeAny> = {
     save_item: SaveItem, update_item: UpdateItem, set_mode: SetMode, log_spend: LogSpend, edit_spend: EditSpend,
     move_item: MoveItem, tag_people: TagPeople, remember_person: RememberPerson, journal_candidate: JournalCandidate,
     find_place: FindPlace, pin_place: PinPlace, set_routine: SetRoutine, note_trip: NoteTrip, guess_likes: GuessLikes, log_goal: LogGoal,
   };
   const schema = schemas[name];
-  if (!schema) return null;
+  if (!schema) return { ok: false, problems: ["unknown tool"] };
   const parsed = schema.safeParse(
     name === "save_item" ? fillNulls(input, SAVE_ITEM_NESTED)
       : name === "log_spend" || name === "edit_spend" || name === "move_item" || name === "remember_person" || name === "find_place" || name === "pin_place" || name === "set_routine" || name === "note_trip" || name === "log_goal" ? fillShape(input, (schema as z.ZodObject<z.ZodRawShape>).shape) : input,
   );
-  if (!parsed.success) return null;
-  return { tool: name, input: parsed.data } as BrainAction;
+  if (!parsed.success) return { ok: false, problems: parsed.error.issues.map((i) => `${name} ${i.path.join(".") || "input"} ${i.code}`) };
+  return { ok: true, action: { tool: name, input: parsed.data } as BrainAction };
 }
 
 /** Missing optional fields on the spend tools count as null. */

@@ -115,5 +115,5 @@ export class RoutedBrain implements Brain {
 function sum(a?: BrainOutput["usage"], b?: BrainOutput["usage"]) {
   if (!a) return b;
   if (!b) return a;
-  return { input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead };
+  return { input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: (a.cacheWrite ?? 0) + (b.cacheWrite ?? 0) };
 }

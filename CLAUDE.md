@@ -6,3 +6,4 @@
 - Keep the user's original words on every item. Never translate Hindi or Urdu text.
 - Every change Magnus makes shows as a card with Edit and Undo.
 - `archive/` is read-only reference. Do not build, test or import from it.
+- The filing check (`router-eval`) costs money on every run and is switched off. Never enable or run it without asking Saksham first, each time, and only ask for a change to filing itself. Limits and how: `docs/filing-check.md`.

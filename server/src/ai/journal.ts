@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
+import { toolChoice, toolNudge } from "./toolChoice.js";
 
 /**
  * Journal structuring. One cheap model call per entry: Haiku, escalating to Sonnet only when
@@ -226,7 +227,7 @@ export class ClaudeJournaler implements Journaler {
     ].join("\n");
     const response = await this.client.beta.messages.create({
       model: this.opts.model,
-      max_tokens: 4000,
+      max_tokens: 6000,
       ...this.extra,
       output_config: { effort: this.opts.effort },
       system: [
@@ -234,8 +235,8 @@ export class ClaudeJournaler implements Journaler {
         { type: "text", text: context },
       ],
       tools: [STRUCTURE_ENTRY],
-      tool_choice: { type: "tool", name: "structure_entry" },
-      messages: [{ role: "user", content: `Journal entry:\n${input.text}` }],
+      tool_choice: toolChoice(this.opts.model, "structure_entry"),
+      messages: [{ role: "user", content: `Journal entry:\n${input.text}${toolNudge(this.opts.model, "structure_entry")}` }],
     });
     const usage = {
       input: response.usage.input_tokens, output: response.usage.output_tokens,
@@ -279,7 +280,7 @@ export class ClaudeJournaler implements Journaler {
   async weekBook(input: WeekInput): Promise<WeekOutput> {
     const response = await this.client.beta.messages.create({
       model: this.opts.model,
-      max_tokens: 3000,
+      max_tokens: 6000,
       ...this.extra,
       output_config: { effort: this.opts.effort },
       system:
@@ -291,8 +292,8 @@ export class ClaudeJournaler implements Journaler {
         "one sentence or less, from different days where you can. Never from writing marked low, and never something painful, private about someone else, or about money.\n" +
         "- trip: only when they were clearly away from home for two days or more. The place in their word for it, and the first and last day of being away inside this week.",
       tools: [WEEK_PAGE],
-      tool_choice: { type: "tool", name: "week_page" },
-      messages: [{ role: "user", content: JSON.stringify(input) }],
+      tool_choice: toolChoice(this.opts.model, "week_page"),
+      messages: [{ role: "user", content: JSON.stringify(input) + toolNudge(this.opts.model, "week_page") }],
     });
     const usage = { input: response.usage.input_tokens, output: response.usage.output_tokens, cacheRead: response.usage.cache_read_input_tokens ?? 0 };
     const call = response.stop_reason === "refusal" ? undefined : response.content.find((b) => b.type === "tool_use");

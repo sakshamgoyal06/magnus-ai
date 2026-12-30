@@ -3,7 +3,10 @@ import type { DayReviewInput, JournalInput, Journaler } from "../ai/journal.js";
 import type { Db } from "../db/db.js";
 import { createTestDb } from "../db/testDb.js";
 import { closeDay, eveningNudge, getClosing, listClosings, setEveningNudge } from "./closeDay.js";
-import { askAbout, closingDay, dayFacts, describeFacts } from "./dayReview.js";
+import { askAbout, closingDay, dayFacts, describeFacts, openOn } from "./dayReview.js";
+import { doneForToday, doneRecurring, reopenRecurring } from "./comebacks.js";
+import { createRoutine } from "./routines.js";
+import { localDate } from "./time.js";
 import { changeStatus, createItem } from "./items.js";
 import { createEntry, deleteEntry, retryUnread } from "./journal.js";
 
@@ -155,5 +158,71 @@ describe("an entry's reply", () => {
     expect(read[0]!.earlier).toEqual([]);
     expect(read[1]!.earlier).toEqual(["Long day"]);
     expect(read[1]!.facts).toContain("Send the deck");
+  });
+});
+
+describe("closing yesterday after today has started", () => {
+  const MORNING = new Date("2026-12-23T23:00:00Z"); // 04:30 on the 24th
+  const NINE = "2026-12-24T03:30:00.000Z";
+  const setup = async () => {
+    const r = await createRoutine(db, { title: "Write a line", at: "09:00" }, { tz: TZ, now: new Date("2026-12-23T02:00:00Z") });
+    await db.query(`update routines set created_at = '2026-12-22T02:00:00Z'`);
+    // The night sweep has moved it to the 24th by then.
+    await db.query(`update items set remind_at = $2 where id = $1`, [r.item_id, NINE]);
+    return r;
+  };
+  const log = (id: string) => db.query<{ day: string; state: string }>(`select day::text, state from routine_log where routine_id = $1 order by day`, [id]);
+
+  it("offers that day's routine, not what is due today", async () => {
+    const r = await setup();
+    await createItem(db, { type: "todo", title: "Yesterday's", source: "app", dueDate: DAY });
+    await createItem(db, { type: "todo", title: "Today's", source: "app", dueDate: "2026-12-24" });
+    expect((await openOn(db, DAY, TZ)).map((i) => i.title).sort()).toEqual(["Write a line", "Yesterday's"]);
+    await doneRecurring(db, r.item_id!, MORNING, DAY);
+    expect((await openOn(db, DAY, TZ)).map((i) => i.title)).toEqual(["Yesterday's"]);
+  });
+
+  it("a tick counts for yesterday, and today's is still to do", async () => {
+    const r = await setup();
+    const item = await doneRecurring(db, r.item_id!, MORNING, DAY);
+    expect(new Date(item!.remind_at!).toISOString()).toBe(NINE);
+    expect(doneForToday(item!, MORNING, TZ)).toBe(false);
+    expect(await log(r.id)).toEqual([{ day: DAY, state: "done" }]);
+    // Sent twice, nothing more happens.
+    await doneRecurring(db, r.item_id!, MORNING, DAY);
+    expect(await log(r.id)).toHaveLength(1);
+    expect((await dayFacts(db, DAY, TZ)).done.map((d) => d.title)).toEqual(["Write a line"]);
+    expect((await dayFacts(db, "2026-12-24", TZ)).done).toEqual([]);
+
+    // Done again later that morning: each day has its own.
+    const again = await doneRecurring(db, r.item_id!, new Date("2026-12-24T04:00:00Z"));
+    expect(new Date(again!.remind_at!).toISOString()).toBe("2026-12-25T03:30:00.000Z");
+    expect((await log(r.id)).map((l) => l.day)).toEqual([DAY, "2026-12-24"]);
+    expect((await dayFacts(db, DAY, TZ)).done).toHaveLength(1);
+    expect((await dayFacts(db, "2026-12-24", TZ)).done).toHaveLength(1);
+  });
+
+  it("Undo takes yesterday's tick back and leaves today's reminder", async () => {
+    const r = await setup();
+    await doneRecurring(db, r.item_id!, MORNING, DAY);
+    const item = await reopenRecurring(db, r.item_id!, MORNING, DAY);
+    expect(await log(r.id)).toEqual([]);
+    expect(item!.completed_at).toBeNull();
+    expect(new Date(item!.remind_at!).toISOString()).toBe(NINE);
+  });
+
+  it("a routine still waiting on yesterday's time moves on to today", async () => {
+    const r = await setup();
+    await db.query(`update items set remind_at = '2026-12-23T03:30:00Z' where id = $1`, [r.item_id]);
+    const item = await doneRecurring(db, r.item_id!, MORNING, DAY);
+    expect(new Date(item!.remind_at!).toISOString()).toBe(NINE);
+    expect(doneForToday(item!, MORNING, TZ)).toBe(false);
+  });
+
+  it("a plain to-do is done on yesterday too", async () => {
+    const past = localDate(new Date(Date.now() - 86_400_000), TZ);
+    const i = await createItem(db, { type: "todo", title: "Send it", source: "app", dueDate: past });
+    await changeStatus(db, i.id, { action: "done", day: past });
+    expect((await dayFacts(db, past, TZ)).done.map((d) => d.title)).toEqual(["Send it"]);
   });
 });

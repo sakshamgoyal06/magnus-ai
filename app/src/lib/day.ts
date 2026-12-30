@@ -10,6 +10,7 @@ import { CAT_EVENING, CH, syncSweep } from "./notify";
 import type { SpendCategory } from "./spends";
 import { capture, newId } from "./sync";
 import type { Pillar } from "./theme";
+import type { Item } from "./types";
 import type { Counted } from "./weekBook";
 
 /** Close the day: what the server knows about today, saving how it was, and the evening nudge. */
@@ -35,7 +36,7 @@ export interface Closing {
   day: string; closedAt: string; mood: number | null; energy: number | null; review: string; by: "magnus" | "code";
   entryId: string | null; clientId: string; digest: DayDigest; recall?: Recall | null; counted?: Counted[];
 }
-export interface DayReview { facts: DayFacts; ask: string; closed: Closing | null }
+export interface DayReview { facts: DayFacts; ask: string; closed: Closing | null; /** Still open on that day, which after midnight is not today. */ open?: Item[] }
 
 export const dayApi = {
   review: (day: string) => request<DayReview>(`/v1/day/review?day=${day}`),

@@ -48,5 +48,8 @@ Saksham, 23 Dec 2026: the journal went unseen, an entry got no real answer, noth
 ## Rules to keep
 
 - The look back shows what happened, never a list of what didn't.
+- A tick in Close the day counts for the day being closed (`day` on `POST /v1/items/:id/status`), whatever the clock says.
+  "What's still open" lists that day's things (`open` in `/v1/day/review`), never what is due today, and today's reminder
+  stays where it is (Saksham, 31 Dec: closing the 30th in the morning ticked the 31st).
 - Mood is weather, never a colour. Empty days are a dot.
 - The look back works without Claude. If Claude fails, the review is the day in numbers and says so.

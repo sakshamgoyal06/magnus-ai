@@ -19,6 +19,15 @@ export function timeOnDay(day: string, now: Date, written: Date): Date {
   return closingDay(written) === day ? written : new Date(`${day}T12:00:00`);
 }
 
+/**
+ * A tick for `day`: when it counts as done, and whether the thing already waits for a later day. Then it's a
+ * repeat whose reminder has moved on, and today's must stay open.
+ */
+export function doneOn(day: string | undefined, remindAt: string | null, now: Date): { at: string; ahead: boolean } {
+  if (!day || day >= ymd(now)) return { at: now.toISOString(), ahead: false };
+  return { at: new Date(`${day}T23:59:00`).toISOString(), ahead: !!remindAt && ymd(new Date(remindAt)) > day };
+}
+
 export interface EveningNudge { on: boolean; time: string }
 export const DEFAULT_NUDGE: EveningNudge = { on: true, time: "22:00" };
 

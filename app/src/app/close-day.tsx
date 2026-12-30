@@ -121,7 +121,7 @@ function CloseDay() {
       <View style={step === "loose" ? { gap: 12 } : { display: "none" }}>
         <H1>What's still open</H1>
         <Muted>One tap each, and tomorrow has it instead of your head.</Muted>
-        {step === "look" || step === "loose" ? <LooseEnds day={day} evening onLeft={setLeft} /> : null}
+        {step === "look" || step === "loose" ? <LooseEnds day={day} evening open={review ? review.open : offline || error ? [] : null} onLeft={setLeft} /> : null}
         {left === 0 ? <Card><Body>That's everything. Nothing is waiting on you tonight.</Body></Card> : null}
       </View>
       {step === "words" ? <HowWasIt draft={draft} change={change} ask={review?.ask ?? "What was today about?"} entries={review?.facts.entries ?? []} busy={busy} onClose={(d) => void close(d)} /> : null}

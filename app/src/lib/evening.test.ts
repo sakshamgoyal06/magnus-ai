@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clockLabel, closingDay, digestLine, howItsGoing, isEvening, isHoliday, nudgeText, nudgeTimes, timeOnDay } from "./evening.ts";
+import { clockLabel, closingDay, doneOn, digestLine, howItsGoing, isEvening, isHoliday, nudgeText, nudgeTimes, timeOnDay } from "./evening.ts";
 
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m);
 
@@ -71,4 +71,13 @@ test("sick evenings stay quiet, and a vacation asks for one good thing", () => {
   assert.equal(nudgeTimes(at(23, 20), n, null, 14, both)[0]!.day, "2026-12-25");
   assert.ok(isHoliday(nudgeText(at(25, 22), "away")));
   assert.ok(!isHoliday(nudgeText(at(25, 22))));
+});
+
+test("a tick for a day already over leaves today's reminder alone", () => {
+  const now = new Date(2026, 11, 31, 4, 30);
+  const nine = new Date(2026, 11, 31, 9).toISOString();
+  assert.deepEqual(doneOn("2026-12-30", nine, now), { at: new Date(2026, 11, 30, 23, 59).toISOString(), ahead: true });
+  assert.equal(doneOn("2026-12-30", new Date(2026, 11, 30, 22, 30).toISOString(), now).ahead, false);
+  assert.deepEqual(doneOn("2026-12-31", nine, now), { at: now.toISOString(), ahead: false });
+  assert.deepEqual(doneOn(undefined, nine, now), { at: now.toISOString(), ahead: false });
 });

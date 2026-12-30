@@ -261,14 +261,43 @@ export async function advanceRecurring(db: Db, c: Comeback, tz: string, now: Dat
   return row ?? null;
 }
 
+const sameDay = (at: string | null | undefined, day: string, tz: string) => !!at && localDate(new Date(at), tz) === day;
+const endOf = (day: string, tz: string) => zonedInstant(day, "23:59", tz).toISOString();
+
+/** When something ticked for an earlier day counts as done: late that day. Null when it's for today. */
+export async function pastDayDone(db: Db, day: string | undefined, now = new Date()): Promise<string | null> {
+  if (!day) return null;
+  const tz = await userTimeZone(db);
+  return day < localDate(now, tz) ? endOf(day, tz) : null;
+}
+
+/**
+ * Ticked for a day that is over, from Close the day. It counts for that day only: a next time already
+ * waiting (today's, say) stays exactly where it is.
+ */
+async function doneForPastDay(db: Db, c: Comeback, item: Item, day: string, tz: string, now: Date): Promise<Item | null> {
+  const before = await db.query(
+    `select 1 from routine_log l join routines r on r.id = l.routine_id where r.item_id = $1 and l.day = $2 and l.state = 'done'`, [item.id, day]);
+  if (before.length || sameDay(item.completed_at, day, tz)) return item;
+  await logRoutineItem(db, item.id, day, "done");
+  if (!item.remind_at || localDate(new Date(item.remind_at), tz) <= day) await advanceRecurring(db, c, tz, now, true, day);
+  // Something done since then is the later news, and keeps its time.
+  const at = endOf(day, tz);
+  const keep = item.completed_at && Date.parse(item.completed_at) > Date.parse(at) ? item.completed_at : at;
+  await db.query(`update items set completed_at = $2, updated_at = now() where id = $1`, [item.id, keep]);
+  await syncPathOfItem(db, item.id, { tz, now });
+  return getItem(db, item.id);
+}
+
 /**
  * "Done" on a repeating item means done this time: it comes back at the next time instead of
  * closing. A second Done the same day (another screen, the notification, a queued retry) changes
  * nothing. Returns null when the item doesn't repeat, so the caller closes it as usual.
  */
-export async function doneRecurring(db: Db, itemId: string, now = new Date()): Promise<Item | null> {
+export async function doneRecurring(db: Db, itemId: string, now = new Date(), forDay?: string): Promise<Item | null> {
   const [c, item, tz] = await Promise.all([recurringFor(db, itemId), getItem(db, itemId), userTimeZone(db)]);
   if (!c) return null;
+  if (forDay && item && !item.deleted_at && forDay < localDate(now, tz)) return doneForPastDay(db, c, item, forDay, tz, now);
   if (item && !item.deleted_at && (doneForToday(item, now, tz) || doneForLastNight(item, c, now, tz))) return item;
   const day = tickDay(item?.remind_at ?? null, now, tz);
   await logRoutineItem(db, itemId, day, "done");
@@ -278,8 +307,15 @@ export async function doneRecurring(db: Db, itemId: string, now = new Date()): P
 }
 
 /** Undo today's "Done" on a repeating item: back to the time it had. Null when there is none to undo. */
-export async function reopenRecurring(db: Db, itemId: string, now = new Date()): Promise<Item | null> {
+export async function reopenRecurring(db: Db, itemId: string, now = new Date(), forDay?: string): Promise<Item | null> {
   const [c, item, tz] = await Promise.all([recurringFor(db, itemId), getItem(db, itemId), userTimeZone(db)]);
+  if (c && item && forDay && forDay < localDate(now, tz)) {
+    // That day is over, so only the tick goes: the next time it rings stays as it is.
+    await clearRoutineItem(db, itemId, forDay);
+    if (sameDay(item.completed_at, forDay, tz)) await db.query(`update items set completed_at = null, updated_at = now() where id = $1`, [itemId]);
+    await syncPathOfItem(db, itemId, { tz, now });
+    return getItem(db, itemId);
+  }
   if (!c || !item || !(doneForToday(item, now, tz) || doneForLastNight(item, c, now, tz))) return null;
   const back = c.last_fired_at ?? item.remind_at;
   // The tick may have counted for last night, so clear the day it was logged for.

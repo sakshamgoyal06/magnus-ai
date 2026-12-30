@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from "expo-router";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Pressable, View } from "react-native";
 import { BackBar, Body, Button, Card, Chip, Field, H1, Label, Muted, Row, Screen } from "../../components/ui";
 import { DayPhotosCard } from "../../components/ItemPhotos";
@@ -7,7 +7,9 @@ import { emit } from "../../lib/bus";
 import {
   ENERGY_LABELS, journalApi, localEntryById, MOOD_LABELS, moodIcon, patchLocalEntry, removeLocal, type JournalEntry,
 } from "../../lib/journal";
+import { saveText, textLanded, withWaitingText } from "../../lib/sync";
 import { useTheme } from "../../lib/theme";
+import { useAutosave } from "../../lib/useAutosave";
 
 const join = (a: string[]) => a.join(", ");
 const split = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
@@ -18,37 +20,35 @@ export default function EntryScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const cached = localEntryById(id);
   const [entry, setEntry] = useState<JournalEntry | null>(cached?.view?.entry ?? null);
+  const path = `/v1/journal/entries/${id}`;
   const [threads, setThreads] = useState<{ id: string; title: string; status: string; quote: string | null }[]>([]);
-  const [form, setForm] = useState<Record<string, string>>({});
-  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    journalApi.entry(id).then((r) => { setEntry(r.entry); setThreads(r.threads); }).catch(() => {});
-  }, [id]);
-  useEffect(() => {
-    if (!entry) return;
-    setForm({
-      summary: entry.summary ?? "", wins: join(entry.wins), struggles: join(entry.struggles), themes: join(entry.themes),
-      feelings: join(entry.feelings), gratitude: join(entry.gratitude), people: join(entry.people),
-    });
-  }, [entry?.id, entry?.edited_at]);
+    textLanded(path).catch(() => {}).then(() => journalApi.entry(id)).then((r) => { setEntry(r.entry); setThreads(r.threads); }).catch(() => {});
+  }, [id, path]);
+  const stored = useMemo(() => (entry ? withWaitingText(path, entry) : null), [entry, path]);
+  // Everything Magnus pulled out saves itself when it's changed.
+  const form = useAutosave({
+    summary: stored?.summary ?? "", wins: join(stored?.wins ?? []), struggles: join(stored?.struggles ?? []), themes: join(stored?.themes ?? []),
+    feelings: join(stored?.feelings ?? []), gratitude: join(stored?.gratitude ?? []), people: join(stored?.people ?? []),
+  }, async (w) => {
+    if (!stored) return;
+    const { summary, ...lists } = w;
+    const patch: Partial<JournalEntry> = Object.fromEntries(Object.entries(lists).map(([k, v]) => [k, split(v ?? "")]));
+    if (summary !== undefined) patch.summary = summary.trim() || null;
+    const next = { ...stored, ...patch };
+    setEntry(next); patchLocalEntry(next);
+    await saveText(path, patch);
+  }, () => emit("journal"));
 
   if (!entry) return <Screen header={<Back />}><Muted>Loading…</Muted></Screen>;
 
   async function save(patch: Partial<JournalEntry>) {
-    setSaving(true);
     try {
+      await form.flush();
       const e = await journalApi.edit(id, patch);
       setEntry(e); patchLocalEntry(e); emit("journal");
     } catch (err) { Alert.alert("Couldn't save", err instanceof Error ? err.message : String(err)); }
-    finally { setSaving(false); }
-  }
-
-  function saveText() {
-    void save({
-      summary: form.summary.trim() || null, wins: split(form.wins), struggles: split(form.struggles), themes: split(form.themes),
-      feelings: split(form.feelings), gratitude: split(form.gratitude), people: split(form.people),
-    });
   }
 
   function remove() {
@@ -61,7 +61,6 @@ export default function EntryScreen() {
   }
 
   const words = entry.original_text;
-  const set = (k: string) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
 
   return (
     <Screen header={<Back />}>
@@ -87,14 +86,14 @@ export default function EntryScreen() {
 
       {entry.kind !== "mood" ? (
         <>
-          <Field label="Summary" value={form.summary} onChangeText={set("summary")} multiline />
-          <Field label="Wins (comma separated)" value={form.wins} onChangeText={set("wins")} multiline />
-          <Field label="What weighed on you" value={form.struggles} onChangeText={set("struggles")} multiline />
-          <Field label="Grateful for" value={form.gratitude} onChangeText={set("gratitude")} multiline />
-          <Field label="Themes" value={form.themes} onChangeText={set("themes")} />
-          <Field label="Feelings" value={form.feelings} onChangeText={set("feelings")} />
-          <Field label="People" value={form.people} onChangeText={set("people")} />
-          <Button title="Save changes" busy={saving} onPress={saveText} />
+          <Field label="Summary" {...form.box("summary")} maxLength={400} multiline />
+          <Field label="Wins (comma separated)" {...form.box("wins")} multiline />
+          <Field label="What weighed on you" {...form.box("struggles")} multiline />
+          <Field label="Grateful for" {...form.box("gratitude")} multiline />
+          <Field label="Themes" {...form.box("themes")} />
+          <Field label="Feelings" {...form.box("feelings")} />
+          <Field label="People" {...form.box("people")} />
+          <Muted>{form.hint}</Muted>
         </>
       ) : null}
 

@@ -56,7 +56,6 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
   const voiceRef = useRef<Voice>("idle");
   const setVoice = (v: Voice) => { voiceRef.current = v; setVoiceState(v); };
   const baseText = useRef(""); // what was typed before the mic was tapped
-  const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const answeringId = useAnswering();
   // Editing a sent message (Chat → long-press → Edit): the box holds its words; sending makes a new version.
   const [editing, setEditing] = useState<ChatRow | null>(null);
@@ -66,8 +65,7 @@ export const CaptureBar = forwardRef<CaptureBarHandle, { onSent?: (clientId?: st
 
   const setText = (v: string) => {
     setTextState(v);
-    if (draftTimer.current) clearTimeout(draftTimer.current);
-    draftTimer.current = setTimeout(() => setKv(DRAFT_KEY, v), 400);
+    setKv(DRAFT_KEY, v); // at once: the app can be closed right after the last letter
   };
 
   const listening = voice === "listening" || voice === "starting" || voice === "finishing";

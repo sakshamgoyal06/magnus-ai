@@ -2,10 +2,12 @@ import { router } from "expo-router";
 import React, { useState } from "react";
 import { Alert, View } from "react-native";
 import { emit } from "../lib/bus";
+import { cachedItem } from "../lib/db";
 import { useCached } from "../lib/hooks";
 import { ymd } from "../lib/logic";
 import { logShape, num, type PathView } from "../lib/path";
 import { pathApi } from "../lib/pathApi";
+import { textLanded } from "../lib/sync";
 import type { Item } from "../lib/types";
 import { FinishSheet } from "./GoalLog";
 import { Button, Muted, Panel, Row } from "./ui";
@@ -30,11 +32,11 @@ export function ItemGoal({ item, onChange }: { item: Item; onChange: () => void 
       <View style={{ gap: 10 }}>
         <Muted>{done ? (counted ? "This one counts." : "This one isn't counted.") : "Counts once it's finished."} {num(list.value ?? 0)}{list.target != null ? ` of ${num(list.target)}` : ""} {list.unit} so far.</Muted>
         <Row gap={8}>
-          {!done ? <Button small icon="check" title="It's finished" onPress={() => setFinishing(true)} /> : null}
+          {!done ? <Button small icon="check" title="It's finished" onPress={() => void textLanded(`/v1/items/${item.id}`).catch(() => {}).then(() => setFinishing(true))} /> : null}
           {done ? <Button small kind="secondary" busy={busy} title={counted ? "Don't count it" : "Count it"} onPress={() => void run(() => pathApi.count(path.goal.id, item.id, !counted))} /> : null}
         </Row>
       </View>
-      {finishing ? <FinishSheet path={path} today={today} item={{ id: item.id, title: item.title, notes: item.notes }} onClose={() => setFinishing(false)} onChange={() => { void refresh(); emit("items", "paths", "today"); onChange(); }} /> : null}
+      {finishing ? <FinishSheet path={path} today={today} item={{ id: item.id, title: (cachedItem(item.id) ?? item).title, notes: (cachedItem(item.id) ?? item).notes }} onClose={() => setFinishing(false)} onChange={() => { void refresh(); emit("items", "paths", "today"); onChange(); }} /> : null}
     </Panel>
   );
 }

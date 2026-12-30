@@ -4,8 +4,9 @@ import { Alert, AppState } from "react-native";
 import { api, ApiError, canStream, diagnose, isLimited, isOffline, reportStatus, StoppedError, type CaptureUpload } from "./api";
 import { emit } from "./bus";
 import {
-  cacheItems, chatRow, dueOutbox, enqueue, getKv, inOutbox, nextOutboxAt, outboxDone, outboxFailed, outboxRetryNow, patchCachedItem, putChat, sendingNow, setKv, updateChat, type ChatRow,
+  cacheItems, chatRow, dueOutbox, enqueue, enqueueText, getKv, inOutbox, nextOutboxAt, outboxDone, outboxFailed, outboxRetryNow, patchCachedItem, putChat, sendingNow, setKv, updateChat, waitingText, type ChatRow,
 } from "./db";
+import type { TextOp } from "./autosave";
 import { appendLive, endLive, resetLive, startLive, stopReply } from "./live";
 import { backoffMs } from "./logic";
 import { cancelReminder, reconcileReminders, scheduleReminder } from "./notify";
@@ -84,6 +85,48 @@ export async function callOrThrow<T>(op: { method: "POST" | "PATCH" | "DELETE" |
   if (typeof r === "symbol") return null;
   if (r == null) throw new Error("LifeOS couldn't take that just now. Your words are still here, so try again in a bit.");
   return r as T;
+}
+
+/**
+ * Words from a box that saves itself (see useAutosave). They're in the queue on the phone before this returns, so the
+ * page or the app can close right after. Newer words replace older ones still waiting, and one thing's words are sent
+ * one at a time, so an old version can never land on top of a new one.
+ */
+export async function saveText<T>(path: string, json: Record<string, unknown>, opts: { method?: TextOp["method"]; key?: string } = {}): Promise<T | null> {
+  const id = newId();
+  const op: TextOp = { key: opts.key ?? path, method: opts.method ?? "PATCH", path, json };
+  enqueueText(id, op);
+  emit("outbox");
+  const r = await runOne(id, "text", op);
+  if (refusedText.has(op.key)) throw new Error("Not saved"); // the box keeps the words and tries again
+  return typeof r === "symbol" ? null : ((r as T) ?? null);
+}
+/** What's stored, with words written on this phone and not on the server yet put back on top. */
+export function withWaitingText<T extends object>(key: string, stored: T): T {
+  return Object.assign({}, stored, ...waitingText().filter((w) => w.op.key === key).map((w) => w.op.json)) as T;
+}
+/** Resolves once the words on their way right now have landed or failed: read the thing again after this. */
+export const textLanded = (key: string): Promise<unknown> => sendingText.get(key) ?? Promise.resolve();
+
+const itemKey = (id: string) => `/v1/items/${id}`;
+const sendingText = new Map<string, Promise<unknown>>();
+const refusedText = new Set<string>();
+function sendText(id: string, key: string): Promise<unknown> {
+  const before = sendingText.get(key);
+  const mine = (async () => {
+    await before?.catch(() => {});
+    // Already sent, or newer words took its place. The queue has the newest version, not what we were called with.
+    const row = waitingText().find((w) => w.id === id);
+    if (!row) return null;
+    const res = await rawCall(row.op, 30_000);
+    outboxDone(id);
+    refusedText.delete(key);
+    return res;
+  })();
+  sendingText.set(key, mine);
+  const clear = () => { if (sendingText.get(key) === mine) sendingText.delete(key); };
+  mine.then(clear, clear);
+  return mine;
 }
 
 /** A photo for an item, kept on the phone until it's sent. It goes after the item itself. Call flush() to send. */
@@ -202,6 +245,11 @@ async function sendOne(id: string, op: string, payload: any, attempts: number): 
       }
       return res;
     }
+    if (op === "text") {
+      const res = await sendText(id, (payload as TextOp).key);
+      if (res && typeof res === "object" && "id" in res && "type" in res) cacheItems([withWaitingText((payload as TextOp).key, res as Item)]);
+      return res;
+    }
     outboxDone(id);
     return null;
   } catch (e) {
@@ -240,24 +288,31 @@ async function sendOne(id: string, op: string, payload: any, attempts: number): 
       emit("items");
       if (!(e instanceof ApiError && e.status === 404)) Alert.alert("A photo couldn't be kept", msg); // 404: its item was deleted
     }
+    // Said once per thing, not at every pause. The words stay in the box.
+    if (op === "text" && !(e instanceof ApiError && e.status === 404)) {
+      const { key } = payload as TextOp;
+      if (!refusedText.has(key)) { refusedText.add(key); Alert.alert("What you wrote couldn't be saved", msg); }
+    }
     if (op === "capture") { updateChat(id, { state: "failed", reply: msg }); emit("chat"); }
     if (op === "journal") { (await import("./journal")).setLocalState(id, "failed"); emit("journal"); }
     return null;
   }
 }
 
-async function rawCall(op: { method: string; path: string; json?: unknown }) {
+async function rawCall(op: { method: string; path: string; json?: unknown }, timeoutMs?: number) {
   const { getConnection } = await import("./api");
   const c = getConnection();
   if (!c) throw new ApiError(0, "Not connected");
   const startedAt = Date.now();
+  const stop = new AbortController();
+  const timer = timeoutMs ? setTimeout(() => stop.abort(), timeoutMs) : null;
   const res = await fetch(c.serverUrl + op.path, {
-    method: op.method,
+    method: op.method, signal: stop.signal,
     headers: { authorization: `Bearer ${c.token}`, "content-type": "application/json" },
     body: op.json === undefined ? undefined : JSON.stringify(op.json),
   }).catch((e) => {
-    throw new ApiError(0, "No connection", { startedAt, timedOut: false, detail: e instanceof Error ? e.message : undefined });
-  });
+    throw new ApiError(0, "No connection", { startedAt, timedOut: stop.signal.aborted, detail: e instanceof Error ? e.message : undefined });
+  }).finally(() => { if (timer) clearTimeout(timer); });
   const text = await res.text();
   let body: any = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
@@ -337,7 +392,8 @@ export async function undoCapture(chatId: string, captureId: string, cards: Card
 export async function refreshItems(full = false) {
   const since = full ? undefined : getKv<string>("items.since") ?? undefined;
   const { items, serverTime } = await api.items({ since });
-  cacheItems(items);
+  const waiting = new Set(waitingText().map((w) => w.op.key));
+  cacheItems(items.map((i) => (waiting.has(itemKey(i.id)) ? withWaitingText(itemKey(i.id), i) : i)));
   setKv("items.since", serverTime);
   emit("items");
   const { cachedItems } = await import("./db");

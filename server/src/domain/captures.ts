@@ -1,5 +1,5 @@
 import { recordUsage } from "./usage.js";
-import { bringUpWith, describeRepeat, localTime, setRepeat } from "./comebacks.js";
+import { bringUpWith, describeRepeat, localTime, setRepeat, zonedInstant } from "./comebacks.js";
 import { daysOf, guessMinutes, type Part } from "./rhythm.js";
 import { syncPaths } from "./path.js";
 import { createRoutine, describeRhythm, freeRepeatTime, freeTimeOn, listRoutines, matchRoutine, overNote, removeRoutine, restoreRoutine, rhythm, stopRoutine, updateRoutine, type Routine } from "./routines.js";
@@ -523,10 +523,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
             after = await changeStatus(tx, before.id, { action: "done", rating: a.rating ?? undefined, note: a.note ?? undefined });
           } else if (a.action === "reschedule") {
             if (!a.due_on && !a.remind_at) continue;
-            const moved = await updateItem(tx, before.id, {
-              ...(a.due_on ? { dueDate: a.due_on } : {}),
-              ...(a.remind_at ? { remindAt: new Date(a.remind_at).toISOString() } : {}),
-            });
+            const moved = await updateItem(tx, before.id, rescheduled(before, a.due_on ?? null, a.remind_at ?? null, deps.timeZone));
             if (!moved) continue;
             after = moved;
           } else {
@@ -934,6 +931,17 @@ export async function rateCapture(db: Db, captureId: string, rating: "up" | "dow
     [captureId, JSON.stringify(rating ? { rating, note, at: new Date().toISOString() } : null)],
   );
   return rows.length > 0;
+}
+
+/**
+ * A new day moves the reminder with it (same time of day), and a new reminder time moves the due day. Changing
+ * only one left the other on the old date, and the app shows the reminder first, so the move didn't show.
+ */
+export function rescheduled(before: Pick<Item, "type" | "due_date" | "remind_at">, dueOn: string | null, remindAt: string | null, tz: string): { dueDate?: string; remindAt?: string } {
+  const at = remindAt ? new Date(remindAt)
+    : dueOn && before.remind_at && before.type !== "event" ? zonedInstant(dueOn, localTime(new Date(before.remind_at), tz), tz) : null;
+  const day = dueOn ?? (at && before.due_date ? localDate(at, tz) : null);
+  return { ...(day ? { dueDate: day } : {}), ...(at ? { remindAt: at.toISOString() } : {}) };
 }
 
 export async function undoCapture(db: Db, captureId: string, timeZone: string, now = new Date()): Promise<boolean> {

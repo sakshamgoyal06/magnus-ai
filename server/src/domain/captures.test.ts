@@ -278,6 +278,25 @@ describe("capture pipeline", () => {
     expect(new Date((await getItem(db, take.id))!.remind_at!).toISOString()).toBe("2026-12-03T03:30:00.000Z");
   });
 
+  it("moves the reminder with the day, and the day with the reminder", async () => {
+    const move = (id: string, to: object) => new FakeBrain(() => ({
+      reply: "Moved.", invalid: 0,
+      actions: [{ tool: "update_item", input: { item_id: id, action: "reschedule", rating: null, note: null, pause_reason: null, resume_on: null, resume_when_person: null, progress_add: null, progress_set: null, progress_stage: null, due_on: null, ...to } }],
+    }));
+    const wash = await createItem(db, { type: "reminder", title: "Wash the curtains", dueDate: "2026-12-03", remindAt: "2026-12-03T13:30:00Z" });
+    const r = await processCapture(deps(move(wash.id, { due_on: "2026-12-05" })), { clientId: "mv1", kind: "text", text: "move curtains to Saturday" });
+    let now1 = (await getItem(db, wash.id))!;
+    expect([now1.due_date, new Date(now1.remind_at!).toISOString()]).toEqual(["2026-12-05", "2026-12-05T13:30:00.000Z"]);
+    expect(await undoCapture(db, r.captureId, "Asia/Kolkata", now())).toBe(true);
+    now1 = (await getItem(db, wash.id))!;
+    expect([now1.due_date, new Date(now1.remind_at!).toISOString()]).toEqual(["2026-12-03", "2026-12-03T13:30:00.000Z"]);
+
+    // 00:30 on the 7th in India is still the 6th in UTC: the due day is the local one.
+    await processCapture(deps(move(wash.id, { remind_at: "2026-12-07T00:30:00+05:30" })), { clientId: "mv2", kind: "text", text: "curtains just after midnight on the 7th" });
+    now1 = (await getItem(db, wash.id))!;
+    expect(now1.due_date).toBe("2026-12-07");
+  });
+
   it("talks back without filing anything, and remembers the conversation and what's coming up", async () => {
     await createItem(db, { type: "event", title: "Quarterly review", eventStart: "2026-12-03T05:30:00Z" });
     const brain = new FakeBrain((i) => ({

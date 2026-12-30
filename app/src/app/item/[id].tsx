@@ -5,6 +5,7 @@ import { Icon, Tile } from "../../components/Icon";
 import { textLanded, saveText, withWaitingText } from "../../lib/sync";
 import { useAutosave } from "../../lib/useAutosave";
 import { GmailDraftButton } from "../../components/GmailDraftButton";
+import { ItemGoal } from "../../components/ItemGoal";
 import { ItemPhotosCard } from "../../components/ItemPhotos";
 import { MoveSheet } from "../../components/MoveSheet";
 import { PeopleCard } from "../../components/PeopleCard";
@@ -198,6 +199,7 @@ export default function ItemScreen() {
       </Panel>
 
       <PeopleCard item={item} />
+      <ItemGoal item={item} onChange={() => void load()} />
 
       {item.list === "watch" || item.list === "songs" ? <YouTubeCard item={item} onChange={(i) => { patchCachedItem(i); setItem(i); emit("items"); }} /> : null}
 

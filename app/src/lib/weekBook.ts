@@ -17,7 +17,7 @@ export interface WeekRef { from: string; to: string; soFar: boolean }
 export interface Shelf { latest: (WeekRef & Pick<Book, "note" | "lines" | "days" | "photos">) | null; weeks: WeekRef[]; trips: Trip[] }
 
 /** One thing an entry counted: a routine ticked, a to-do done, pages read. */
-export interface Counted { id: string; kind: "routine" | "todo" | "progress"; itemId: string | null; title: string; pillar: Pillar | null; line: string | null; undone?: boolean }
+export interface Counted { id: string; kind: "routine" | "todo" | "progress" | "measure"; itemId: string | null; title: string; pillar: Pillar | null; line: string | null; undone?: boolean }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const parts = (day: string) => day.split("-").map(Number) as [number, number, number];

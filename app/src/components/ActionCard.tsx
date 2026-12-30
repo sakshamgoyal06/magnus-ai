@@ -49,6 +49,7 @@ export function headline(c: Card): string {
     case "journal": return "Kept in your journal";
     case "routine": return { created: c.routine.kind === "block" ? "Blocked in your week" : "In your week", updated: "Routine changed", stopped: "Routine stopped" }[c.action];
     case "spend": return SPEND_HEADLINE[c.outcome];
+    case "goal": return c.finished ? "Finished, and counted" : c.ticked ? "Logged, and today's step is done" : "Logged for your goal";
     case "learn": return "Tell me a bit more";
     case "place": case "place_pin": case "place_choices": return placeHeadline(c);
   }
@@ -115,7 +116,7 @@ export function ActionCard({ card, onUndo, undone, captureId, onCard }: {
   return (
     <View style={{ backgroundColor: t.surface, borderRadius: radius, borderWidth: t.dark ? 0 : 1, borderColor: t.line, padding: 14, gap: 8, opacity: undone ? 0.5 : 1 }}>
       <Row gap={12} style={{ alignItems: "flex-start" }}>
-        <Tile name={cardIcon(card, item)} pillar={item?.pillar ?? (card.kind === "spend" ? "wealth" : card.kind === "routine" ? card.routine.pillar : null)} kind="solid" size={42} />
+        <Tile name={cardIcon(card, item)} pillar={item?.pillar ?? (card.kind === "spend" ? "wealth" : card.kind === "routine" ? card.routine.pillar : card.kind === "goal" ? card.pillar : null)} kind="solid" size={42} />
         <View style={{ flex: 1 }}>
           <Row gap={6}>
             <Muted style={{ flexShrink: 1 }}>{undone ? "Undone" : placed ? `Moved to ${placed.list ? listLabel(placed.list) : TYPE_LABEL[placed.type]?.toLowerCase()}` : headline(card)}</Muted>
@@ -128,6 +129,13 @@ export function ActionCard({ card, onUndo, undone, captureId, onCard }: {
             <>
               <Text style={{ fontFamily: font.bodySemi, fontSize: 17, lineHeight: 23, color: t.ink, textDecorationLine: undone || card.action === "stopped" ? "line-through" : "none" }}>{card.routine.title}</Text>
               <Muted>{describe(card.routine)}</Muted>
+            </>
+          ) : null}
+          {card.kind === "goal" ? (
+            <>
+              <Text style={{ fontFamily: font.bodySemi, fontSize: 17, lineHeight: 23, color: t.ink, textDecorationLine: undone ? "line-through" : "none" }}>{card.finished && card.piece ? card.piece.title : card.note ?? card.line ?? card.title}</Text>
+              <Muted>{[card.title, card.line && card.note ? card.line : null].filter(Boolean).join(" · ")}</Muted>
+              {!undone && card.reached.length ? <Muted>Milestone reached: {card.reached.join(", ")}</Muted> : !undone && card.milestone ? <Muted>Next stop: {card.milestone}</Muted> : null}
             </>
           ) : null}
           {card.kind === "learn" ? <Muted>Only if you like. It helps me plan.</Muted> : null}
@@ -165,6 +173,7 @@ export function ActionCard({ card, onUndo, undone, captureId, onCard }: {
             </>
           ) : null}
           {card.kind === "routine" ? <Link icon="pencil-simple" label="Edit" onPress={() => router.push("/routines")} /> : null}
+          {card.kind === "goal" ? <Link icon="pencil-simple" label="Edit" onPress={() => (card.piece && card.finished ? router.push(`/item/${card.piece.id}`) : router.push({ pathname: "/path/[id]", params: { id: card.goalId } }))} /> : null}
           {card.kind === "mode" ? <Link icon="pencil-simple" label="Edit" onPress={() => router.push("/modes")} /> : null}
           {card.kind === "journal" ? <Link label="Open journal" onPress={() => router.push("/journal")} /> : null}
           {item?.type === "moment" ? <Link label="See moments" onPress={() => router.push("/moments")} /> : null}
@@ -181,6 +190,7 @@ export function ActionCard({ card, onUndo, undone, captureId, onCard }: {
 function cardIcon(c: Card, item: Item | null): IconName {
   if (item) return itemIcon(item);
   if (c.kind === "spend") return CATEGORY_META[c.spend.category]?.icon ?? "tag";
+  if (c.kind === "goal") return "target";
   if (c.kind === "learn") return "chat-circle";
   if (c.kind === "mode") return MODE_ICON[c.mode.kind] ?? "cloud-rain";
   if (c.kind === "journal") return "notebook";

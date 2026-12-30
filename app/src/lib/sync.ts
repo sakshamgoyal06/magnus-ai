@@ -77,6 +77,16 @@ export async function call<T>(op: { method: "POST" | "PATCH" | "DELETE" | "PUT";
   return typeof r === "symbol" ? null : ((r as T) ?? null);
 }
 
+/** The same, for words that must not get lost: null still means kept for later, but a no from the server is an error. */
+export async function callOrThrow<T>(op: { method: "POST" | "PATCH" | "DELETE" | "PUT"; path: string; json?: unknown }, id = newId()): Promise<T | null> {
+  enqueue(id, "call", op);
+  emit("outbox");
+  const r = await runOne(id, "call", op);
+  if (typeof r === "symbol") return null;
+  if (r == null) throw new Error("LifeOS couldn't take that just now. Your words are still here, so try again in a bit.");
+  return r as T;
+}
+
 /**
  * Words from a box that saves itself (see useAutosave). They're in the queue on the phone before this returns, so the
  * page or the app can close right after. Newer words replace older ones still waiting, and one thing's words are sent

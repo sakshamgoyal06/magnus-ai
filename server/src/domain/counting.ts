@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import type { Did } from "../ai/journal.js";
 import type { Db } from "../db/db.js";
 import { advanceRecurring, recurringFor, zonedInstant } from "./comebacks.js";
 import { closingDay, DAY_TURNS } from "./dayReview.js";
 import { changeStatus, getItem, logProgress } from "./items.js";
-import { pathsReady, syncPathOfItem } from "./path.js";
+import { logGoal, removeLog } from "./goalResults.js";
+import { PathError, pathsReady, pathViews, resultsReady, syncPathOfItem } from "./path.js";
 import { getRoutine, listRoutines } from "./routines.js";
 import { addDays, localDate } from "./time.js";
 import type { Pillar, Progress } from "./types.js";
@@ -16,7 +18,7 @@ import type { Pillar, Progress } from "./types.js";
  * points at those, with the words that say it was done. Anything it makes up, or can't quote, is dropped.
  */
 
-export interface Countable { ref: string; kind: "routine" | "todo" | "progress"; id: string; itemId: string | null; title: string; pillar: Pillar | null; unit: string | null; current: number | null; total: number | null }
+export interface Countable { ref: string; kind: "routine" | "todo" | "progress" | "measure"; id: string; itemId: string | null; title: string; pillar: Pillar | null; unit: string | null; current: number | null; total: number | null; /** measure: the goal the number belongs to. */ goalId?: string }
 
 /** One thing an entry counted, and what it takes to put it back. */
 export interface Counted {
@@ -31,7 +33,7 @@ export interface Counted {
   undone?: boolean;
   was?: Was;
 }
-interface Was { day: string; routineId?: string; log?: string | null; remindAt?: string | null; dueDate?: string | null; completedAt?: string | null; nextAt?: string | null; after?: string | null; status?: string; amount?: number }
+interface Was { day: string; routineId?: string; log?: string | null; remindAt?: string | null; dueDate?: string | null; completedAt?: string | null; nextAt?: string | null; after?: string | null; status?: string; amount?: number; goalId?: string; logId?: string }
 
 interface Ctx { tz: string; now: Date }
 
@@ -40,7 +42,7 @@ const dayStart = (day: string, tz: string) => zonedInstant(day, DAY_TURNS, tz).t
 /** What an entry about `day` could count. Things already ticked or moved that day are left out, so nothing counts twice. */
 export async function countables(db: Db, day: string, ctx: Ctx, opts: { progress: boolean }): Promise<Countable[]> {
   const from = dayStart(day, ctx.tz), to = dayStart(addDays(day, 1), ctx.tz);
-  const [routines, logged, todos, going] = await Promise.all([
+  const [routines, logged, todos, going, measures] = await Promise.all([
     listRoutines(db),
     db.query<{ routine_id: string }>(`select routine_id from routine_log where day = $1 and state = 'done'`, [day]),
     db.query<{ id: string; title: string; pillar: Pillar | null }>(
@@ -56,6 +58,7 @@ export async function countables(db: Db, day: string, ctx: Ctx, opts: { progress
       `select id, title, pillar, progress from items where deleted_at is null and type = 'list_item' and status in ('active', 'doing')
          and progress ->> 'current' is not null and progress ->> 'unit' is not null and updated_at < $1 order by updated_at desc limit 8`, [from],
     ) : [],
+    opts.progress ? goalMeasures(db, day, ctx) : [],
   ]);
   const done = new Set(logged.map((l) => l.routine_id));
   // A goal between steps ("Did you make it?") asks a question only they can answer.
@@ -70,7 +73,16 @@ export async function countables(db: Db, day: string, ctx: Ctx, opts: { progress
     ...going.map((x, i): Countable => ({
       ref: `P${i + 1}`, kind: "progress", id: x.id, itemId: x.id, title: x.title, pillar: x.pillar, unit: x.progress.unit ?? null, current: x.progress.current ?? null, total: x.progress.total ?? null,
     })),
+    ...measures.map((x, i): Countable => ({ ...x, ref: `M${i + 1}` })),
   ];
+}
+
+/** Numbers their goals move by ("rounds without stopping", "money saved"), unless one was logged that day already. */
+async function goalMeasures(db: Db, day: string, ctx: Ctx): Promise<Omit<Countable, "ref">[]> {
+  if (!(await resultsReady(db))) return [];
+  return (await pathViews(db, ctx, { sync: false })).flatMap((v) => v.tracks
+    .filter((t) => t.kind !== "count" && !t.health && !v.history.some((d) => d.day === day && d.logs.some((l) => l.track_id === t.id)))
+    .map((t) => ({ kind: "measure" as const, id: t.id, goalId: v.goal.id, itemId: null, title: `${t.label}, for ${v.goal.title}`, pillar: v.goal.pillar, unit: t.unit, current: t.value, total: null }))).slice(0, 6);
 }
 
 const plain = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
@@ -88,6 +100,10 @@ export function sure(did: Did[], list: Countable[], words: string): { c: Countab
     if (c.kind === "progress") {
       amount = d.reached != null ? d.reached - (c.current ?? 0) : d.amount;
       if (amount == null || !Number.isFinite(amount) || amount <= 0 || (c.total != null && (c.current ?? 0) + amount > c.total)) continue;
+    }
+    if (c.kind === "measure") {
+      amount = d.amount ?? d.reached;
+      if (amount == null || !Number.isFinite(amount) || amount <= 0) continue;
     }
     seen.add(c.ref);
     out.push({ c, amount });
@@ -124,6 +140,10 @@ export async function applyCounts(db: Db, picks: { c: Countable; amount: number 
     let was: Was | null = null;
     let line: string | null = null;
     if (c.kind === "routine") was = await tickRoutine(db, c, day, ctx);
+    else if (c.kind === "measure") {
+      const r = await logGoal(db, c.goalId!, { key: `journal:${randomUUID()}`, trackId: c.id, amount, day, source: "journal" }, ctx).catch((e) => { if (e instanceof PathError) return null; throw e; });
+      if (r?.logId) { was = { day, goalId: c.goalId, logId: r.logId }; line = `${amount} ${c.unit}`.trim(); }
+    }
     else {
       const item = await getItem(db, c.id);
       if (!item || item.deleted_at || (item.status !== "active" && item.status !== "doing")) continue;
@@ -135,7 +155,7 @@ export async function applyCounts(db: Db, picks: { c: Countable; amount: number 
         line = `${amount} ${c.unit}`;
       }
     }
-    if (was) out.push({ id: `${c.kind}-${c.id}`, kind: c.kind, itemId: c.itemId, title: c.title, pillar: c.pillar, line, was });
+    if (was) out.push({ id: `${c.kind}-${c.goalId ? `${c.goalId}-` : ""}${c.id}`, kind: c.kind, itemId: c.itemId, title: c.title, pillar: c.pillar, line, was });
   }
   return out;
 }
@@ -162,6 +182,10 @@ export async function takeBack(db: Db, x: Counted, ctx: Ctx): Promise<void> {
       if (!w.log) await db.query(`delete from path_log where day = $2 and source = 'tick' and goal_id in (select goal_id from goal_paths where routine_id = $1)`, [w.routineId, w.day]);
       await syncPathOfItem(db, x.itemId, ctx);
     }
+    return;
+  }
+  if (x.kind === "measure") {
+    if (w.goalId && w.logId) await removeLog(db, w.goalId, w.logId, ctx).catch((e) => { if (!(e instanceof PathError)) throw e; });
     return;
   }
   const item = await getItem(db, x.itemId!);

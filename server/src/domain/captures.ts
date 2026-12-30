@@ -1,9 +1,10 @@
 import { recordUsage } from "./usage.js";
 import { bringUpWith, describeRepeat, localTime, setRepeat, zonedInstant } from "./comebacks.js";
 import { daysOf, guessMinutes, type Part } from "./rhythm.js";
-import { syncPaths } from "./path.js";
+import { finishResult, logGoal, removeLog } from "./goalResults.js";
+import { PathError, pathView, resultsReady, syncPaths, tickPath, type PathView } from "./path.js";
 import { createRoutine, describeRhythm, freeRepeatTime, freeTimeOn, listRoutines, matchRoutine, overNote, removeRoutine, restoreRoutine, rhythm, stopRoutine, updateRoutine, type Routine } from "./routines.js";
-import type { Brain, BrainAction, BrainInput, BrainStream, SaveItem, SetRoutine } from "../ai/brain.js";
+import type { Brain, BrainAction, BrainInput, BrainStream, LogGoal, SaveItem, SetRoutine } from "../ai/brain.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import { shouldTidy, type VoiceTidier } from "../ai/tidy.js";
 import type { Db } from "../db/db.js";
@@ -19,7 +20,7 @@ import { askEverything, describeRecall, looksLikeQuestion, type AskResult } from
 import { moneyContext } from "./money.js";
 import { editSpend, getSpend, logSpend, restoreSpend, setSpendDeleted, type Spend } from "./spends.js";
 import { describeNow, localDate } from "./time.js";
-import { LIST_PILLAR, LISTS, type Item, type ListName } from "./types.js";
+import { LIST_PILLAR, LISTS, type Item, type ListName, type Pillar } from "./types.js";
 import { applyPeople, GUESS_BELOW, moveItem, organizeContext, placeOnList, rememberPerson, restorePlacement, SORT_BELOW, type PeopleChange } from "./organize.js";
 import { archiveList, findList } from "./lists.js";
 import { describePreview, type LinkPreview } from "./linkPreview.js";
@@ -96,14 +97,24 @@ export type Card =
   | { kind: "place_pin"; name: string; note: string | null; itemId: string | null }
   /** What else the message told Magnus (a trip, someone new) and the few things he'd like to know. Newer apps only. */
   | LearnCard
+  /** What a message logged for a locked goal, and where that leaves it. Newer apps only. */
+  | GoalCard
   /** Map matches to pick from ("Is it this one?"). Nothing is saved until they tap one. */
   | { kind: "place_choices"; query: string; near: string | null; choices: PlaceHit[]; itemId: string | null; itemTitle: string | null; error?: string | null };
+
+export interface GoalCard {
+  kind: "goal"; goalId: string; title: string; pillar: Pillar; logId: string | null;
+  /** The finished or half-finished thing it went into: opens from the card. */
+  piece: { id: string; title: string } | null;
+  finished: boolean; note: string | null; /** "2 rounds", "20 pages" */ amount: string | null; ticked: boolean;
+  milestone: string | null; /** "1 of 3 poems" */ line: string | null; /** Milestones this message reached. */ reached: string[];
+}
 
 interface UndoStep {
   op: "delete" | "restore_state" | "end_mode" | "mode_restore" | "spend_delete" | "spend_restore" | "spend_undelete"
     | "list_archive" | "person_delete" | "person_restore" | "untag" | "retag" | "placement" | "journal_delete"
     | "place_delete" | "place_restore" | "routine_delete" | "routine_restore" | "photos_detach"
-    | "trip_delete" | "trip_restore";
+    | "trip_delete" | "trip_restore" | "goal_log";
   /** journal_delete: the entry's client id. */
   id: string;
   /** mode_restore: the last day it had. */
@@ -118,6 +129,10 @@ interface UndoStep {
   routine?: Routine;
   /** photos_detach: the photos this capture added to a moment that was already there. */
   paths?: string[];
+  /** goal_log: the goal it was for, and whether it ticked the day's step. id is the log's ("" when there was only a tick). */
+  goalId?: string;
+  ticked?: boolean;
+  day?: string | null;
   /** trip_restore: the trip as it was. */
   trip?: Trip;
   /** place_restore: the pin as it was before it moved. */
@@ -166,6 +181,8 @@ export interface CaptureDeps {
   places?: { finder: PlaceFinder | null; allowSearch?: () => Promise<boolean> } | null;
   /** The app shows the "tell me more" card (it sends x-lifeos-features: learn). Older apps get neither trips nor questions. */
   learn?: boolean;
+  /** The app shows goal cards (it sends x-lifeos-features: goals). For older ones chat logs nothing for goals. */
+  goals?: boolean;
   /** Where photos sent with a moment are kept. Null: photos are only read, not kept. */
   photos?: { store: PhotoStore | null; userId: string } | null;
 }
@@ -330,6 +347,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
         ? { lines: describePlaces(savedPlaces, input.here ?? null), canSearch: !!deps.places.finder, here: !!input.here }
         : null,
       learn: learn ? { trips: describeTrips(learn.trips) } : null,
+      goals: !!deps.goals && context.goals.some((g) => g.path) && (await resultsReady(db)),
     });
     // The dump turn only asks: the plan is saved once it's talked through.
     actions = coach === "start" ? out.actions.filter((a) => !COACH_HOLD.has(a.tool)) : out.actions;
@@ -534,6 +552,12 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
         } catch {
           // An impossible change (e.g. resume an active item) is skipped, not an error for the person.
         }
+      } else if (action.tool === "log_goal") {
+        if (!deps.goals) continue;
+        const done = await goalLogged(tx, action.input, `chat:${capture.id}:${cards.length}`, clock);
+        if (!done) continue;
+        undo.push(done.undo);
+        cards.push(done.card);
       } else if (action.tool === "set_routine") {
         const done = await setRoutine(tx, action.input, { ...clock, goalIds, captureId: capture.id, source: source === "voice" ? "voice" : "text", words });
         if (!done) continue;
@@ -815,6 +839,53 @@ async function sensibleTime(db: Db, w: { item: SaveItem; guessed: boolean }, wor
   return { ...w, item: { ...a, remind_at: free.toISOString() } };
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i;
+/** Log for a locked goal from chat. Null: that goal isn't locked in, or there was nothing to log. */
+async function goalLogged(db: Db, a: LogGoal, key: string, ctx: { tz: string; now: Date }): Promise<{ card: GoalCard; undo: UndoStep } | null> {
+  if (!UUID.test(a.goal_id)) return null;
+  const before = await pathView(db, a.goal_id, ctx);
+  if (!before || before.status !== "locked") return null;
+  const given = a.item_id && UUID.test(a.item_id) ? await getItem(db, a.item_id) : null;
+  const itemId = given && before.tracks.some((t) => t.kind === "count" && t.list === given.list) ? given.id : null;
+  const input = { key, day: a.day, itemId };
+  const counts = before.tracks.some((t) => t.kind === "count");
+  let logId: string | null, ticked: boolean, path: PathView, piece: GoalCard["piece"] = null;
+  if (a.finished && counts) {
+    // "Finished the poem" without its words: the one they were writing.
+    const draft = !itemId && !a.finished.text ? before.working.at(-1)?.id ?? null : null;
+    if (!itemId && !draft && !a.finished.title && !a.finished.text) return null;
+    const r = await finishResult(db, a.goal_id, {
+      ...input, itemId: itemId ?? draft, title: a.finished.title, ...(a.finished.text ? { text: a.finished.text } : {}), tick: a.did_step !== false,
+    }, ctx);
+    ({ logId, ticked, path } = r);
+    piece = { id: r.item.id, title: r.item.title };
+  } else {
+    const note = a.note ?? a.finished?.text ?? a.finished?.title ?? null;
+    const r = await logGoal(db, a.goal_id, { ...input, note, amount: a.amount, trackId: a.track, tick: a.did_step ? "step" : null, had: 0, source: "chat" }, ctx);
+    ({ logId, ticked, path } = r);
+    const log = path.history.flatMap((d) => d.logs).find((l) => l.id === logId);
+    if (log?.item_id) piece = { id: log.item_id, title: log.item_title ?? "" };
+  }
+  if (!logId && !ticked) return null;
+  const m = path.milestones.find((x) => x.id === path.currentId);
+  const unit = before.tracks.find((t) => t.id === a.track)?.unit ?? given?.progress?.unit ?? "";
+  return {
+    undo: { op: "goal_log", id: logId ?? "", goalId: a.goal_id, ticked, day: a.day },
+    card: {
+      kind: "goal", goalId: a.goal_id, title: path.goal.title, pillar: path.goal.pillar, logId, piece, finished: !!a.finished && counts, note: a.note,
+      amount: a.amount != null ? `${a.amount} ${unit}`.trim() : null, ticked, milestone: m?.title ?? null, line: m?.line ?? null,
+      reached: path.milestones.filter((x) => x.reached_on && !before.milestones.find((b) => b.id === x.id)?.reached_on).map((x) => x.title),
+    },
+  };
+}
+
+async function undoGoalLog(db: Db, goalId: string, logId: string | null, ticked: boolean, day: string | null, ctx: { tz: string; now: Date }) {
+  try {
+    if (logId) await removeLog(db, goalId, logId, ctx);
+    if (ticked) await tickPath(db, goalId, null, ctx, { day: day ?? undefined });
+  } catch (e) { if (!(e instanceof PathError)) throw e; }
+}
+
 /** Make, change or stop a routine Magnus was told about. Saying one they already have changes it instead of doubling it. */
 async function setRoutine(
   db: Db, a: SetRoutine, ctx: { tz: string; now: Date; goalIds: Set<string>; captureId: string; source: "text" | "voice"; words: string | null },
@@ -975,6 +1046,7 @@ export async function undoCapture(db: Db, captureId: string, timeZone: string, n
       }
       else if (step.op === "trip_delete") await deleteTrip(tx, step.id);
       else if (step.op === "trip_restore" && step.trip) await restoreTrip(tx, step.trip);
+      else if (step.op === "goal_log" && step.goalId) await undoGoalLog(tx, step.goalId, step.id || null, !!step.ticked, step.day ?? null, { tz: timeZone, now });
       else if (step.op === "list_archive") await archiveList(tx, step.id);
       else if (step.op === "person_delete") await tx.query(`delete from people where id = $1`, [step.id]);
       else if (step.op === "person_restore" && step.person) {

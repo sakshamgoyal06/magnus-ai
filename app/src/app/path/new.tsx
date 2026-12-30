@@ -4,13 +4,14 @@ import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, BackHandler, Pressable, ScrollView, Share, Text, View, type ScrollViewInstance } from "react-native";
 import { Icon } from "../../components/Icon";
 import { Confetti } from "../../components/NewYearBits";
+import { MilestoneSheet } from "../../components/MilestoneSheet";
 import { HoldButton, StepsEditor, Term, WayThere } from "../../components/PathBits";
 import { Body, Button, Card, Chip, Divider, Field, H1, H2, H3, IconButton, Label, Muted, Notice, Row, Screen, Sheet } from "../../components/ui";
 import { api } from "../../lib/api";
 import { getKv, setKv } from "../../lib/db";
 import { ymd } from "../../lib/logic";
 import {
-  blankDraft, dueChoices, fitLine, goalWords, nextName, niceDay, pickDays, planWords, ready, STAGES, tellText, type PathDraft, type PathView, type PMilestone, type Stage,
+  addMilestone, blankDraft, dueChoices, fitLine, goalWords, nextName, niceDay, pickDays, planWords, ready, STAGES, tellText, type PathDraft, type PathView, type PMilestone, type Stage,
 } from "../../lib/path";
 import { keepView, pathApi, type Laid } from "../../lib/pathApi";
 import { pickDate } from "../../lib/pickTime";
@@ -86,7 +87,8 @@ export default function NewPath() {
     try {
       const p = await pathApi.draft(cur, change);
       setD((x) => ({
-        ...x, milestones: p.milestones, fit: p.fit, week: p.week, by: p.by, madeFrom: planWords(cur), obstacles: p.obstacles,
+        ...x, milestones: p.milestones, fit: p.fit, week: p.week, by: p.by, madeFrom: planWords({ ...cur, measure: x.measure.trim() ? x.measure : p.doneMeans ?? "" }), obstacles: p.obstacles,
+        tracks: p.tracks ?? [], byWorkout: !!p.byWorkout, measure: x.measure.trim() ? x.measure : p.doneMeans ?? "",
         small: x.small.trim() ? x.small : p.small, obstacle: x.obstacle.if.trim() ? x.obstacle : { if: "", then: "" },
       }));
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(null); }
@@ -238,8 +240,9 @@ export default function NewPath() {
             ) : (
               <>
                 <Body color={t.muted}>Each stop is something you can check. Only the first has steps now. The rest get theirs when you arrive, from how it really went. Tap one to change it.</Body>
+                {d.measure.trim() ? <Card style={{ gap: 2 }}><Label>Done means</Label><Body>{d.measure.trim()}</Body></Card> : null}
                 <Card style={{ paddingVertical: 18 }}>
-                  <WayThere milestones={d.milestones} pillar={pillar} today={today} onPress={setEditing} />
+                  <WayThere milestones={d.milestones} tracks={d.tracks} pillar={pillar} today={today} onPress={setEditing} />
                   <Button small kind="ghost" icon="plus" title="Add a milestone" style={{ alignSelf: "flex-start", marginTop: 12 }}
                     onPress={() => setEditing({ id: "", title: "", proof: "", due: d.due ?? today, sessions: 6, steps: [], reached_on: null })} />
                 </Card>
@@ -309,6 +312,8 @@ export default function NewPath() {
               <Term label="I'll work on it">{describeDays(d.days)}, {span(d.minutes)}{d.week ? `, at ${d.week.time}` : ""}</Term>
               {first ? <Term label={`First stop, by ${niceDay(first.due, today)}`}>{first.title}</Term> : null}
               {d.milestones.length > 1 && d.fit ? <Term label="All of it">{d.milestones.length} milestones, done around {niceDay(d.fit.lands, today)}</Term> : null}
+              {d.measure.trim() ? <Term label="Done means">{d.measure.trim()}</Term> : null}
+              {d.tracks?.length ? <Term label="Counted by">{d.tracks.map((x) => x.label).join(", ")}</Term> : null}
               {d.small.trim() ? <Term label="On a bad day">{d.small.trim()}</Term> : null}
               {d.obstacle.if.trim() && d.obstacle.then.trim() ? <Term label={`If ${d.obstacle.if.trim()}`}>I'll {d.obstacle.then.trim()}</Term> : null}
               {d.witness.trim() ? <Term label="I'm telling">{d.witness.trim()}</Term> : null}
@@ -335,12 +340,12 @@ export default function NewPath() {
         <Button title="Redo the plan" disabled={!feedback.trim()} onPress={() => { setAsking(false); void makePlan(d, feedback); setFeedback(""); }} />
       </Sheet>
       {editing ? (
-        <MilestoneSheet m={editing} canRemove={!!editing.id && d.milestones.length > 1} onClose={() => setEditing(null)}
-          onSave={(m) => {
+        <MilestoneSheet m={editing} tracks={d.tracks ?? []} goalPillar={d.pillar} last={editing.id === d.milestones[d.milestones.length - 1]?.id} onClose={() => setEditing(null)}
+          onSave={(m, tracks) => {
             setEditing(null);
-            change({ milestones: m.id ? d.milestones.map((x) => (x.id === m.id ? m : x)) : [...d.milestones, { ...m, id: newId().slice(0, 8) }] });
+            change({ tracks, milestones: m.id ? d.milestones.map((x) => (x.id === m.id ? m : x)) : addMilestone(d.milestones, { ...m, id: newId().slice(0, 8) }) });
           }}
-          onRemove={() => {
+          onRemove={!editing.id || d.milestones.length < 2 ? undefined : () => {
             const i = d.milestones.findIndex((x) => x.id === editing.id);
             const rest = d.milestones.filter((x) => x.id !== editing.id);
             // Without the first one, its steps still lead the way to what's now first.
@@ -361,24 +366,6 @@ function Waiting({ line, more }: { line: string; more?: string }) {
       <H3 style={{ textAlign: "center" }}>{line}</H3>
       {more ? <Muted style={{ textAlign: "center" }}>{more}</Muted> : null}
     </Card>
-  );
-}
-
-function MilestoneSheet({ m, onSave, onRemove, onClose, canRemove }: { m: PMilestone; onSave: (m: PMilestone) => void; onRemove: () => void; onClose: () => void; canRemove: boolean }) {
-  const [x, setX] = useState(m);
-  return (
-    <Sheet visible onClose={onClose} title={m.id ? "Change this milestone" : "Add a milestone"}>
-      <Field label="What will be true" value={x.title} onChangeText={(title) => setX({ ...x, title })} placeholder="First draft finished" multiline />
-      <Field label="How you'll know" value={x.proof ?? ""} onChangeText={(proof) => setX({ ...x, proof })} placeholder="Something you could point at" multiline />
-      {x.steps.length ? null : (
-        <View style={{ gap: 8 }}>
-          <Label>How much work is it?</Label>
-          <Row gap={8} style={{ flexWrap: "wrap" }}>{[...new Set([4, 8, 12, 20, 30, x.sessions])].sort((a, b) => a - b).map((n) => <Chip key={n} label={`${n} sittings`} selected={x.sessions === n} onPress={() => setX({ ...x, sessions: n })} />)}</Row>
-        </View>
-      )}
-      <Button title="Save" disabled={!x.title.trim()} onPress={() => onSave(x)} />
-      {canRemove ? <Button kind="ghost" icon="trash" title="Remove it" onPress={onRemove} /> : null}
-    </Sheet>
   );
 }
 

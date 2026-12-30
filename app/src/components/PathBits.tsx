@@ -2,7 +2,7 @@ import * as Haptics from "expo-haptics";
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
-import { move, niceDay, type PMilestone, type PStep, type StripDay } from "../lib/path";
+import { measureText, move, niceDay, type PMilestone, type PStep, type PTrack, type StripDay } from "../lib/path";
 import { newId } from "../lib/sync";
 import { font, tabular, useTheme, type Pillar } from "../lib/theme";
 import { Icon } from "./Icon";
@@ -106,8 +106,8 @@ function StepMark({ n, done, pillar, first }: { n: number; done?: boolean; pilla
  * The way there: one line from now to the goal with a stop for each milestone. Reached stops are solid, the
  * next one is ringed in the pillar's dye and can hold its steps, the last carries a flag.
  */
-export function WayThere({ milestones, pillar, today, currentId, onPress, children }: {
-  milestones: PMilestone[]; pillar: Pillar; today: string; currentId?: string | null; onPress?: (m: PMilestone) => void; children?: React.ReactNode;
+export function WayThere({ milestones, pillar, today, currentId, onPress, children, tracks }: {
+  tracks?: PTrack[]; milestones: PMilestone[]; pillar: Pillar; today: string; currentId?: string | null; onPress?: (m: PMilestone) => void; children?: React.ReactNode;
 }) {
   const t = useTheme();
   const c = t.pillar[pillar];
@@ -130,7 +130,8 @@ export function WayThere({ milestones, pillar, today, currentId, onPress, childr
                 <Row gap={8} style={{ alignItems: "flex-start" }}>
                   <View style={{ flex: 1 }}>
                     <H3 color={reached || now ? undefined : t.muted}>{m.title}</H3>
-                    <Muted>{reached ? `Reached ${niceDay(m.reached_on!, today)}` : [`By ${niceDay(m.due, today)}`, m.proof].filter(Boolean).join(" · ")}</Muted>
+                    {!reached && measureText(m, tracks) ? <Body>{cap(measureText(m, tracks)!)}</Body> : null}
+                    <Muted>{reached ? `Reached ${niceDay(m.reached_on!, today)}` : [m.side ? "Alongside the others" : null, `By ${niceDay(m.due, today)}`, m.measure ? null : m.proof].filter(Boolean).join(" · ")}</Muted>
                   </View>
                 </Row>
               </Pressable>
@@ -142,6 +143,8 @@ export function WayThere({ milestones, pillar, today, currentId, onPress, childr
     </View>
   );
 }
+
+const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
 const HOLD_MS = 1100;
 /** Press and hold to commit. A promise shouldn't be one stray tap; a screen reader gets an ordinary button. */

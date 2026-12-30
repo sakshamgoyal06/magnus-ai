@@ -105,7 +105,8 @@ describe("the written plan", () => {
     expect(countIn("Run a 10k by March")).toBeNull();
     expect(countIn("Lose 5 kg in 12 weeks")).toMatchObject({ n: 5 });
     const p = builtInPlan({ title: "Read 12 books" }, { sessions: 100, minutes: 30 });
-    expect(p.milestones.map((m) => m.title)).toEqual(["1 of 12 books", "4 of 12 books", "8 of 12 books", "12 of 12 books"]);
+    expect(p.milestones.map((m) => m.title)).toEqual(["First book finished", "4 books finished", "8 books finished", "Read 12 books"]);
+    expect(p.milestones.map((m) => m.measure)).toEqual([1, 4, 8, 12].map((at) => ({ track: "read", at })));
     for (const sessions of [1, 6, 20, 300]) {
       const q = builtInPlan({ title: "Publish a zine", milestones: ["Draft", "Printed"] }, { sessions, minutes: 25 });
       expect(q.milestones[0]!.steps.reduce((s, x) => s + x.times, 0)).toBe(q.milestones[0]!.sessions);

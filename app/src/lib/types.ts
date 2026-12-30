@@ -46,7 +46,7 @@ export interface List {
   id: string; slug: string; name: string; description: string | null; template: ListTemplate; icon: string | null;
   pillar: Pillar | null; starter: boolean; archived_at: string | null;
 }
-export interface ListSummary extends List { want: number; doing: number; done_this_year: number }
+export interface ListSummary extends List { want: number; doing: number; done_this_year: number; /** Ever. Missing from an older server. */ done?: number }
 
 export type PersonRole = "with" | "for" | "about" | "owed_by" | "seen" | "wants";
 export interface Person {
@@ -81,6 +81,11 @@ export type Card =
   | {
       kind: "spend"; spend: Spend; outcome: "added" | "merged" | "possible_duplicate" | "edited" | "deleted";
       bankAmount?: number; saidAmount?: number; sender?: string | null; duplicateOf?: Spend | null;
+    }
+  /** What they did for a goal: a line of a poem, a number, a finished book. */
+  | {
+      kind: "goal"; goalId: string; title: string; pillar: Pillar; logId: string | null; piece: { id: string; title: string } | null; finished: boolean;
+      note: string | null; amount: number | null; ticked: boolean; milestone: string | null; line: string | null; reached: string[];
     }
   /** A spot pinned where the phone was ("this is where I parked"). */
   | { kind: "place"; place: Place; created: boolean; item?: Item }

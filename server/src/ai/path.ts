@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
+import { TRACK_KINDS, type Measure, type TrackKind } from "../domain/pathPlan.js";
 
 /**
  * Breaking a goal down. Claude writes the words: a couple of questions, the milestones, the steps to the
@@ -16,6 +17,8 @@ export interface GoalInput {
   already?: string[];
   /** What happened with it so far, or with the goal it grew from. */
   history?: string[];
+  /** The lists they keep: finished things on one can be counted. */
+  lists?: { slug: string; name: string }[];
 }
 export interface PlanInput extends GoalInput {
   answers: { q: string; a: string }[]; daysPerWeek: number; minutes: number;
@@ -32,8 +35,10 @@ export interface SplitInput { goal: string; milestone: string; step: string; min
 
 export interface Question { q: string; options: string[] }
 export interface PlanStep { title: string; minutes: number; times: number }
+export interface PlanTrack { id: string; kind: TrackKind; label: string; unit: string; list: string | null; from: number | null; health: "weight" | null }
 export interface PlanDraft {
-  milestones: { title: string; proof: string; sessions: number; steps: PlanStep[] }[];
+  milestones: { title: string; proof: string; sessions: number; steps: PlanStep[]; measure?: Measure | null; side?: boolean }[];
+  tracks?: PlanTrack[]; byWorkout?: boolean; doneMeans?: string;
   small: string; obstacles: { if: string; then: string }[];
 }
 export interface CoachOut<T> { out: T | null; model: string | null; usage: { input: number; output: number } | null }
@@ -59,8 +64,21 @@ const ASK = tool("ask", "Ask what you need to plan this well.", {
   questions: arr(obj({ q: { ...str, description: "One short question." }, options: arr(str, "3 or 4 short answers that cover the likely cases, under 6 words each.") }), "2 or 3 questions."),
 });
 const PLAN = tool("plan", "The path.", {
+  done_means: { ...str, description: "The moment the goal is done, as one plain fact that is true or not, under 16 words: \"I run one full round without stopping\"." },
+  tracks: arr(obj({
+    key: { ...str, description: "Short id, a-z only: \"poems\", \"rounds\", \"saved\"." },
+    kind: { type: "string", enum: [...TRACK_KINDS], description: "count: finished things on one of their lists. best: the most in one go. total: adds up. latest: the newest reading." },
+    label: { ...str, description: "What it is, under 5 words: \"Rounds without stopping\"." },
+    unit: { ...str, description: "One or two words: \"poems\", \"rounds\", \"₹\", \"kg\"." },
+    list: { ...str, description: "count only: the slug of the list, from the ones given. Empty for the others." },
+    weight: { type: "boolean", description: "True only for their body weight in kg." },
+  }), "0 to 3 numbers the milestones are measured by. Empty when nothing honest can be counted."),
+  by_workout: { type: "boolean", description: "True when the daily step is exercise, so a recorded workout is that day's step." },
   milestones: arr(obj({
     title: { ...str, description: "A state that is true or not, under 9 words: \"First two poems finished\"." },
+    measure: { ...str, description: "The key of the track that shows it, or empty when only they can say." },
+    at: { type: "number", description: "With measure: the number that makes it true. 0 without one." },
+    alongside: { type: "boolean", description: "True when it runs next to the others and needs no daily step of its own (saving up while planning the trip). Never the last one." },
     proof: { ...str, description: "How they'll know, something they can point at, under 14 words." },
     sessions: { type: "integer", description: "Goes this milestone takes. For the first one, the total of its steps' times." },
     steps: arr(STEP, "Only for the FIRST milestone: 3 to 7 steps in order. Empty for the others."),
@@ -94,7 +112,14 @@ Milestones:
 - 3 to 5. Each is a state you can check, not an activity. Reaching it should feel like something. The last one is the goal, true.
 - The first is close: about two to four weeks away at their pace, because an early win is what keeps people going. Later ones can be bigger.
 - "sessions" is an honest count of sittings. You're told how many they have before their date. Aim to use about four fifths of them, leaving room for bad weeks. If the goal honestly needs more than they have, say so by giving the true count; the app tells them and offers a later date or more days. Never squeeze numbers to make it look possible.
-- If they already chose milestones for this goal, keep their meaning and order, but make each checkable and put a closer first one before them if theirs is far away.
+- If they already chose milestones for this goal, keep their meaning and order, but make each checkable and put a closer first one before them if theirs is far away. If they plainly belong to a different goal (gym and weight for a goal about running one round), go by the goal's title and steady action and leave them out.
+- Every goal gets milestones and daily steps, even one that ends in a plain yes or no. "Run one full round" goes a third, a half, three quarters, the whole. "Travel to Europe" goes money saved (alongside), dates and route fixed, visa in hand, tickets booked, there.
+
+Numbers:
+- Where a milestone can be counted honestly, measure it, so what they log says where they are. Writing 12 poems: a count on their poetry list, at 1, 4, 8, 12. Reading: a count on the read list. A distance: best. Money saved: total. Weight or monthly income: latest.
+- Use the same track for milestones that climb the same number. A count needs a list from "Lists they keep".
+- Don't invent a number for something that is really a yes or no (visa in hand). Leave measure empty.
+- The last milestone is the goal, in the same words or plainer. Its measure is the goal's own number.
 - Only the first milestone gets steps. The next ones are planned when they get there, from how it really went.
 
 If you're told what happened before, build the plan around it: what slipped gets smaller or moves.`;
@@ -111,7 +136,10 @@ const line = (n: number) => z.string().trim().min(1).max(n);
 const StepOut = z.object({ title: line(200), minutes: z.number().int(), times: z.number().int() });
 const QuestionsOut = z.object({ questions: z.array(z.object({ q: line(200), options: z.array(line(80)).min(2) })).min(1) });
 const PlanOut = z.object({
-  milestones: z.array(z.object({ title: line(200), proof: z.string().max(300), sessions: z.number().int(), steps: z.array(StepOut) })).min(1),
+  milestones: z.array(z.object({ title: line(200), proof: z.string().max(300), sessions: z.number().int(), steps: z.array(StepOut),
+    measure: z.string().max(60).default(""), at: z.number().default(0), alongside: z.boolean().default(false) })).min(1),
+  done_means: z.string().max(300).default(""), by_workout: z.boolean().default(false),
+  tracks: z.array(z.object({ key: line(60), kind: z.enum(TRACK_KINDS), label: line(100), unit: z.string().max(40), list: z.string().max(60), weight: z.boolean() })).default([]),
   small: line(200), obstacles: z.array(z.object({ if: line(200), then: line(200) })),
 });
 const StepsOut = z.object({ steps: z.array(StepOut).min(1) });
@@ -123,16 +151,23 @@ export const cleanSteps = (xs: PlanStep[], minutes: number, most = 8): PlanStep[
   xs.map((s) => ({ title: strip(s.title), minutes: between(s.minutes, 2, Math.max(5, minutes)), times: between(s.times, 1, 100) })).filter((s) => s.title).slice(0, most);
 
 /** Hold the answer to the rules it was given: the first milestone has steps, the first step is short, counts add up. Null: unusable. */
-export function cleanPlan(p: z.infer<typeof PlanOut>, minutes: number): PlanDraft | null {
-  const milestones = p.milestones.slice(0, 6).map((m, i) => {
+export function cleanPlan(given: z.input<typeof PlanOut>, minutes: number, lists: string[] = []): PlanDraft | null {
+  const p = PlanOut.parse(given);
+  const tracks: PlanTrack[] = p.tracks.filter((t, i) => (t.kind !== "count" || lists.includes(t.list)) && p.tracks.findIndex((x) => x.key === t.key) === i).slice(0, 3)
+    .map((t) => ({ id: t.key.slice(0, 40), kind: t.kind, label: strip(t.label).slice(0, 80), unit: t.unit.trim().slice(0, 30), list: t.kind === "count" ? t.list : null, from: null, health: t.weight && t.kind === "latest" ? "weight" : null }));
+  // The path starts on the first one, so that one can't be the one alongside.
+  const lead = p.milestones.slice(0, 6);
+  const start = Math.max(0, lead.findIndex((m) => !m.alongside));
+  const milestones = [lead[start]!, ...lead.filter((_, i) => i !== start)].map((m, i) => {
     const steps = i === 0 ? cleanSteps(m.steps, minutes) : [];
-    return { title: strip(m.title), proof: strip(m.proof), sessions: steps.length ? steps.reduce((s, x) => s + x.times, 0) : between(m.sessions, 1, 400), steps };
+    return { title: strip(m.title), proof: strip(m.proof), sessions: steps.length ? steps.reduce((s, x) => s + x.times, 0) : between(m.sessions, 1, 400), steps,
+      measure: tracks.some((t) => t.id === m.measure.slice(0, 40)) && m.at > 0 ? { track: m.measure.slice(0, 40), at: m.at } : null, side: m.alongside && i > 0 && i < lead.length - 1 };
   });
   const first = milestones[0]?.steps[0];
   if (!first) return null;
   first.minutes = Math.min(first.minutes, 15);
   return {
-    milestones, small: strip(p.small),
+    milestones, tracks: tracks.filter((t) => milestones.some((m) => m.measure?.track === t.id)), byWorkout: p.by_workout, doneMeans: strip(p.done_means), small: strip(p.small),
     obstacles: p.obstacles.slice(0, 3).map((o) => ({ if: strip(o.if).replace(/^if\s+/i, ""), then: strip(o.then).replace(/^(then\s+)?(i'?ll|i will)\s+/i, "") })),
   };
 }
@@ -144,7 +179,7 @@ const describeGoal = (i: GoalInput) => [
 ];
 const pacing = (i: { daysPerWeek: number; minutes: number; sessions: number }) => `They have ${i.minutes} minutes, ${i.daysPerWeek} days a week: ${i.sessions} sittings before the date.`;
 export const describePlan = (i: PlanInput) => [
-  ...describeGoal(i), ...i.answers.map((a) => `Asked "${a.q}", they said: ${a.a}`), pacing(i), i.feedback ? `They saw a first version and asked for this change: ${i.feedback}` : "",
+  ...describeGoal(i), i.lists?.length ? `Lists they keep: ${i.lists.map((l) => `${l.slug} (${l.name})`).join(", ")}` : "", ...i.answers.map((a) => `Asked "${a.q}", they said: ${a.a}`), pacing(i), i.feedback ? `They saw a first version and asked for this change: ${i.feedback}` : "",
 ].filter(Boolean).join("\n");
 export const describeNext = (i: NextInput) => [
   ...describeGoal(i), `Reached so far: ${i.reached.join("; ")}`, i.done.length ? `What they did on the way: ${i.done.join("; ")}` : "", i.missedNote ?? "",
@@ -186,7 +221,7 @@ export class ClaudePathCoach implements PathCoach {
   async plan(i: PlanInput) {
     const r = await this.call(PLAN_SYSTEM, PLAN, describePlan(i), 6000);
     const p = PlanOut.safeParse(r.input);
-    return { out: p.success ? cleanPlan(p.data, i.minutes) : null, model: r.model, usage: r.usage };
+    return { out: p.success ? cleanPlan(p.data, i.minutes, (i.lists ?? []).map((l) => l.slug)) : null, model: r.model, usage: r.usage };
   }
   async next(i: NextInput) {
     const r = await this.call(NEXT_SYSTEM, STEPS, describeNext(i), 4000);

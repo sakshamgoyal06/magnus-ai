@@ -5,6 +5,8 @@ import { Icon } from "../../components/Icon";
 import { MessageMenu } from "../../components/ChatParts";
 import { Confetti } from "../../components/NewYearBits";
 import { DayStrip, StepsEditor, Term, WayThere } from "../../components/PathBits";
+import { EditLogSheet, FinishSheet, History, LogSheet, Numbers, Results } from "../../components/GoalLog";
+import { MilestoneSheet } from "../../components/MilestoneSheet";
 import { PathCard } from "../../components/PathCard";
 import { BackBar, Body, Button, Card, Chip, Divider, Field, H1, H2, H3, IconButton, Muted, Notice, ProgressBar, Row, Screen, Sheet } from "../../components/ui";
 import { api } from "../../lib/api";
@@ -12,7 +14,7 @@ import { boardApi } from "../../lib/board";
 import { emit } from "../../lib/bus";
 import { useCached } from "../../lib/hooks";
 import { ymd } from "../../lib/logic";
-import { along, askTitle, niceDay, spareLine, tellText, whenLine, type ChangeKind, type PathView, type PStep } from "../../lib/path";
+import { addMilestone, along, askTitle, logShape, niceDay, spareLine, tellText, whenLine, type ChangeKind, type GoalItem, type GoalLog, type PathView, type PMilestone, type PStep, type PTrack } from "../../lib/path";
 import { pathApi } from "../../lib/pathApi";
 import { newId } from "../../lib/sync";
 import { font, PILLAR_LABEL, useTheme } from "../../lib/theme";
@@ -29,6 +31,10 @@ export default function PathPage() {
   const { data: p, setData, refresh, loading, error, offline } = useCached<PathView>(`path.${id}`, () => pathApi.get(id), ["paths", "today"]);
   const [sheet, setSheet] = useState<"steps" | "change" | null>(params.ask === "change" ? "change" : params.ask === "plan" ? "steps" : null);
   const [menu, setMenu] = useState(false);
+  const [logDay, setLogDay] = useState<string | null>(null);
+  const [finishing, setFinishing] = useState<{ item: GoalItem | null } | null>(null);
+  const [log, setLog] = useState<GoalLog | null>(null);
+  const [editing, setEditing] = useState<PMilestone | null>(null);
   const [busy, setBusy] = useState(false);
   const [party, setParty] = useState<{ title: string; finished: boolean } | null>(null);
 
@@ -36,11 +42,11 @@ export default function PathPage() {
     setBusy(true);
     try { setData(await job()); return true; } catch (e) { Alert.alert("That didn't save", e instanceof Error ? e.message : String(e)); return false; } finally { setBusy(false); }
   }
-  async function reached() {
+  async function reached(milestoneId = p?.currentId ?? null) {
     if (!p) return;
-    const m = p.milestones.find((x) => x.id === p.currentId);
+    const m = p.milestones.find((x) => x.id === milestoneId);
     await run(async () => {
-      const r = await pathApi.reached(p);
+      const r = await pathApi.reached(p, milestoneId);
       setParty({ title: m?.title ?? p.goal.title, finished: r.finished });
       return r.path;
     });
@@ -62,6 +68,14 @@ export default function PathPage() {
   const m = p.milestones.find((x) => x.id === p.currentId);
   const live = p.status === "locked";
 
+  const tracks = p.tracks ?? [];
+  const { list } = logShape(p);
+  const saveMilestones = (ms: PMilestone[], ts: PTrack[]) => void run(() => pathApi.milestones(id, ms, ts)).then((ok) => { if (ok) setEditing(null); });
+  /** One reached opens again; one ahead can be changed. */
+  const tapMilestone = (x: PMilestone) => (x.reached_on
+    ? Alert.alert(x.title, "Reached. Open it again?", [{ text: "Leave it", style: "cancel" }, { text: "Not yet", onPress: () => void run(() => pathApi.reopen(id, x.id)) }])
+    : setEditing(x));
+
   /** The goal came true: its picture on the Board gets its moment. */
   async function finished() {
     const board = await boardApi.board().catch(() => null);
@@ -82,6 +96,7 @@ export default function PathPage() {
           </View>
           {party.finished
             ? <Button title="Done" onPress={() => void finished()} />
+            : p.state !== "plan" ? <Button title="Carry on" onPress={() => setParty(null)} />
             : <><Button title={`Plan the next stretch`} onPress={() => { setParty(null); setSheet("steps"); }} /><Button kind="ghost" title="Later today" onPress={() => setParty(null)} /></>}
         </Screen>
         <Confetti burst={1} />
@@ -101,6 +116,8 @@ export default function PathPage() {
       ) : null}
       {live ? <PathCard own path={p} today={today} onChange={setData} /> : <Notice icon={p.status === "done" ? "check-circle" : "wind"} title={p.status === "done" ? `Done${p.finishedOn ? `, ${niceDay(p.finishedOn, today)}` : ""}` : "Let go"} line={`${p.totals.days} days you turned up.`} />}
 
+      <Numbers path={p} />
+
       {live ? (
         <Card style={{ gap: 12 }}>
           {p.state === "step" ? <H3>{spareLine(p, today)}</H3> : <H3>{p.totals.days} day{p.totals.days === 1 ? "" : "s"} you turned up</H3>}
@@ -109,10 +126,10 @@ export default function PathPage() {
         </Card>
       ) : null}
 
-      <Row style={{ justifyContent: "space-between", marginTop: 8 }}><H2>The way there</H2><Muted>{Math.round(along(p) * 100)}%</Muted></Row>
+      <Row style={{ justifyContent: "space-between", marginTop: 8 }}><H2>The way there</H2>{live ? <Button small kind="ghost" icon="plus" title="Add" onPress={() => setEditing({ id: "", title: "", proof: "", due: goal.due_date ?? today, sessions: 6, steps: [], reached_on: null })} /> : null}</Row>
       <Card style={{ gap: 18, paddingVertical: 18 }}>
         <ProgressBar value={along(p)} color={t.dye[goal.pillar]} />
-        <WayThere milestones={p.milestones} pillar={goal.pillar} today={today} currentId={p.currentId ?? "none"}>
+        <WayThere milestones={p.milestones} tracks={tracks} pillar={goal.pillar} today={today} currentId={p.currentId ?? "none"} onPress={live ? tapMilestone : undefined}>
           {m?.steps.length ? (
             <View style={{ gap: 6 }}>
               {m.steps.map((s) => <StepLine key={s.id} s={s} now={s.id === p.step?.id} pillar={goal.pillar} />)}
@@ -127,12 +144,27 @@ export default function PathPage() {
         </WayThere>
       </Card>
 
+      {list ? (
+        <>
+          <H2 style={{ marginTop: 8 }}>{`Your ${list.unit}`}</H2>
+          <Card><Results path={p} today={today} live={live} onFinish={(item) => setFinishing({ item })} /></Card>
+        </>
+      ) : null}
+
+      {p.history ? (
+        <>
+          <Row style={{ justifyContent: "space-between", marginTop: 8 }}><H2>Day by day</H2>{live && p.canLog ? <Button small kind="ghost" icon="plus" title="Log" onPress={() => setLogDay(today)} /> : null}</Row>
+          <Card style={{ paddingVertical: 6 }}><History path={p} today={today} onCatchUp={live && p.canLog && p.state === "step" ? setLogDay : undefined} onEdit={live ? setLog : undefined} /></Card>
+        </>
+      ) : null}
+
       <H2 style={{ marginTop: 8 }}>What you locked in</H2>
       <Card style={{ gap: 14 }}>
         <Term label="When">{whenLine(p)}</Term>
         {p.small ? <Term label="On a bad day">{p.small}</Term> : null}
         {p.obstacle ? <Term label={`If ${p.obstacle.if}`}>I'll {p.obstacle.then}</Term> : null}
         {goal.measure ? <Term label="Done means">{goal.measure}</Term> : null}
+        {p.byWorkout ? <Term label="Workouts">One in Magnus Health ticks the day's step</Term> : null}
         {live ? (
           <Row gap={8} style={{ flexWrap: "wrap" }}>
             {p.state === "step" ? <Button small kind="secondary" title="Change the plan" onPress={() => setSheet("change")} /> : null}
@@ -148,6 +180,15 @@ export default function PathPage() {
       {sheet === "steps" && m ? <StepsSheet p={p} onClose={() => setSheet(null)} onSave={async (steps) => { if (await run(() => pathApi.steps(id, steps))) setSheet(null); }} saving={busy} /> : null}
       {sheet === "change" && p.options.length ? <ChangeSheet p={p} busy={busy} onClose={() => setSheet(null)} onPick={async (kind, reason) => { if (await run(() => pathApi.change(p, kind, reason))) setSheet(null); }}
         onKeep={async () => { if (await run(() => pathApi.keep(id))) setSheet(null); }} /> : null}
+      {logDay ? <LogSheet path={p} today={today} day={logDay} onClose={() => setLogDay(null)} onChange={setData} /> : null}
+      {finishing ? <FinishSheet path={p} today={today} item={finishing.item} onClose={() => setFinishing(null)} onChange={setData} /> : null}
+      {log ? <EditLogSheet path={p} log={log} onClose={() => setLog(null)} onChange={setData} /> : null}
+      {editing ? (
+        <MilestoneSheet m={editing} tracks={tracks} goalPillar={goal.pillar} last={editing.id === p.milestones[p.milestones.length - 1]!.id} onClose={() => setEditing(null)}
+          onSave={(x, ts) => saveMilestones(x.id ? p.milestones.map((y) => (y.id === x.id ? x : y)) : addMilestone(p.milestones, { ...x, id: newId().slice(0, 8) }), ts)}
+          onRemove={editing.id && editing.id !== p.milestones[p.milestones.length - 1]!.id ? () => saveMilestones(p.milestones.filter((y) => y.id !== editing.id), tracks) : undefined}
+          extra={editing.id && editing.side ? <Button kind="secondary" title="It's true now" onPress={() => { const x = editing.id; setEditing(null); void reached(x); }} /> : null} />
+      ) : null}
       <MessageMenu visible={menu} onClose={() => setMenu(false)} preview={goal.title} actions={[
         { icon: "arrow-counter-clockwise", label: "Plan it again from scratch", run: () => router.push({ pathname: "/path/new", params: { goalId: id } }) },
         { icon: "check-circle", label: "The whole goal is done", run: () => Alert.alert("Done with this goal?", goal.title, [{ text: "Not yet", style: "cancel" }, { text: "It's done", onPress: () => void api.closeGoal(id, "done").then(() => { emit("today", "paths", "board"); setParty({ title: goal.title, finished: true }); }) }]) },

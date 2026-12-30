@@ -68,6 +68,7 @@ export function actionKind(a: BrainAction): { kind: string; list: string | null;
     case "set_routine": return { kind: "routine", list: null, when: true };
     case "note_trip": return { kind: "trip", list: null, when: !!(a.input.starts_on || a.input.month) };
     case "guess_likes": return { kind: "hint", list: null };
+    case "log_goal": return { kind: "goal", list: null };
   }
 }
 

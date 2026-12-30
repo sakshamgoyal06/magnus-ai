@@ -59,17 +59,18 @@ export async function listLists(db: Db, opts: { includeArchived?: boolean } = {}
 }
 
 /** Lists with how many open, in progress and done this year, for the Lists tab. */
-export async function listSummaries(db: Db, year: string): Promise<(List & { want: number; doing: number; done_this_year: number })[]> {
-  const [lists, counts] = await Promise.all([listLists(db), db.query<{ list: string; want: number; doing: number; done_this_year: number }>(
+export async function listSummaries(db: Db, year: string): Promise<(List & { want: number; doing: number; done_this_year: number; done: number })[]> {
+  const [lists, counts] = await Promise.all([listLists(db), db.query<{ list: string; want: number; doing: number; done_this_year: number; done: number }>(
     `select list,
        count(*) filter (where status = 'active')::int as want,
        count(*) filter (where status = 'doing')::int as doing,
-       count(*) filter (where status = 'done' and to_char(completed_at, 'YYYY') = $1)::int as done_this_year
+       count(*) filter (where status = 'done' and to_char(completed_at, 'YYYY') = $1)::int as done_this_year,
+       count(*) filter (where status = 'done')::int as done
      from items where list is not null and parent_id is null and deleted_at is null group by list`,
     [year],
   )]);
   const by = new Map(counts.map((c) => [c.list, c]));
-  return lists.map((l) => ({ ...l, want: by.get(l.slug)?.want ?? 0, doing: by.get(l.slug)?.doing ?? 0, done_this_year: by.get(l.slug)?.done_this_year ?? 0 }));
+  return lists.map((l) => ({ ...l, want: by.get(l.slug)?.want ?? 0, doing: by.get(l.slug)?.doing ?? 0, done_this_year: by.get(l.slug)?.done_this_year ?? 0, done: by.get(l.slug)?.done ?? 0 }));
 }
 
 export function slugify(name: string): string {

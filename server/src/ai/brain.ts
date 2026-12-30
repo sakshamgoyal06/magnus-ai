@@ -73,6 +73,9 @@ export const SaveItem = z.object({
   // ---- places (optional) ----
   /** An id from their saved places: "buy atta at DMart" points at the DMart they saved. */
   place_id: z.string().max(60).nullable().optional(),
+  // ---- learning (optional) ----
+  /** True for something to do once they're on a trip ("look for pottery in Jaipur"), not before it ("book the flights"). */
+  on_trip: z.boolean().nullable().optional(),
 });
 export type SaveItem = z.infer<typeof SaveItem>;
 
@@ -128,6 +131,21 @@ export const PinPlace = z.object({
   for_item: z.string().max(300).nullable(),
 });
 export type PinPlace = z.infer<typeof PinPlace>;
+
+/** "When I go to Jaipur in February": a trip they're going on, with whatever they said about it. */
+export const NoteTrip = z.object({
+  place: z.string().min(1).max(80),
+  starts_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  ends_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  month: z.string().regex(/^\d{4}-\d{2}$/).nullable(),
+  with: z.array(z.string().min(1).max(80)).max(12).nullable(),
+  note: z.string().max(600).nullable(),
+});
+export type NoteTrip = z.infer<typeof NoteTrip>;
+
+/** Something they hinted at but didn't say: blue pottery for Dad suggests he likes them. Only ever a question. */
+export const GuessLikes = z.object({ person: z.string().min(1).max(80), likes: z.string().min(1).max(80) });
+export type GuessLikes = z.infer<typeof GuessLikes>;
 
 export const UpdateItem = z.object({
   item_id: z.string(),
@@ -224,7 +242,9 @@ export type BrainAction =
   | { tool: "remember_person"; input: RememberPerson }
   | { tool: "journal_candidate"; input: JournalCandidate }
   | { tool: "find_place"; input: FindPlace }
-  | { tool: "pin_place"; input: PinPlace };
+  | { tool: "pin_place"; input: PinPlace }
+  | { tool: "note_trip"; input: NoteTrip }
+  | { tool: "guess_likes"; input: GuessLikes };
 
 export interface BrainInput {
   text: string | null;
@@ -280,6 +300,8 @@ export interface BrainInput {
    * run, and whether the phone sent where it is now (needed to pin a spot).
    */
   places?: { lines: string[]; canSearch: boolean; here: boolean } | null;
+  /** For apps that show the "tell me more" card: the trips Magnus knows about, one line each. */
+  learn?: { trips: string[] } | null;
 }
 
 export interface OrganizeContext {
@@ -325,13 +347,13 @@ export function parseToolCall(name: string, input: unknown): BrainAction | null 
   const schemas: Record<string, z.ZodTypeAny> = {
     save_item: SaveItem, update_item: UpdateItem, set_mode: SetMode, log_spend: LogSpend, edit_spend: EditSpend,
     move_item: MoveItem, tag_people: TagPeople, remember_person: RememberPerson, journal_candidate: JournalCandidate,
-    find_place: FindPlace, pin_place: PinPlace, set_routine: SetRoutine,
+    find_place: FindPlace, pin_place: PinPlace, set_routine: SetRoutine, note_trip: NoteTrip, guess_likes: GuessLikes,
   };
   const schema = schemas[name];
   if (!schema) return null;
   const parsed = schema.safeParse(
     name === "save_item" ? fillNulls(input, SAVE_ITEM_NESTED)
-      : name === "log_spend" || name === "edit_spend" || name === "move_item" || name === "remember_person" || name === "find_place" || name === "pin_place" || name === "set_routine" ? fillShape(input, (schema as z.ZodObject<z.ZodRawShape>).shape) : input,
+      : name === "log_spend" || name === "edit_spend" || name === "move_item" || name === "remember_person" || name === "find_place" || name === "pin_place" || name === "set_routine" || name === "note_trip" ? fillShape(input, (schema as z.ZodObject<z.ZodRawShape>).shape) : input,
   );
   if (!parsed.success) return null;
   return { tool: name, input: parsed.data } as BrainAction;
@@ -345,7 +367,7 @@ function fillShape(input: unknown, shape: Record<string, unknown>): unknown {
   return out;
 }
 
-const OPTIONAL_KEYS = new Set(["new_list", "confidence", "alternatives", "people", "repeat", "bring_up", "place_id"]);
+const OPTIONAL_KEYS = new Set(["new_list", "confidence", "alternatives", "people", "repeat", "bring_up", "place_id", "on_trip"]);
 const SAVE_ITEM_NESTED = { fit: ["minutes", "energy", "where", "with", "cost", "needs", "vague", "first_step"], progress: ["current", "total", "unit", "stage"] };
 
 /**

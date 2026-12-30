@@ -9,6 +9,7 @@ import { closingDay, DAY_TURNS } from "./dayReview.js";
 import { patterns } from "./journal.js";
 import { pathsReady } from "./path.js";
 import { listPeople } from "./people.js";
+import { begunTrips } from "./trips.js";
 import { addDays, daysBetween } from "./time.js";
 import { PILLARS, type Pillar } from "./types.js";
 import { recordUsage } from "./usage.js";
@@ -279,14 +280,16 @@ const stored = (db: Db) => under<StoredTrip>(db, TRIP_KEY);
 
 /** Trips they made, ones Magnus noticed in a week's writing, and time spent in vacation mode. Newest first. */
 export async function listTrips(db: Db): Promise<Trip[]> {
-  const [kept, modes] = await Promise.all([
-    stored(db),
+  const [made, begun, modes] = await Promise.all([
+    stored(db), begunTrips(db),
     db.query<{ id: string; place: string | null; from: string; to: string }>(
       // Ended early: the trip was only as long as the vacation was on.
       `select id, place, starts_on::text as from, least(ends_on, coalesce(ended_at::date, ends_on))::text as to from modes
        where kind = 'away' and starts_on <= current_date and (ended_at is null or ended_at::date > starts_on)`,
     ),
   ]);
+  // One they planned with Magnus gets its page once it has begun, unless there's one for those days already.
+  const kept: StoredTrip[] = [...made, ...begun.filter((b) => !made.some((t) => t.id === b.id || (t.from <= b.to && t.to >= b.from))).map((b) => ({ ...b, by: "you" as const }))];
   const known = new Set(kept.map((t) => t.id));
   const from = modes.filter((m) => m.to > m.from && !known.has(`mode-${m.id}`)
     && !kept.some((t) => t.from <= m.to && t.to >= m.from))

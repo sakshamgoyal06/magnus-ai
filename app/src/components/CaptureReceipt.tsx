@@ -25,17 +25,20 @@ export function CaptureReceipt({ clientId, onClose }: { clientId: string; onClos
   const mine = chatRow(clientId);
   const answer = chatRow(`${clientId}:r`);
   const cards = answer?.cards ?? [];
+  // What Magnus would like to know isn't something he filed: it gets its own line, and waits in Chat.
+  const filed = cards.filter((c) => c.kind !== "learn");
+  const asks = cards.length > filed.length;
   const sent = mine?.state === "sent" && !!answer;
   const failed = mine?.state === "failed" || mine?.state === "stopped";
 
   useEffect(() => {
     if (!sent && !failed) return;
-    const id = setTimeout(onClose, cards.length || !answer?.reply ? SHOW_MS : SHOW_REPLY_MS);
+    const id = setTimeout(onClose, (cards.length && !asks) || !answer?.reply ? SHOW_MS : SHOW_REPLY_MS);
     return () => clearTimeout(id);
-  }, [sent, failed, cards.length, answer?.reply, onClose]);
+  }, [sent, failed, cards.length, asks, answer?.reply, onClose]);
 
   const openChat = () => { onClose(); router.navigate("/chat"); };
-  const one = cards.length === 1 ? cards[0]! : null;
+  const one = filed.length === 1 ? filed[0]! : !filed.length && asks ? cards[0]! : null;
   const item = one && "item" in one ? one.item ?? null : null;
 
   let line: string;
@@ -43,7 +46,7 @@ export function CaptureReceipt({ clientId, onClose }: { clientId: string; onClos
   else if (!sent) line = mine?.state === "queued" ? "Kept on this phone. Sends when you're back online." : "Sending to Magnus…";
   else if (answer?.undone) line = "Undone";
   else if (one) line = `${headline(one)}${item ? `: ${item.title}` : ""}`;
-  else if (cards.length > 1) line = `${cards.length} things filed`;
+  else if (filed.length > 1) line = `${filed.length} things filed`;
   else line = answer?.reply?.split("\n")[0]?.trim() || "Magnus answered";
 
   async function undo() {
@@ -67,10 +70,11 @@ export function CaptureReceipt({ clientId, onClose }: { clientId: string; onClos
         {failed ? <Icon name="warning-circle" size={22} color={t.critical} /> : item && !answer?.undone ? <Tile name={itemIcon(item)} pillar={item.pillar} size={32} /> : <Icon name={sent ? "check-circle" : "circle-notch"} size={22} color={sent ? t.ink : t.muted} />}
         <View style={{ flex: 1 }}>
           <Text numberOfLines={2} style={{ fontFamily: font.bodyMedium, fontSize: 14, color: t.ink }}>{line}</Text>
+          {sent && asks && filed.length && !answer?.undone ? <Muted>Magnus would like to know a bit more. Tap to answer.</Muted> : null}
           {sent && !cards.length && answer?.reply ? <Muted>Tap to read the rest in Chat</Muted> : null}
         </View>
         {sent && item && !answer?.undone ? action("Edit", () => { onClose(); router.push(`/item/${item.id}`); }) : null}
-        {sent && cards.length > 1 ? action("See", openChat) : null}
+        {sent && filed.length > 1 ? action("See", openChat) : null}
         {sent && cards.length && answer?.captureId && !answer.undone ? action(busy ? "Undoing…" : "Undo", () => void undo()) : null}
         <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close"><Icon name="x" size={18} color={t.muted} /></Pressable>
       </Row>

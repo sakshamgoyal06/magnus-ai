@@ -1,5 +1,8 @@
 import type { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
+import type { PhotoStore } from "../domain/boardPhotos.js";
+import { withPersonLinks } from "../domain/peoplePhotos.js";
+import { learnReady, liveTrips, tripViews } from "../domain/trips.js";
 import type { Db } from "../db/db.js";
 import { deleteLesson, recentLessons } from "../domain/lessons.js";
 import { archiveList, createList, LIST_TEMPLATES, listSummaries, mergeList, updateList } from "../domain/lists.js";
@@ -13,12 +16,12 @@ import { ItemType, ListName, Pillar, type Item } from "../domain/types.js";
 
 type Handler = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) => void;
 
-export interface OrganizeRouteDeps { db: Db; today: () => string }
+export interface OrganizeRouteDeps { db: Db; today: () => string; photos: PhotoStore | null }
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 /** Your own lists, people, the Unsorted tray, moving things, search, and what Magnus learned from your fixes. */
-export function organizeRoutes(r: Router, h: Handler, { db, today }: OrganizeRouteDeps) {
+export function organizeRoutes(r: Router, h: Handler, { db, today, photos }: OrganizeRouteDeps) {
   // ---------- lists ----------
   r.get("/lists", h(async (_req, res) => {
     const year = today().slice(0, 4);
@@ -103,10 +106,10 @@ export function organizeRoutes(r: Router, h: Handler, { db, today }: OrganizeRou
   // ---------- people ----------
   const PersonBody = z.object({
     name: z.string().min(1).max(80), aliases: z.array(z.string().max(60)).max(20).optional(),
-    relation: z.string().max(60).nullish(), birthday: date.nullish(), notes: z.string().max(2000).nullish(), tastes: z.string().max(300).nullish(),
+    relation: z.string().max(60).nullish(), birthday: date.nullish(), notes: z.string().max(2000).nullish(), tastes: z.string().max(1000).nullish(),
   });
 
-  r.get("/people", h(async (_req, res) => { res.json({ people: await listPeople(db) }); }));
+  r.get("/people", h(async (_req, res) => { res.json({ people: await withPersonLinks(photos, await listPeople(db)) }); }));
 
   r.post("/people", h(async (req, res) => { res.status(201).json(await createPerson(db, PersonBody.parse(req.body))); }));
 
@@ -119,13 +122,14 @@ export function organizeRoutes(r: Router, h: Handler, { db, today }: OrganizeRou
        where ip.person_id = $1 and i.deleted_at is null order by i.updated_at desc limit 300`,
       [person.id],
     );
-    res.json({ person, items });
+    const trips = (await learnReady(db)) ? await tripViews(db, (await liveTrips(db, today())).filter((t) => t.people.includes(person.id))) : [];
+    res.json({ person: (await withPersonLinks(photos, [person]))[0], items, trips });
   }));
 
   r.patch("/people/:id", h(async (req, res) => {
     const p = await updatePerson(db, String(req.params.id), PersonBody.partial().parse(req.body));
     if (!p) { res.status(404).json({ error: "Not found" }); return; }
-    res.json(p);
+    res.json((await withPersonLinks(photos, [p]))[0]);
   }));
 
   r.delete("/people/:id", h(async (req, res) => { res.json({ ok: await deletePerson(db, String(req.params.id)) }); }));

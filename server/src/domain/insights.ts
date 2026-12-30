@@ -2,7 +2,7 @@ import type { Db } from "../db/db.js";
 import { baseline } from "./money.js";
 import { spendHistory, unusualReason } from "./moneyAlerts.js";
 import { unknownIds } from "./sortUnknowns.js";
-import { counts, merchantKey, monthSpends, NOT_SPENDING, share, type SpendCategory } from "./spends.js";
+import { counts, merchantKey, monthSpends, NOT_SPENDING, share, type Spend, type SpendCategory } from "./spends.js";
 
 /**
  * What a month's Money screen shows beyond the list: the usual to compare with, per category too,
@@ -17,7 +17,7 @@ export interface MonthInsights {
   top: { id: string; merchant: string | null; amount: number; category: SpendCategory; spent_at: string }[];
   /** Who got the most this month, grouped by payee. */
   payees: { merchant: string; count: number; amount: number; category: SpendCategory }[];
-  /** Spends that stand out, by id: "big", or "8× your usual eating out". */
+  /** Spends that stand out and the person hasn't explained yet, by id: "big", or "8× your usual eating out". */
   flags: Record<string, string>;
   /** Spends that count but have no category yet. */
   unknown: { count: number; amount: number };
@@ -27,6 +27,9 @@ export interface MonthInsights {
   /** Money that left but isn't spending: transfers, card bills, investments. */
   moved: number;
 }
+
+/** The person has been here (a why, a category, their own log), so it isn't news any more. Claude's own sorting doesn't count. */
+const explained = (s: Pick<Spend, "reviewed_at" | "reason_by">) => !!s.reviewed_at && s.reason_by !== "magnus";
 
 export async function monthInsights(db: Db, month: string, timeZone: string): Promise<MonthInsights> {
   const m = await monthSpends(db, month, timeZone);
@@ -46,7 +49,7 @@ export async function monthInsights(db: Db, month: string, timeZone: string): Pr
   const first = `${month}-01T00:00:00Z`;
   const h = await spendHistory(db, first);
   const flags: Record<string, string> = {};
-  for (const s of counted) { const why = unusualReason(s, h); if (why) flags[s.id] = why; }
+  for (const s of counted) { const why = explained(s) ? null : unusualReason(s, h); if (why) flags[s.id] = why; }
   const waiting = await unknownIds(db);
   const unknown = counted.filter((s) => waiting.has(s.id));
   const [u] = await db.query<{ n: number }>(`select count(*)::int as n from spend_unread`).catch(() => [{ n: 0 }]);

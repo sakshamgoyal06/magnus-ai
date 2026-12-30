@@ -5,8 +5,9 @@ Saksham, 23 Dec 2026: the journal went unseen, an entry got no real answer, noth
 
 ## What it does
 
-- **Journal is a tab**: Today · Chat · Journal · Lists. Its page leads with today's journal, then how it's going
-  (days written out of the last 14, the weather strip, lighter or heavier than last week), then one group per day.
+- **Journal is a tab**: Today · Chat · Journal · Lists. Its page is today's journal and what's in it so far, Your week as one row,
+  and the last 7 days' mood. Every day before today is in Previous days, closed until it's tapped (Saksham, 30 Dec),
+  with Weeks and trips and All moments under it.
 - **Every entry gets an answer**: two to four sentences on the day as they told it, using what LifeOS knows
   about that day. If Claude can't be reached the words are kept, and an hourly job reads them later.
 - **Close the day** (`/close-day`) has four steps: look back, what's still open, how it was, Magnus's review.

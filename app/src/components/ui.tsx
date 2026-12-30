@@ -45,10 +45,12 @@ export function Section({ icon, title, right }: { icon: IconName; title: string;
  * One section of a page: a panel in its section's colour, with its name inside it. Everything between its edges
  * belongs together. Put rows in it, never another Card.
  */
-export function Panel({ tone = "plain", icon, title, line, right, onPress, children, style }: {
+export function Panel({ tone = "plain", icon, title, line, right, onPress, open, children, style }: {
   tone?: Tone; icon?: IconName; title: string; line?: string | null; right?: React.ReactNode;
   /** Tapping the heading opens the section's own screen. */
-  onPress?: () => void; children?: React.ReactNode; style?: StyleProp<ViewStyle>;
+  onPress?: () => void;
+  /** Set when tapping the heading opens and closes the section in place instead. */
+  open?: boolean; children?: React.ReactNode; style?: StyleProp<ViewStyle>;
 }) {
   const t = useTheme();
   const c = t.tone[tone];
@@ -57,12 +59,12 @@ export function Panel({ tone = "plain", icon, title, line, right, onPress, child
       {icon ? <View style={{ width: 32, height: 32, borderRadius: 10, backgroundColor: c.dye, alignItems: "center", justifyContent: "center" }}><Icon name={icon} size={19} color={c.onDye} /></View> : null}
       <View style={{ flex: 1 }}><H2 accessibilityRole="header">{title}</H2>{line ? <Muted>{line}</Muted> : null}</View>
       {typeof right === "string" ? <Muted style={{ flexShrink: 1 }} numberOfLines={1}>{right}</Muted> : right}
-      {onPress ? <Icon name="caret-right" size={16} color={t.muted} /> : null}
+      {onPress ? <Icon name={open == null ? "caret-right" : open ? "caret-up" : "caret-down"} size={16} color={t.muted} /> : null}
     </Row>
   );
   return (
     <View style={[{ backgroundColor: c.bg, borderColor: c.edge, borderWidth: 1, borderRadius: 24, padding: 14, gap: 10 }, style]}>
-      {onPress ? <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`Open ${title}`} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>{head}</Pressable> : head}
+      {onPress ? <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={open == null ? `Open ${title}` : title} accessibilityState={open == null ? undefined : { expanded: open }} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>{head}</Pressable> : head}
       {children}
     </View>
   );

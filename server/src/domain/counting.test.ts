@@ -180,7 +180,7 @@ describe("counting what an entry says", () => {
     expect(await steps()).toEqual([{ title: "Write one page", day: DAY }]);
     expect((await getItem(db, p.itemId!))!.title).toBe("Write two pages");
     const b = await book(db, DAY, DAY, { tz: TZ, photos: null });
-    expect(b.moved).toEqual([{ pillar: "wisdom", things: [expect.objectContaining({ title: "Finish the novel", line: "1 step" })], more: 0 }]);
+    expect(b.moved).toEqual([{ pillar: "wisdom", things: [expect.objectContaining({ title: "Finish the novel", line: "1 step", goalId: p.goal.id })], more: 0 }]);
     await uncount(db, v.entry.id, null, ctx());
     expect(await steps()).toEqual([]);
     expect((await getItem(db, p.itemId!))!.title).toBe("Write one page");

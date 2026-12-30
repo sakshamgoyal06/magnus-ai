@@ -7,7 +7,7 @@ import { JournalCandidates } from "../../components/JournalCandidates";
 import { CompleteJournal, useJournalDraft, type JournalHandle } from "../../components/CompleteJournal";
 import { EntryInDay, MagnusSays, MoodStrip } from "../../components/Journal";
 import { YourWeek } from "../../components/BookPage";
-import { Body, Button, Divider, Empty, Few, H1, Muted, Panel, Row, Screen } from "../../components/ui";
+import { Body, Button, Divider, Empty, Few, H1, Muted, NavRow, Panel, Row, Screen } from "../../components/ui";
 import { MomentsOfDay } from "../../components/MomentsOfDay";
 import { OffYourMind } from "../../components/OffYourMind";
 import { ProfileButton } from "../../components/ProfileButton";
@@ -19,7 +19,7 @@ import { entryDay, localEntries, moodDays, moodIcon, moodLabel, refreshJournal, 
 import { ymd } from "../../lib/logic";
 import { localMoments, momentDay, photosOnly, refreshMomentPhotos } from "../../lib/moments";
 import { rupees } from "../../lib/spends";
-import { isNews, weekTitle, type Shelf } from "../../lib/weekBook";
+import { weekTitle, type Shelf } from "../../lib/weekBook";
 import { bookApi } from "../../lib/weekBookApi";
 import { useTheme } from "../../lib/theme";
 import type { Item } from "../../lib/types";
@@ -38,10 +38,7 @@ function byDay(entries: LocalEntry[], moments: Item[], closings: Closing[]): Day
   return [...days.values()].sort((a, b) => b.day.localeCompare(a.day));
 }
 
-/** The newest days are open; the ones before are a line each. */
-const OPEN_DAYS = 2;
-
-/** Journal: today's in one panel (your day, moments with photos, what's on your mind), how it's going, then your days, newest first. */
+/** Journal: today, the last week and seven days of mood. Everything before today is in one section, closed until it's tapped. */
 export default function JournalTab() {
   const t = useTheme();
   useTopic("journal", "items");
@@ -82,11 +79,9 @@ export default function JournalTab() {
     setRefreshing(false);
   }
 
-  // A week that just ended comes first; by Thursday it makes room for what you're writing.
   const today = closingDay(new Date());
   const week = shelf.data?.latest ?? null;
-  const news = !!week && isNews(week, today);
-  const yourWeek = week ? <YourWeek s={week} title={weekTitle(week, today)} /> : null;
+  const now = days.find((d) => d.day === today), before = days.filter((d) => d.day !== today);
 
   return (
     <Screen inTabs refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void pull()} />}>
@@ -94,8 +89,6 @@ export default function JournalTab() {
         <H1>Journal</H1>
         <ProfileButton />
       </Row>
-
-      {news ? yourWeek : null}
 
       <CompleteJournal ref={composer} draft={draft} change={change} foot={({ empty, settle }) => (
         <Row gap={8} style={{ marginTop: 4 }}>
@@ -107,37 +100,33 @@ export default function JournalTab() {
 
       <JournalCandidates />
 
-      {entries.length ? <HowItsGoing entries={entries} /> : null}
-      {news ? null : yourWeek}
-
-      {days.slice(0, OPEN_DAYS).map((d) => <Panel key={d.day} title={dayName(d.day)} line={dayLine(d)} right={d.closing ? <Icon name="moon-stars" size={18} color={t.muted} /> : null}><DayBody d={d} /></Panel>)}
-      {days.length > OPEN_DAYS ? <Earlier days={days.slice(OPEN_DAYS)} /> : null}
+      {now ? <Panel title="Today" line={dayLine(now)} right={now.closing ? <Icon name="moon-stars" size={18} color={t.muted} /> : null}><DayBody d={now} /></Panel> : null}
+      {week ? <YourWeek s={week} title={weekTitle(week, today)} /> : null}
+      {entries.length ? <LastDays entries={entries} /> : null}
 
       {!days.length ? (
         <Empty icon="notebook" title="Nothing here yet, and that's fine" line="Say how today went in a few words. Magnus answers, and remembers what's weighing on you and what you got past." />
       ) : null}
 
-      {shelf.data?.weeks.length ? <Panel tone="mind" icon="calendar-dots" title="Weeks and trips" right={shelf.data.trips[0]?.title} onPress={() => router.push("/weeks")} /> : null}
-      {moments.length ? <Panel tone="mind" icon="flower" title="All moments" right={`${moments.length} kept`} onPress={() => router.push("/moments")} /> : null}
-      {entries.length ? <View style={{ paddingVertical: 8 }}><Muted style={{ textAlign: "center" }}>The last 60 days are kept on this phone. Older entries stay on your server.</Muted></View> : null}
+      {before.length || moments.length || shelf.data?.weeks.length ? (
+        <Earlier days={before} moments={moments.length} weeks={!!shelf.data?.weeks.length} trip={shelf.data?.trips[0]?.title} />
+      ) : null}
     </Screen>
   );
 }
 
-/** How often you've written lately and how it has felt. Opens the patterns. */
-function HowItsGoing({ entries }: { entries: LocalEntry[] }) {
+/** The last seven days' mood, and how they compare. Opens the patterns. */
+function LastDays({ entries }: { entries: LocalEntry[] }) {
   const days = moodDays(entries);
-  const { count, line } = howItsGoing(days, new Date());
   return (
-    <Panel icon="chart-bar" title={count ? `${count} of the last 14 days` : "The last 14 days"} line={line} onPress={() => router.push("/patterns")}>
-      <MoodStrip days={days} />
+    <Panel icon="chart-bar" title="Last 7 days" line={howItsGoing(days, new Date()).line} onPress={() => router.push("/patterns")}>
+      <MoodStrip days={days} last={7} />
     </Panel>
   );
 }
 
 function dayName(day: string): string {
   const now = new Date();
-  if (day === closingDay(now)) return "Today";
   const [y, m, d] = closingDay(now).split("-").map(Number) as [number, number, number];
   if (day === ymd(new Date(y, m - 1, d - 1))) return "Yesterday";
   return new Date(`${day}T12:00:00`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short" });
@@ -163,12 +152,14 @@ function DayBody({ d }: { d: Day }) {
   );
 }
 
-/** Older days, a line each: how it felt and what it was about. Tap one to open it here. */
-function Earlier({ days }: { days: Day[] }) {
+/** Every day before today, closed until it's tapped: then a line each, how it felt and what it was about. Tap a day to open it here. */
+function Earlier({ days, moments, weeks, trip }: { days: Day[]; moments: number; weeks: boolean; trip?: string }) {
   const t = useTheme();
+  const [shown, setShown] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   return (
-    <Panel icon="calendar-dots" title="Earlier">
+    <Panel icon="notebook" title="Previous days" line={shown || !days[0] ? null : `${dayName(days[0].day)} and before`} onPress={() => setShown(!shown)} open={shown}>
+      {shown ? <>
       <Few items={days} max={7}>{(d) => {
         const e = d.entries[0];
         const mood = d.closing?.mood ?? e?.view?.entry.mood ?? e?.mood ?? null;
@@ -189,6 +180,11 @@ function Earlier({ days }: { days: Day[] }) {
           </View>
         );
       }}</Few>
+      {days.length ? <Divider /> : null}
+      {weeks ? <NavRow icon="calendar-dots" label="Weeks and trips" line={trip} onPress={() => router.push("/weeks")} /> : null}
+      {moments ? <NavRow icon="flower" label="All moments" line={`${moments} kept`} onPress={() => router.push("/moments")} /> : null}
+      <Muted>The last 60 days are kept on this phone. Older entries stay on your server.</Muted>
+      </> : null}
     </Panel>
   );
 }

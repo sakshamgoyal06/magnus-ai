@@ -25,7 +25,10 @@ import { recordUsage } from "./usage.js";
 
 export interface BookLine { day: string; text: string; entryId: string | null; itemId: string | null }
 export interface BookPhoto { itemId: string; path: string; link: string; day: string; title: string | null }
-export interface Moved { pillar: Pillar | null; things: { title: string; line: string | null; itemId: string | null }[]; more: number }
+/** One thing that moved. `goalId` is set for a goal's steps, `days` (when it was ticked) for a plain routine. */
+export interface MovedThing { title: string; line: string | null; itemId: string | null; goalId?: string | null; days?: string[] }
+/** `rest` is what didn't fit in `things`, and `more` how many that is: apps before Jan 2027 only show the number. */
+export interface Moved { pillar: Pillar | null; things: MovedThing[]; more: number; rest?: MovedThing[] }
 export interface Book {
   from: string; to: string;
   /** Magnus's short note; null until the week is over, or when there was nothing worth saying. */
@@ -112,10 +115,11 @@ async function movedIn(db: Db, from: string, to: string, tz: string, entries: Wr
   // A goal's daily step is renamed as it moves on, so the goal's own name is what says what it was.
   const paths = await pathsReady(db);
   const [routines, done] = await Promise.all([
-    db.query<{ title: string; goal: string | null; pillar: Pillar | null; item_id: string | null; days: number }>(
-      `select r.title, ${paths ? "g.title" : "null"} as goal, r.pillar, r.item_id, count(*)::int as days from routine_log l join routines r on r.id = l.routine_id
+    db.query<{ title: string; goal: string | null; goal_id: string | null; pillar: Pillar | null; item_id: string | null; days: string[] }>(
+      `select r.title, ${paths ? "g.title" : "null"} as goal, ${paths ? "g.id" : "null::uuid"} as goal_id, r.pillar, r.item_id,
+         array_agg(l.day::text order by l.day) as days from routine_log l join routines r on r.id = l.routine_id
        ${paths ? "left join goal_paths p on p.routine_id = r.id left join goals g on g.id = p.goal_id" : ""}
-       where l.state = 'done' and l.day between $1::date and $2::date group by 1, 2, 3, 4, r.id order by days desc, 1`, [from, to],
+       where l.state = 'done' and l.day between $1::date and $2::date group by 1, 2, 3, 4, 5, r.id order by count(*) desc, 1`, [from, to],
     ),
     db.query<{ id: string; title: string; pillar: Pillar | null }>(
       `select id, title, pillar from items where deleted_at is null and status = 'done' and type not in ('moment', 'event')
@@ -124,7 +128,7 @@ async function movedIn(db: Db, from: string, to: string, tz: string, entries: Wr
   ]);
   const by = new Map<Pillar | null, Moved["things"]>();
   const add = (pillar: Pillar | null, x: Moved["things"][number]) => by.set(pillar, [...(by.get(pillar) ?? []), x]);
-  for (const r of routines) add(r.pillar, { title: r.goal ?? r.title, line: `${r.days} ${r.goal ? "step" : "day"}${r.days === 1 ? "" : "s"}`, itemId: r.item_id });
+  for (const r of routines) add(r.pillar, { title: r.goal ?? r.title, line: `${r.days.length} ${r.goal ? "step" : "day"}${r.days.length === 1 ? "" : "s"}`, itemId: r.item_id, ...(r.goal_id ? { goalId: r.goal_id } : { days: r.days }) });
   const finished = new Set(done.map((d) => d.id));
   const read = new Map<string, { c: Counted; n: number; unit: string }>();
   for (const c of entries.flatMap((e) => e.counted ?? [])) {
@@ -132,11 +136,13 @@ async function movedIn(db: Db, from: string, to: string, tz: string, entries: Wr
     const [n, ...unit] = (c.line ?? "").split(" ");
     read.set(c.itemId, { c, n: (read.get(c.itemId)?.n ?? 0) + Number(n), unit: unit.join(" ") });
   }
-  for (const { c, n, unit } of read.values()) add(c.pillar, { title: c.title, line: `${n} ${unit}`, itemId: c.itemId });
+  // A book deleted since still counts as read, but there is no page left to open.
+  const there = new Set(read.size ? (await db.query<{ id: string }>(`select id from items where deleted_at is null and id = any($1::uuid[])`, [[...read.keys()]])).map((i) => i.id) : []);
+  for (const { c, n, unit } of read.values()) add(c.pillar, { title: c.title, line: `${n} ${unit}`, itemId: there.has(c.itemId!) ? c.itemId : null });
   for (const d of done) add(d.pillar, { title: d.title, line: null, itemId: d.id });
   return [...PILLARS, null].filter((p) => by.has(p)).map((pillar) => {
     const things = by.get(pillar)!;
-    return { pillar, things: things.slice(0, 6), more: Math.max(0, things.length - 6) };
+    return { pillar, things: things.slice(0, 6), more: Math.max(0, things.length - 6), ...(things.length > 6 ? { rest: things.slice(6) } : {}) };
   });
 }
 

@@ -3,14 +3,12 @@ import { router } from "expo-router";
 import React, { useState } from "react";
 import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import { moodIcon } from "../lib/journal";
-import { font, useTheme } from "../lib/theme";
-import { spanLabel, weekdayInitial, weekdayName, type Book, type BookLine, type BookPhoto, type Shelf } from "../lib/weekBook";
+import { font, PILLAR_LABEL, useTheme, type Pillar } from "../lib/theme";
+import { movedPage, spanLabel, weekdayInitial, weekdayName, type Book, type BookLine, type BookPhoto, type Moved, type MovedThing, type Shelf } from "../lib/weekBook";
 import { PhotoViewer } from "./ChatParts";
 import { Icon } from "./Icon";
 import { MagnusSays } from "./Journal";
-import { Body, Chip, Divider, Empty, Few, Label, Muted, Panel, PillarMark, Row } from "./ui";
-
-const PILLAR_NAME = { health: "Health", wealth: "Wealth", wisdom: "Wisdom", joy: "Joy" } as const;
+import { Body, Button, Chip, Divider, Empty, Few, Label, Muted, Panel, PillarMark, Row, Sheet } from "./ui";
 
 /** Each day as weather, a small dot where nothing was written. */
 export function DayWeather({ days }: { days: Book["days"] }) {
@@ -29,13 +27,12 @@ export function DayWeather({ days }: { days: Book["days"] }) {
   );
 }
 
-/** Your own words, set larger than anything Magnus says. */
-function Quote({ l, small }: { l: BookLine; small?: boolean }) {
-  const t = useTheme();
+/** Your own words, at reading size. Tap for the whole entry or moment. */
+function Quote({ l }: { l: BookLine }) {
   const open = () => router.push(l.entryId ? `/entry/${l.entryId}` : `/item/${l.itemId}`);
   return (
-    <Pressable onPress={open} accessibilityRole="button" accessibilityLabel={`${weekdayName(l.day)}: ${l.text}`} style={({ pressed }) => ({ paddingVertical: 8, opacity: pressed ? 0.6 : 1 })}>
-      <Text style={{ fontFamily: font.heading, fontSize: small ? 18 : 21, lineHeight: small ? 26 : 30, color: t.ink }}>“{l.text}”</Text>
+    <Pressable onPress={open} accessibilityRole="button" accessibilityLabel={`${weekdayName(l.day)}: ${l.text}`} style={({ pressed }) => ({ paddingVertical: 8, gap: 2, opacity: pressed ? 0.6 : 1 })}>
+      <Body>“{l.text}”</Body>
       <Muted>{weekdayName(l.day)}, {spanLabel(l.day, l.day)}</Muted>
     </Pressable>
   );
@@ -87,40 +84,54 @@ export function BookPage({ b }: { b: Book }) {
           </Row>
         </Panel>
       ) : null}
-      {b.moved.length ? (
-        <Panel icon="path" title="What moved">
-          {b.moved.map((m, i) => (
-            <View key={m.pillar ?? "none"} style={{ gap: 4 }}>
-              {i ? <Divider /> : null}
-              <Row gap={8} style={{ minHeight: 28 }}>{m.pillar ? <PillarMark pillar={m.pillar} size={20} /> : null}<Label color={t.ink}>{m.pillar ? PILLAR_NAME[m.pillar] : "Everything else"}</Label></Row>
-              {m.things.map((x, j) => (
-                <Row key={`${x.itemId}${j}`} gap={12} style={{ minHeight: 30 }}>
-                  <Body style={{ flex: 1 }} numberOfLines={1}>{x.title}</Body>
-                  {x.line ? <Muted>{x.line}</Muted> : null}
-                </Row>
-              ))}
-              {m.more ? <Muted>and {m.more} more</Muted> : null}
-            </View>
-          ))}
-        </Panel>
-      ) : null}
+      {b.moved.length ? <WhatMoved moved={b.moved} /> : null}
     </>
   );
 }
 
-/** The week at the top of the Journal: enough to want to open it. */
-export function YourWeek({ s, title }: { s: NonNullable<Shelf["latest"]>; title: string }) {
+/** Things done, steps and pages, by pillar. Each opens its goal, to-do or book; a routine shows which days it was done. */
+function WhatMoved({ moved }: { moved: Moved[] }) {
   const t = useTheme();
-  const l = s.lines[0];
-  const open = () => router.push(`/week-of/${s.to}`);
+  const [routine, setRoutine] = useState<MovedThing | null>(null);
+  const [all, setAll] = useState<(Pillar | null)[]>([]);
   return (
-    <Panel tone="mind" icon="calendar-dots" title={title} line={spanLabel(s.from, s.to)} onPress={open}>
-      <Pressable onPress={open} accessible={false} style={({ pressed }) => ({ gap: 10, opacity: pressed ? 0.7 : 1 })}>
-        {l ? <Text numberOfLines={3} style={{ fontFamily: font.heading, fontSize: 18, lineHeight: 26, color: t.ink }}>“{l.text}”</Text> : null}
-        {s.photos.length ? (
-          <Row gap={6}>{s.photos.map((p) => <Image key={p.path} source={{ uri: p.link, cacheKey: p.path }} style={{ flex: 1, height: 76, borderRadius: 12, backgroundColor: t.sunk }} contentFit="cover" />)}</Row>
-        ) : null}
-      </Pressable>
+    <Panel icon="path" title="What moved">
+      {moved.map((m, i) => {
+        const open = all.includes(m.pillar);
+        return (
+          <View key={m.pillar ?? "none"}>
+            {i ? <View style={{ paddingBottom: 10 }}><Divider /></View> : null}
+            <Row gap={8} style={{ minHeight: 28 }}>{m.pillar ? <PillarMark pillar={m.pillar} size={20} /> : null}<Label color={t.ink}>{m.pillar ? PILLAR_LABEL[m.pillar] : "Everything else"}</Label></Row>
+            {[...m.things, ...(open ? m.rest ?? [] : [])].map((x, j) => {
+              const page = movedPage(x), tap = page ? () => router.push(page) : x.days ? () => setRoutine(x) : null;
+              return (
+                <Pressable key={`${x.itemId}${j}`} onPress={tap ?? undefined} disabled={!tap} accessibilityRole={tap ? "button" : undefined} accessibilityLabel={x.line ? `${x.title}, ${x.line}` : x.title}
+                  style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, paddingVertical: 6, opacity: pressed ? 0.6 : 1 })}>
+                  <Body style={{ flex: 1 }} numberOfLines={2}>{x.title}</Body>
+                  {x.line ? <Muted>{x.line}</Muted> : null}
+                  {tap ? <Icon name="caret-right" size={14} color={t.muted} /> : null}
+                </Pressable>
+              );
+            })}
+            {m.rest?.length ? (
+              <Pressable onPress={() => setAll(open ? all.filter((p) => p !== m.pillar) : [...all, m.pillar])} accessibilityRole="button" accessibilityState={{ expanded: open }}
+                style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, opacity: pressed ? 0.6 : 1 })}>
+                <Label color={t.ink}>{open ? "Show less" : `Show ${m.rest.length} more`}</Label><Icon name={open ? "caret-up" : "caret-down"} size={14} color={t.muted} />
+              </Pressable>
+            ) : m.more ? <Muted>and {m.more} more</Muted> : null}
+          </View>
+        );
+      })}
+      <Sheet visible={!!routine} onClose={() => setRoutine(null)} title={routine?.title}>
+        <Muted>Done on {routine?.days?.length === 1 ? "1 day" : `${routine?.days?.length ?? 0} days`}</Muted>
+        {routine?.days?.map((d) => <Row key={d} gap={10} style={{ minHeight: 32 }}><Icon name="check" size={16} color={t.muted} /><Body>{weekdayName(d)}, {spanLabel(d, d)}</Body></Row>)}
+        <Button small kind="secondary" title="See your routines" onPress={() => { setRoutine(null); router.push("/routines"); }} style={{ alignSelf: "flex-start" }} />
+      </Sheet>
     </Panel>
   );
+}
+
+/** The last week, as one quiet row in the Journal. The page behind it has the words and photos. */
+export function YourWeek({ s, title }: { s: NonNullable<Shelf["latest"]>; title: string }) {
+  return <Panel icon="calendar-dots" title={title} line={spanLabel(s.from, s.to)} onPress={() => router.push(`/week-of/${s.to}`)} />;
 }

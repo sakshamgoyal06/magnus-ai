@@ -11,12 +11,13 @@ import type { MoodDay } from "../lib/evening";
 import { font, useTheme } from "../lib/theme";
 import { Body, Button, Card, Chip, H3, IconButton, Label, Muted, Pill, Row } from "./ui";
 
-/** The last 14 days as weather, one per day. Empty days are just a small dot: no guilt. */
-export function MoodStrip({ days }: { days: MoodDay[] }) {
+/** The last days as weather, one per day: 14, or a week drawn larger. Empty days are just a small dot: no guilt. */
+export function MoodStrip({ days, last = 14 }: { days: MoodDay[]; last?: 7 | 14 }) {
   const t = useTheme();
   const byDay = new Map(days.map((d) => [d.day, d]));
-  const cells = Array.from({ length: 14 }, (_, i) => {
-    const d = new Date(); d.setDate(d.getDate() - (13 - i));
+  const size = last === 7 ? 26 : 18;
+  const cells = Array.from({ length: last }, (_, i) => {
+    const d = new Date(); d.setDate(d.getDate() - (last - 1 - i));
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     return { key, day: d, row: byDay.get(key) };
   });
@@ -25,8 +26,8 @@ export function MoodStrip({ days }: { days: MoodDay[] }) {
       <Row gap={0}>
         {cells.map((c) => (
           <View key={c.key} style={{ flex: 1, alignItems: "center", gap: 4 }}>
-            <View style={{ width: 18, height: 20, alignItems: "center", justifyContent: "center" }}>
-              {c.row?.mood != null ? <Icon name={moodIcon(c.row.mood)} size={18} /> : <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: t.line }} />}
+            <View style={{ width: size, height: size + 2, alignItems: "center", justifyContent: "center" }}>
+              {c.row?.mood != null ? <Icon name={moodIcon(c.row.mood)} size={size} /> : <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: t.line }} />}
             </View>
             <Text style={{ fontFamily: font.bodyMedium, fontSize: 12, color: t.muted }}>{"SMTWTFS"[c.day.getDay()]}</Text>
           </View>

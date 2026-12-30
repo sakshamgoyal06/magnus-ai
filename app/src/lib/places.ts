@@ -6,6 +6,7 @@ import { emit } from "./bus";
 import { cachedItems, getKv, patchCachedItem, setKv } from "./db";
 import { hereNow, roundCoord } from "./here";
 import { notifyNow } from "./notify";
+import { saveText, withWaitingText } from "./sync";
 export { hereNow };
 import type { DayRoute, Item, Place, PlaceHit, TravelMode } from "./types";
 
@@ -61,7 +62,7 @@ export async function syncPlaces(): Promise<Place[]> {
     setKv(LEGACY, []);
   }
   const { places, search } = await request<{ places: Place[]; search: boolean }>("/v1/places");
-  setKv(CACHE, places);
+  setKv(CACHE, places.map((p) => withWaitingText(`/v1/places/${p.id}`, p)));
   setKv("places.search", search);
   emit("places");
   void syncGeofences();
@@ -106,6 +107,12 @@ export async function editPlace(id: string, patch: { name?: string; radius?: num
   const { place } = await request<{ place: Place }>(`/v1/places/${id}`, { method: "PATCH", json: patch });
   remember(place);
   return place;
+}
+
+/** The name and note, as they're typed: kept on the phone at once, sent when there's a signal. */
+export function writePlace(id: string, patch: { name?: string; note?: string | null }) {
+  setKv(CACHE, savedPlaces().map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  return saveText(`/v1/places/${id}`, patch);
 }
 
 /** Remove a place. Returns what Undo needs. */

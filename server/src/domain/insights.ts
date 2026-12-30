@@ -1,6 +1,7 @@
 import type { Db } from "../db/db.js";
 import { baseline } from "./money.js";
 import { spendHistory, unusualReason } from "./moneyAlerts.js";
+import { unknownIds } from "./sortUnknowns.js";
 import { counts, merchantKey, monthSpends, NOT_SPENDING, share, type SpendCategory } from "./spends.js";
 
 /**
@@ -46,7 +47,8 @@ export async function monthInsights(db: Db, month: string, timeZone: string): Pr
   const h = await spendHistory(db, first);
   const flags: Record<string, string> = {};
   for (const s of counted) { const why = unusualReason(s, h); if (why) flags[s.id] = why; }
-  const unknown = counted.filter((s) => s.category === "other");
+  const waiting = await unknownIds(db);
+  const unknown = counted.filter((s) => waiting.has(s.id));
   const [u] = await db.query<{ n: number }>(`select count(*)::int as n from spend_unread`).catch(() => [{ n: 0 }]);
   return {
     usual: b.usual,

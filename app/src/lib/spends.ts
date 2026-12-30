@@ -85,6 +85,8 @@ export interface SpendPatch {
   amount?: number; merchant?: string | null; category?: SpendCategory; direction?: "debit" | "credit"; reason?: string | null;
   notes?: string | null; essential?: boolean | null; my_share?: number | null; split_with?: string | null; paid_via?: PaidVia | null;
   spentOn?: string; reviewed?: boolean; settled?: boolean; justThis?: boolean; restoreRule?: RuleUndo;
+  /** Other, picked by the person: it counts as sorted. */
+  saidOther?: boolean;
 }
 /** What "Always for <merchant>" changed, so "Just this one" or Undo can put it back. */
 export interface RuleUndo { hadRule: boolean; prev: SpendCategory | null; to: SpendCategory; moved: { id: string; category: SpendCategory }[] }

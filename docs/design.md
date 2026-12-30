@@ -79,6 +79,9 @@ heading cuts are wide, the text cuts are not.
   more". `Segments` shows one view at a time (Today, Coming up, Waiting on) with a count on each.
 - **Open things where they are.** A category in Money shows its spends under it; an older journal day opens in the list.
 - **Nothing twice.** A focus step without a time is in Focus, not in the day as well.
+- **One date per thing.** Due and Remind me were two sets of choices, and setting only one didn't show (Saksham, 30 Dec
+  2026). Now there is one short list, each answer says the time it will ring, and every date change moves the due day and
+  the reminder together (`app/src/lib/when.ts`, `rescheduled` on the server).
 - **No sentence that repeats the title.** A line under a title says something you don't know yet, or isn't there.
 
 The order on Today is: needs you, your day (with What now?, Pomodoro and Route), focus, journal, then On my mind,

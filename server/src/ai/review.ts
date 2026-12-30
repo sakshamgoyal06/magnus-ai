@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
+import { toolChoice, toolNudge } from "./toolChoice.js";
 import type { ReviewInput, ReviewOutput, Reviewer } from "../domain/goalReview.js";
 import { PILLARS } from "../domain/types.js";
 
@@ -113,8 +114,8 @@ export class ClaudeReviewer implements Reviewer {
       output_config: { effort: this.opts.effort },
       system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
       tools: [GOAL_REVIEW],
-      tool_choice: { type: "tool", name: "goal_review" },
-      messages: [{ role: "user", content: describeReviewInput(input) }],
+      tool_choice: toolChoice(this.opts.model, "goal_review"),
+      messages: [{ role: "user", content: describeReviewInput(input) + toolNudge(this.opts.model, "goal_review") }],
     });
     const usage = {
       input: response.usage.input_tokens, output: response.usage.output_tokens,

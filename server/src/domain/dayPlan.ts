@@ -125,7 +125,8 @@ function layOutWith(a: DayInput, dinner: number): Layout {
   for (const s of a.saved) { const t = waiting.get(s.key); if (t && s.pinned && (a.now == null || s.from + t.minutes > a.now)) take(t, s.from, true); }
   const clear = (t: PlanThing, from: number, to: number) => busy.every((b) => { const g = between(t, b); return from >= b.to + g || to + g <= b.from; })
     && work.every((w) => from >= w.to + (t.out ? TRAVEL_MIN : CHANGE_MIN) || to + (t.out ? TRAVEL_MIN : CHANGE_MIN) <= w.from || (inWorkOk(t) && from >= w.from && to <= w.to));
-  const free = (t: PlanThing, from: number, to: number) => busy.every((b) => !hits({ from, to }, b));
+  const free = (t: PlanThing, from: number, to: number) => busy.every((b) => !hits({ from, to }, b))
+    && work.every((w) => !hits({ from, to }, w) || (inWorkOk(t) && from >= w.from && to <= w.to));
 
   // 3. Getting ready and eating. Worked out the same all day long, so lunch doesn't creep as the clock moves.
   const meals: Meal[] = [];
@@ -209,7 +210,7 @@ function countTrips(placed: Placed[]): number {
   let n = 0;
   let prev: Placed | null = null;
   for (const p of placed) {
-    if (p.thing.out && !(prev?.thing.spot && prev.thing.spot === p.thing.spot)) n++;
+    if (p.thing.out && !(prev?.thing.spot && prev.thing.spot === p.thing.spot && p.from - prev.to <= CHANGE_MIN)) n++;
     prev = p;
   }
   return n;

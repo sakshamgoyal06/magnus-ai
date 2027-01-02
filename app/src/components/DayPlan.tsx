@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
 import { emit } from "../lib/bus";
 import { invite, lengthText, rowLine, type DayPlan, type PlanChange, type PlanRow, type PlanUndo } from "../lib/plan";
@@ -73,9 +73,12 @@ export const openPlan = (day: string) => router.push({ pathname: "/plan", params
 /** Changing a day's plan: one at a time, with the last one a tap from being undone. */
 export function usePlanChanges(day: string, show: (p: DayPlan) => void) {
   const [busy, setBusy] = useState(false);
+  // Two quick taps land before the screen redraws, so the guard can't wait for it.
+  const running = useRef(false);
   const [last, setLast] = useState<{ did: string; undo: PlanUndo | null } | null>(null);
   async function run(fn: () => Promise<{ view: DayPlan; undo?: PlanUndo | null; did?: string | null; note?: string | null }>, failed: string): Promise<boolean> {
-    if (busy) return false;
+    if (running.current) return false;
+    running.current = true;
     setBusy(true);
     try {
       const r = await fn();
@@ -84,7 +87,7 @@ export function usePlanChanges(day: string, show: (p: DayPlan) => void) {
       setLast(text ? { did: text, undo: r.undo ?? null } : null);
       return true;
     } catch (e) { Alert.alert(failed, e instanceof Error ? e.message : String(e)); return false; }
-    finally { setBusy(false); }
+    finally { running.current = false; setBusy(false); }
   }
   return {
     busy, last, dismiss: () => setLast(null),

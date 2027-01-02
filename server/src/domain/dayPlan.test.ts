@@ -96,3 +96,10 @@ it("an overlap names what it runs into", () => {
   const a = day([thing("gym", 60)], { blocks: [{ id: "w", kind: "work", title: "Work", from: 600, to: 1140 }], saved: [{ key: "item:gym", from: 600, minutes: 60, pinned: true }] });
   expect(verdict(a, layOut(a), [])).toMatchObject({ level: "full", line: "gym at 10:00 runs into Work." });
 });
+
+it("two visits to one place hours apart are two trips, and a saved spot inside new work hours is given up", () => {
+  const spot = { out: true, spot: "s" };
+  expect(layOut(day([thing("a", 20, { ...spot, fixedAt: 660 }), thing("b", 20, { ...spot, fixedAt: 960 })])).trips).toBe(2);
+  const a = day([thing("gym", 60)], { blocks: [{ id: "w", kind: "work", title: "Work", from: 600, to: 1140 }], saved: [{ key: "item:gym", from: 660, minutes: 60, pinned: false }] });
+  expect(layOut(a).placed[0]!.from).not.toBe(660);
+});

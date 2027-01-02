@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Pressable, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Animated, Pressable, TextInput, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { DidStrip, planIcon, PlanLine, usePlanChanges, Verdict } from "../components/DayPlan";
@@ -199,7 +199,8 @@ function ThingSheet({ row, day, today, onClose, change, after }: {
   }
   async function done() {
     onClose();
-    if (routine) await rhythmApi.log(row.id!, "done").catch(() => {}); else await markDone({ id: row.id! }).catch(() => {});
+    try { if (routine) await rhythmApi.log(row.id!, "done"); else await markDone({ id: row.id! }); }
+    catch (e) { Alert.alert("Couldn't mark it done", e instanceof Error ? e.message : String(e)); }
     after();
   }
   return (

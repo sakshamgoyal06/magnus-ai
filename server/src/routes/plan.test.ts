@@ -69,6 +69,10 @@ it("moving a thing with a reminder moves the reminder, and undo puts it back", a
   expect(await at()).toBe(ist(TOMORROW, "10:15"));
   await call("POST", `/v1/plan/${TOMORROW}/undo`, { undo: c.undo });
   expect(await at()).toBe(ist(TOMORROW, "09:00"));
+  const later = await todo("File the form", { dueDate: TOMORROW });
+  await db.query("update items set remind_at = $2 where id = $1", [later, ist("2026-12-30", "09:00")]);
+  await change(TOMORROW, { op: "day", key: `item:${later}`, to: null });
+  expect((await db.query<{ due_date: string | null; remind_at: string }>("select due_date, remind_at from items where id = $1", [later]))[0]).toMatchObject({ due_date: null, remind_at: ist("2026-12-30", "09:00") });
   const d = (await change(TOMORROW, { op: "day", key: `item:${id}`, to: "2026-12-27" })).body;
   expect(await at()).toBe(ist("2026-12-27", "09:00"));
   expect(row(d.view, "Take the medicine")).toBeUndefined();
@@ -127,6 +131,12 @@ it("routines: left out for a day, shorter for a day, and they ring when the lock
   expect(new Date(i!.remind_at).toISOString()).toBe(ist(TOMORROW, "08:15"));
   expect((await call("GET", "/v1/rhythm")).body.routines[0].time).toBe("07:00");
 
+  // No room that day: its ring is left alone.
+  await db.query("update items set remind_at = $2 where id = $1", [r.item_id, ist(TOMORROW, "07:00")]);
+  await db.query("update day_log set plan = $2::jsonb where day = $1", [TOMORROW, JSON.stringify({ v: 1, slots: [{ key, from: -1, minutes: 30, pinned: false }] })]);
+  await ringFromPlan(db, TOMORROW, { tz: "Asia/Kolkata", now: new Date(ist(TOMORROW, "04:05")) });
+  expect(new Date((await db.query<{ remind_at: string }>("select remind_at from items where id = $1", [r.item_id]))[0]!.remind_at).toISOString()).toBe(ist(TOMORROW, "07:00"));
+
   // Left out the night before: today's ring stays, tomorrow's doesn't come.
   const ring = async () => new Date((await db.query<{ remind_at: string }>("select remind_at from items where id = $1", [r.item_id]))[0]!.remind_at).toISOString();
   const today = ist(TODAY, "21:00");
@@ -152,6 +162,9 @@ it("says it instead: words become changes, a misread is dropped", async () => {
   expect(bad.undo).toBeNull();
   expect(bad.note).toMatch(/didn't catch/);
   expect(readSaid({ changes: [{ op: "move", ref: 9, at: "08:00" }, { op: "move", ref: 1, at: "8pm" }, { op: "length", ref: 1, minutes: 2 }], note: null }, [1])!.changes).toEqual([]);
+  const long = readSaid({ changes: [{ op: "day", ref: 1, to: "2027-02-30" }, { op: "lock" }], note: "x".repeat(900) }, [1])!;
+  expect(long.changes).toEqual([{ op: "lock" }]);
+  expect(long.note!.length).toBe(300);
 });
 
 it("a past day can't be changed and bad input is refused", async () => {

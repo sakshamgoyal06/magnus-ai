@@ -315,8 +315,10 @@ export async function changePlan(db: Db, day: string, changes: PlanChange[], ctx
         if (!item) return;
         keep(t.id, item);
         // One date per thing: a reminder goes along, at the same time of day.
+        // Off any day, only a reminder for this day goes with it.
+        const rings = !!item.remind_at && (!!to || localDate(new Date(item.remind_at), ctx.tz) === day);
         const remindAt = item.remind_at && to ? zonedInstant(to, localTime(new Date(item.remind_at), ctx.tz), ctx.tz).toISOString() : null;
-        await updateItem(tx, t.id, { dueDate: to, ...(item.remind_at ? { remindAt } : {}) }, item);
+        await updateItem(tx, t.id, { dueDate: to, ...(rings ? { remindAt } : {}) }, item);
         did.push(to ? `${t.title} moved to ${label ?? dayLabel(to, today)}` : `${t.title} has no day now`);
       }
       slots = slots.filter((s) => s.key !== t.key);
@@ -404,7 +406,7 @@ export async function ringFromPlan(db: Db, day: string, ctx: Ctx): Promise<void>
   if (!s.approvedAt) return;
   for (const slot of s.stored!.slots) {
     const t = s.input.things.find((x) => x.key === slot.key);
-    if (t?.kind === "routine" && t.itemId) await ringAt(db, t.itemId, day, slot.from, ctx);
+    if (slot.from >= 0 && t?.kind === "routine" && t.itemId) await ringAt(db, t.itemId, day, slot.from, ctx);
   }
 }
 

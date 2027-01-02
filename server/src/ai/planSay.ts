@@ -64,16 +64,18 @@ Rules:
 
 const Clock = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).transform((t) => t.padStart(5, "0"));
 const Out = z.object({
-  changes: z.array(z.object({ op: z.string(), ref: z.number().int().nullish(), title: z.string().nullish(), at: z.string().nullish(), minutes: z.number().nullish(), to: z.string().nullish() })).max(30),
-  note: z.string().max(300).nullish(),
+  changes: z.array(z.object({ op: z.string(), ref: z.number().int().nullish(), title: z.string().nullish(), at: z.string().nullish(), minutes: z.number().nullish(), to: z.string().nullish() })),
+  note: z.string().nullish(),
 });
+
+const realDay = (d: string) => { const t = Date.parse(`${d}T00:00:00Z`); return /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(t) && new Date(t).toISOString().startsWith(d); };
 
 /** Keep the changes that make sense; a bad one is dropped, not guessed at. */
 export function readSaid(raw: unknown, refs: number[]): { changes: PlanSaid[]; note: string | null } | null {
   const p = Out.safeParse(raw);
   if (!p.success) return null;
   const changes: PlanSaid[] = [];
-  for (const c of p.data.changes) {
+  for (const c of p.data.changes.slice(0, 30)) {
     const at = Clock.safeParse(c.at ?? "");
     const minutes = c.minutes != null && c.minutes >= 5 && c.minutes <= 720 ? Math.round(c.minutes) : null;
     const known = c.ref != null && refs.includes(c.ref) ? c.ref : null;
@@ -82,9 +84,9 @@ export function readSaid(raw: unknown, refs: number[]): { changes: PlanSaid[]; n
     else if (known == null) continue;
     else if (c.op === "move" && at.success) changes.push({ op: "move", ref: known, at: at.data });
     else if (c.op === "length" && minutes) changes.push({ op: "length", ref: known, minutes });
-    else if (c.op === "day" && (c.to == null || /^\d{4}-\d{2}-\d{2}$/.test(c.to))) changes.push({ op: "day", ref: known, to: c.to ?? null });
+    else if (c.op === "day" && (c.to == null || realDay(c.to))) changes.push({ op: "day", ref: known, to: c.to ?? null });
   }
-  return { changes, note: p.data.note?.trim() || null };
+  return { changes, note: p.data.note?.trim().slice(0, 300) || null };
 }
 
 export class ClaudePlanSayer implements PlanSayer {

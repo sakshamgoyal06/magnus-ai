@@ -292,6 +292,9 @@ const slotsOf = (l: Layout, was: SavedSlot[]): SavedSlot[] => [
   ...l.unplaced.filter((t) => t.kind === "routine" && was.some((s) => s.key === t.key)).map((t) => ({ key: t.key, from: -1, minutes: t.minutes, pinned: false })),
 ];
 
+/** One plan change or undo at a time for each person, on any day. Two at once could read the same plan, or wait on each other's rows. */
+const oneAtATime = (db: Db) => db.query(`select pg_advisory_xact_lock(hashtextextended('plan:' || lifeos_uid()::text, 0))`);
+
 /** A mark of everything an undo would write over, as it is now. Holds those rows until the transaction ends, so an edit made at the same moment is either seen or waits. */
 async function standing(db: Db, day: string, u: PlanUndo): Promise<string> {
   const log = await db.query(`select plan, approved_at from day_log where day = $1 for update`, [day]);
@@ -303,6 +306,7 @@ async function standing(db: Db, day: string, u: PlanUndo): Promise<string> {
 
 export async function changePlan(db: Db, day: string, changes: PlanChange[], ctx: Ctx, calendar: CalEvent[] = []): Promise<ChangeResult> {
   return db.transaction(async (tx) => {
+    await oneAtATime(tx);
     const first = await readState(tx, day, ctx, calendar);
     const undo: PlanUndo = { plan: first.stored, approvedAt: first.approvedAt, items: [], routines: [], created: [], after: "" };
     const did: string[] = [];
@@ -426,6 +430,7 @@ export async function ringFromPlan(db: Db, day: string, ctx: Ctx): Promise<void>
 
 export async function undoPlan(db: Db, day: string, u: PlanUndo, ctx: Ctx, calendar: CalEvent[] = []): Promise<PlanView> {
   return db.transaction(async (tx) => {
+    await oneAtATime(tx);
     if (await standing(tx, day, u) !== u.after) throw new PlanMovedOn();
     for (const id of u.created) await softDelete(tx, id);
     for (const id of u.routines) {

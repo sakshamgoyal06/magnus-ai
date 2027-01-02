@@ -757,6 +757,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
 
     // The last word on "I've added it": checked against what this message really changed, whichever model wrote it.
     // The first turn of a coaching saves nothing on purpose, and says what it will do later.
+    // A card that asks (keep this? which place?) is on screen for them to answer, so it needs no note.
     const falseClaim = !cards.length && !undo.length && !journalCandidates.length && coach !== "start" && claimsSave(reply);
     if (falseClaim) reply = `${reply}\n\n${NOTHING_SAVED}`;
 

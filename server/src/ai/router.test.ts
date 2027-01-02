@@ -105,11 +105,12 @@ describe("a save claimed in ordinary words", () => {
     for (const s of [
       "I've already added those to your read list in the last step, so nothing new to file.", "Saved for next Saturday, 9 January.",
       "Reminder set for 6:00 p.m. today.", "I\u2019ll add them to your read list.", "Got it. I'll remove the home lowers.",
-      "The puzzle book is Cain's Jawbone, now on your read list.", "Done, added.", "Read list mein add kar diya.",
+      "The puzzle book is Cain's Jawbone, now on your read list.", "Done, added.", "I've logged your lunch from when you told me earlier.", "Read list mein add kar diya.",
     ]) expect(claimsSave(s), s).toBe(true);
     for (const s of [
       "Tell me the titles and I'll add them once you do.", "Want me to add it?", "I'll save it if you like.", "Sounds like a good day.",
-      "You added that last week.", "Review kal 11 baje hai.", "I haven't added it again.", null,
+      "You added that last week.", "Review kal 11 baje hai.", "I haven't added it again.", "Milk and eggs are on your list.",
+      "Put the rice in a pot with two cups of water.", "Set aside an hour for it.", null,
     ]) expect(claimsSave(s), String(s)).toBe(false);
   });
 

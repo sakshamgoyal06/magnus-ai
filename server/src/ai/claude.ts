@@ -550,10 +550,10 @@ Voice notes come from the phone's speech recognition and can contain misheard wo
 Pillars: health (body), wealth (money, work, career), wisdom (learning, reading, mind), joy (relationships, fun, creativity).
 Never invent facts about their life that aren't in the context or the conversation.`;
 
-/** Said when the model answers without thinking first, so a tool call never ends up written out as text. */
 /** The answer ran out of room, so the last things may not be saved. */
 export const CUT_SHORT = "That was a lot at once, so I may have missed some. Check the cards and send me what's missing.";
 
+/** Said when the model answers without thinking first, so a tool call never ends up written out as text. */
 const NO_THINKING_NOTE =
   "When you use a tool, you may say a brief sentence first. If no tool can express what they asked for, say so instead of guessing. " +
   "Do not include internal or system XML tags in your response.";

@@ -1,3 +1,4 @@
+import { readReply } from "../ai/receipts.js";
 import type { Db } from "../db/db.js";
 import { searchItems, searchTerms, type Found } from "./search.js";
 
@@ -110,7 +111,7 @@ export function describeRecall(r: AskResult, opts: { includeItems: boolean; max?
   }
   if (r.chat.length) {
     out.push("Earlier chat that matches (date | they said | you answered):");
-    for (const c of r.chat.slice(0, Math.min(max, 4))) out.push(`- ${c.captured_at.slice(0, 10)} | ${clip(c.said, 160)} | ${clip(c.reply, 160) || "-"}`);
+    for (const c of r.chat.slice(0, Math.min(max, 4))) out.push(`- ${c.captured_at.slice(0, 10)} | ${clip(c.said, 160)} | ${clip(readReply(c.reply).text, 160) || "-"}`);
   }
   return out;
 }

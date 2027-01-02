@@ -1,5 +1,6 @@
 import type { Brain, BrainInput, BrainOutput } from "./brain.js";
 import { fastPath } from "./fastpath.js";
+import { overclaims, readReply } from "./receipts.js";
 
 /**
  * Cheapest tier that can do the job:
@@ -97,19 +98,28 @@ export class RoutedBrain implements Brain {
     const coded = fastPath(input);
     if (coded) return coded;
 
-    if (needsSmart(input)) return this.tiers.smart.process(input);
+    if (needsSmart(input)) return honest(await this.tiers.smart.process(input));
 
     const fast = await this.tiers.fast.process(input);
     // Escalate only when the cheap answer can't be trusted: a declined request, or tool calls
     // that failed validation (some of what was said would be lost).
-    // Also escalate when it said nothing at all: every message deserves an answer.
-    if (fast.refused || fast.invalid > 0 || (!fast.actions.length && !fast.reply)) {
+    // Also escalate when it said nothing at all: every message deserves an answer. And when it wrote out
+    // more saves than it made (receipts.ts): those things would be lost while the reply says they're in.
+    if (fast.refused || fast.invalid > 0 || (!fast.actions.length && !fast.reply) || overclaims(readReply(fast.reply).claimed, fast.actions)) {
       input.stream?.onReset();
       const smart = await this.tiers.smart.process(input);
-      return { ...smart, usage: sum(fast.usage, smart.usage) };
+      return { ...honest(smart), usage: sum(fast.usage, smart.usage) };
     }
-    return fast;
+    return honest(fast);
   }
+}
+
+/** A written-out save line never reaches the person. If it claimed more than was saved, say so plainly. */
+function honest(out: BrainOutput): BrainOutput {
+  const { text, written, claimed } = readReply(out.reply);
+  if (!written) return out;
+  if (!overclaims(claimed, out.actions)) return { ...out, reply: text };
+  return { ...out, reply: out.actions.length ? "I only saved part of that: what's on the cards. Please send the rest again." : "I didn't manage to save that. Please send it again." };
 }
 
 function sum(a?: BrainOutput["usage"], b?: BrainOutput["usage"]) {

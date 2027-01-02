@@ -5,7 +5,7 @@ import { REPEAT_EVERY, WEEKDAYS } from "../domain/comebacks.js";
 import { PARTS, PRIORITIES } from "../domain/rhythm.js";
 import { describeContext } from "../domain/chatContext.js";
 import { checkToolCall, SPEND_CATEGORY_NAMES, type Brain, type BrainAction, type BrainInput, type BrainOutput, type OrganizeContext } from "./brain.js";
-import { conversation, HISTORY_NOTE } from "./receipts.js";
+import { conversation, hideWritten, HISTORY_NOTE } from "./receipts.js";
 
 const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
 const str = { type: "string" };
@@ -723,12 +723,14 @@ export class ClaudeBrain implements Brain {
     if (live) {
       const stream = this.client.beta.messages.stream(params, { signal: live.signal });
       let wrote = false;
+      const shown = hideWritten(live.onText);
       stream.on("streamEvent", (e) => {
         // Text blocks are joined with a new line in the final reply; keep the live text the same.
-        if (e.type === "content_block_start" && e.content_block.type === "text" && wrote) live.onText("\n");
+        if (e.type === "content_block_start" && e.content_block.type === "text" && wrote) shown.text("\n");
       });
-      stream.on("text", (delta) => { if (delta) { wrote = true; live.onText(delta); } });
+      stream.on("text", (delta) => { if (delta) { wrote = true; shown.text(delta); } });
       response = await stream.finalMessage();
+      shown.end();
     } else {
       response = await this.client.beta.messages.create(params);
     }

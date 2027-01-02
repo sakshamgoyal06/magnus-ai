@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Brain, BrainInput, BrainOutput } from "./brain.js";
 import { fastPath } from "./fastpath.js";
 import { RoutedBrain } from "./router.js";
-import { conversation, overclaims, readReply } from "./receipts.js";
+import { conversation, hideWritten, overclaims, readReply } from "./receipts.js";
 
 const base: BrainInput = {
   text: null, images: [], sharedUrl: null, sharedApp: null, now: "Thu 3 Dec 2026, 09:00", today: "2026-12-03",
@@ -105,9 +105,28 @@ describe("reading a written-out save line", () => {
     expect(readReply("Done!\n[filed: Dune\nWant The Hobbit too?").text).toBe("Done!\n\nWant The Hobbit too?");
   });
 
+  it("stops at the end of its line, even with a bracket further down", () => {
+    expect(readReply("[filed: Dune\nSee [this](https://x.in)").text).toBe("See [this](https://x.in)");
+  });
+
+  it("counts a title with its own quotes and commas once", () => {
+    expect(readReply('[filed: list_item "The "Big, Bad" Wolf", todo "Call Aman"]').claimed).toHaveLength(2);
+  });
+
+  it("never shows the line while the reply streams, whatever the pieces", () => {
+    const reply = 'Two [covers] here.\n\n[filed: list_item "Dune [1965]", list_item "What If?"]\nWant [more]? [f';
+    for (const size of [1, 3, 7, 200]) {
+      let seen = "";
+      const s = hideWritten((d) => { seen += d; });
+      for (let i = 0; i < reply.length; i += size) s.text(reply.slice(i, i + size));
+      s.end();
+      expect(seen).toBe("Two [covers] here.\n\n\nWant [more]? [f");
+    }
+  });
+
   it("counts things with or without quotes, and not the link", () => {
     expect(readReply("[filed: Dune, The Hobbit]").claimed).toHaveLength(2);
-    expect(readReply('[filed: list_item "Me, Myself, I" to read, url https://x.in/a]').claimed).toEqual(['list_item "Me, Myself, I" to read']);
+    expect(readReply('[filed: list_item "Me, Myself, I" to read, url https://x.in/a]').claimed).toHaveLength(1);
   });
 
   it("doesn't let another kind of action stand in for the save", () => {

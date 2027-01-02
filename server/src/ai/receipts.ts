@@ -8,12 +8,16 @@ import type { ChatTurn } from "../domain/chatContext.js";
  * contains such a line is never trusted.
  */
 // Without its closing bracket it ends at the end of that line, so the rest of the reply stays.
-const WRITTEN = /\[\s*filed\s*:(?:(?:"[^"]*"|[^\]"])*\]|[^\n]*)/gi;
+const WRITTEN = /\[\s*filed\s*:(?:(?:"[^"\n]*"|[^\]\n"])*\]|[^\n]*)/gi;
 
-/** The things one written line lists: split at commas outside quotes, without a trailing "url …". */
-const entries = (line: string) =>
-  (line.replace(/^\[\s*filed\s*:|\]$/gi, "").match(/(?:"[^"]*"|[^,"]|")+?(?=,|$)/g) ?? [])
-    .map((e) => e.replace(/^[,\s]+/, "").trim()).filter((e) => e && !/^url\b/i.test(e));
+/**
+ * The things one written line lists. With quoted titles, a new one starts at a comma before `type "`, so commas
+ * and quotes inside a title don't split it.
+ */
+const entries = (line: string) => {
+  const body = line.replace(/^\[\s*filed\s*:|\]$/gi, "").trim();
+  return body.split(body.includes('"') ? /,\s*(?=(?:[a-z_]+\s+)?"|spend\b)/ : ",").map((e) => e.trim()).filter((e) => e && !/^url\b/i.test(e));
+};
 
 /** The reply without any written-out save line, and the things those lines said were saved. */
 export function readReply(reply: string | null): { text: string | null; written: boolean; claimed: string[] } {
@@ -22,6 +26,27 @@ export function readReply(reply: string | null): { text: string | null; written:
   const claimed = lines.flatMap(entries);
   const text = reply!.replace(WRITTEN, "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   return { text: text || null, written: true, claimed };
+}
+
+/** Passes live text on as it's written, leaving out a written-out save line so it never flashes on screen. */
+export function hideWritten(onText: (d: string) => void): { text: (d: string) => void; end: () => void } {
+  let held = "";
+  const drain = (last: boolean) => {
+    for (;;) {
+      const at = held.indexOf("[");
+      if (at < 0) { if (held) onText(held); held = ""; return; }
+      if (at > 0) { onText(held.slice(0, at)); held = held.slice(at); }
+      if (/^\[\s*filed\s*:/i.test(held)) {
+        // Known once its line is over.
+        const end = held.indexOf("\n");
+        if (end < 0 && !last) return;
+        const line = end < 0 ? held : held.slice(0, end);
+        held = line.replace(WRITTEN, "") + (end < 0 ? "" : held.slice(end));
+      } else if (!last && /^\[\s*(f(i(l(ed?)?)?)?)?\s*$/i.test(held)) return; // may still become one
+      else { onText("["); held = held.slice(1); }
+    }
+  };
+  return { text: (d) => { held += d; drain(false); }, end: () => drain(true) };
 }
 
 const SPENDS = new Set(["log_spend", "edit_spend"]);

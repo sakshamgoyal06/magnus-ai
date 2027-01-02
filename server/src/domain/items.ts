@@ -1,4 +1,4 @@
-import { doneRecurring, reopenRecurring, stopRepeat } from "./comebacks.js";
+import { doneRecurring, pastDayDone, reopenRecurring, stopRepeat } from "./comebacks.js";
 import type { Db } from "../db/db.js";
 import { nextStatus, type StatusAction } from "./status.js";
 import type { Fit, Item, ItemType, ListName, Pillar, Progress, Source } from "./types.js";
@@ -138,20 +138,21 @@ export async function updateItem(db: Db, id: string, patch: ItemPatch, known?: I
 export async function changeStatus(db: Db, id: string, change: StatusAction): Promise<Item> {
   // A repeating item is done for this time only: it comes back at its next time. Dropping it stops the repeat.
   if (change.action === "done") {
-    const next = await doneRecurring(db, id);
+    const next = await doneRecurring(db, id, new Date(), change.day);
     if (next) return next;
   }
   if (change.action === "reopen") {
-    const back = await reopenRecurring(db, id);
+    const back = await reopenRecurring(db, id, new Date(), change.day);
     if (back) return back;
   }
   if (change.action === "drop") await stopRepeat(db, id);
   const item = await getItem(db, id);
   if (!item) throw new Error("Item not found");
   const status = nextStatus(item.status, change, !!item.progress);
+  const doneAt = change.action === "done" ? await pastDayDone(db, change.day) : null;
   const [row] = await db.query<Item>(
     `update items set status = $2,
-       completed_at = case when $2 = 'done' then now() when $2 in ('active','doing') then null else completed_at end,
+       completed_at = case when $2 = 'done' then coalesce($8::timestamptz, now()) when $2 in ('active','doing') then null else completed_at end,
        rating = coalesce($3, case when $2 = 'active' then null else rating end),
        done_note = case when $2 = 'done' then coalesce($4, done_note) when $2 = 'dropped' then coalesce($4, done_note) else done_note end,
        pause_reason = case when $2 = 'paused' then $5 else null end,
@@ -166,7 +167,7 @@ export async function changeStatus(db: Db, id: string, change: StatusAction): Pr
       change.action === "done" || change.action === "drop" ? change.note ?? null : null,
       change.action === "pause" ? change.reason : null,
       change.action === "pause" ? change.note ?? null : null,
-      change.action === "pause" ? json(change.resume ?? null) : null,
+      change.action === "pause" ? json(change.resume ?? null) : null, doneAt,
     ],
   );
   return row;

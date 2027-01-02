@@ -136,13 +136,15 @@ const ItemBody = z.object({
   goalId: z.string().uuid().nullish(),
 });
 
+/** The day a tick is for: the one being closed. */
+const Ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const StatusBody = z.discriminatedUnion("action", [
   z.object({ action: z.literal("start") }),
-  z.object({ action: z.literal("done"), rating: Rating.optional(), note: z.string().optional() }),
+  z.object({ action: z.literal("done"), rating: Rating.optional(), note: z.string().optional(), day: Ymd.optional() }),
   z.object({ action: z.literal("pause"), reason: PauseReason, note: z.string().optional(), resume: ResumeTrigger.optional() }),
   z.object({ action: z.literal("resume") }),
   z.object({ action: z.literal("drop"), note: z.string().optional() }),
-  z.object({ action: z.literal("reopen") }),
+  z.object({ action: z.literal("reopen"), day: Ymd.optional() }),
 ]);
 
 export function createApp(deps: AppDeps) {

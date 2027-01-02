@@ -3,11 +3,11 @@ import type { PauseReason, ResumeTrigger, Status } from "./types.js";
 /** What a person can do to an item, and the status each action leads to. */
 export type StatusAction =
   | { action: "start" }
-  | { action: "done"; rating?: "loved" | "fine" | "not_for_me"; note?: string }
+  | { action: "done"; rating?: "loved" | "fine" | "not_for_me"; note?: string; /** The day it was done for, when that isn't today: closing 30 Dec on the morning of the 31st. */ day?: string }
   | { action: "pause"; reason: PauseReason; note?: string; resume?: ResumeTrigger }
   | { action: "resume" }
   | { action: "drop"; note?: string }
-  | { action: "reopen" };
+  | { action: "reopen"; day?: string };
 
 const ALLOWED: Record<StatusAction["action"], Status[]> = {
   start: ["active", "paused"],

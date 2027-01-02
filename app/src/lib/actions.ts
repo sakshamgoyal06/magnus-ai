@@ -1,5 +1,6 @@
 import { emit } from "./bus";
 import { cachedItem, patchCachedItem } from "./db";
+import { doneOn } from "./evening";
 import { cancelReminder, scheduleReminder } from "./notify";
 import { syncGeofences } from "./places";
 import { call } from "./sync";
@@ -19,10 +20,15 @@ function settle(item: Item | null) {
   if (item.status === "active" && item.remind_at) void scheduleReminder(item);
 }
 
-export async function markDone(item: Pick<Item, "id">, rating?: Rating, note?: string) {
-  optimistic(item.id, { status: "done", completed_at: new Date().toISOString(), rating: rating ?? null });
-  void cancelReminder(item.id);
-  settle(await call<Item>({ method: "POST", path: `/v1/items/${item.id}/status`, json: { action: "done", rating, note } }));
+/** `day`: the day it was done for, when closing a day that is already over. */
+export async function markDone(item: Pick<Item, "id"> & Partial<Pick<Item, "remind_at">>, rating?: Rating, note?: string, day?: string) {
+  const { at, ahead } = doneOn(day, item.remind_at ?? null, new Date());
+  // A repeat waiting for its next day keeps that reminder: only the day being closed is ticked.
+  if (!ahead) {
+    optimistic(item.id, { status: "done", completed_at: at, rating: rating ?? null });
+    void cancelReminder(item.id);
+  }
+  settle(await call<Item>({ method: "POST", path: `/v1/items/${item.id}/status`, json: { action: "done", rating, note, day } }));
   emit("today", "items");
   void syncGeofences();
 }
@@ -48,9 +54,9 @@ export async function dropItem(id: string, note?: string) {
   await call({ method: "POST", path: `/v1/items/${id}/status`, json: { action: "drop", note } });
   emit("today", "items");
 }
-export async function reopenItem(id: string) {
+export async function reopenItem(id: string, day?: string) {
   optimistic(id, { status: "active", completed_at: null });
-  settle(await call<Item>({ method: "POST", path: `/v1/items/${id}/status`, json: { action: "reopen" } }));
+  settle(await call<Item>({ method: "POST", path: `/v1/items/${id}/status`, json: { action: "reopen", day } }));
   emit("today", "items");
 }
 export async function logProgress(id: string, b: { add?: number; set?: number; stage?: string }) {

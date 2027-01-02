@@ -1,11 +1,12 @@
 import type { Db } from "../db/db.js";
 import { doneAs } from "./path.js";
-import { zonedInstant } from "./comebacks.js";
+import { WEEKDAYS, zonedInstant } from "./comebacks.js";
+import { modeDays } from "./modes.js";
 import { readHealthSummary, type HealthDay } from "./health.js";
 import { unknownIds } from "./sortUnknowns.js";
 import { counts, share, SPEND_COLS, type Spend, type SpendCategory } from "./spends.js";
 import { addDays, localDate } from "./time.js";
-import type { Pillar } from "./types.js";
+import type { Item, Pillar } from "./types.js";
 
 /**
  * One day, looked back on: what got done, what the health app saw, what was spent, what was already
@@ -42,15 +43,36 @@ export interface DayFacts {
   tomorrow: { title: string; at: string | null }[];
 }
 
+/**
+ * What's still open on the day being closed, which after midnight is not today: things for that day, and
+ * routines not ticked for it, even when their reminder has already moved on to the next day.
+ */
+export async function openOn(db: Db, day: string, tz: string): Promise<Item[]> {
+  const off = await modeDays(db, day, day, tz);
+  const weekday = WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()]!;
+  return db.query<Item>(
+    `select i.* from items i left join routines r on r.item_id = i.id and r.status = 'active' and r.kind = 'routine'
+     where i.deleted_at is null and i.status in ('active', 'doing') and not i.someday and i.type <> 'event'
+       and case when r.id is null then coalesce((i.remind_at at time zone $2)::date, i.due_date) = $1::date
+           and (i.completed_at is null or (i.completed_at at time zone $2)::date <> $1::date)
+         else not $3 and r.link is distinct from 'journal' and $4 = any(r.days) and (r.created_at at time zone $2)::date <= $1::date
+           and not exists (select 1 from routine_log l where l.routine_id = r.id and l.day = $1::date) end
+     order by coalesce(i.remind_at, i.due_date::timestamptz) limit 40`, [day, tz, off.has(day), weekday]);
+}
+
 export async function dayFacts(db: Db, day: string, tz: string): Promise<DayFacts> {
   const from = zonedInstant(day, DAY_TURNS, tz).toISOString();
   const to = zonedInstant(addDays(day, 1), DAY_TURNS, tz).toISOString();
   const next = addDays(day, 1);
   const [doneItems, focus, events, spends, moments, entries, tomorrow, health, waiting] = await Promise.all([
-    // A repeat done today is still active; its completed_at is what says so.
+    // A repeat done today is still active; its completed_at is what says so. A routine keeps a line for each
+    // day it was ticked for, and that decides: ticked again since, or for another day, it's still only that day's.
     db.query<{ id: string; title: string; pillar: Pillar | null }>(
-      `select id, title, pillar from items where deleted_at is null and status in ('done', 'active', 'doing')
-         and completed_at >= $1 and completed_at < $2 and type not in ('event', 'moment') order by completed_at limit 60`, [from, to],
+      `select i.id, i.title, i.pillar from items i left join routines r on r.item_id = i.id and r.status = 'active'
+         left join routine_log l on l.routine_id = r.id and l.day = $3::date and l.state = 'done'
+       where i.deleted_at is null and i.status in ('done', 'active', 'doing') and i.type not in ('event', 'moment')
+         and case when r.id is not null then l.routine_id is not null else i.completed_at >= $1 and i.completed_at < $2 end
+       order by coalesce(l.created_at, i.completed_at) limit 60`, [from, to, day],
     ),
     db.query<{ minutes: number; rounds: number }>(
       `select coalesce(sum(actual_minutes), 0)::float8 as minutes, count(*) filter (where completed)::int as rounds

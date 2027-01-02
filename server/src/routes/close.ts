@@ -5,7 +5,7 @@ import { askEverything } from "../domain/ask.js";
 import { onMyMind } from "../domain/mind.js";
 import { closeSweep, weeklySweep } from "../domain/sweep.js";
 import { closeDay, eveningNudge, getClosing, listClosings, setEveningNudge } from "../domain/closeDay.js";
-import { askAbout, closingDay, dayFacts } from "../domain/dayReview.js";
+import { askAbout, closingDay, dayFacts, openOn } from "../domain/dayReview.js";
 import type { JournalDeps } from "../domain/journal.js";
 import { addDays } from "../domain/time.js";
 
@@ -28,7 +28,7 @@ export function closeRoutes(r: Router, h: Handler, { db, today, timeZone, now, j
     const q = z.object({ day: ymd.optional() }).parse(req.query);
     const day = dayOf(q.day);
     const facts = await dayFacts(db, day, timeZone());
-    res.json({ facts, ask: askAbout(facts), closed: await getClosing(db, day) });
+    res.json({ facts, ask: askAbout(facts), closed: await getClosing(db, day), open: await openOn(db, day, timeZone()) });
   }));
 
   r.post("/day/close", h(async (req, res) => {

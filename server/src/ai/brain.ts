@@ -4,6 +4,8 @@ import { ITEM_TYPES, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.
 import { PERSON_ROLES } from "../domain/people.js";
 import { REPEAT_EVERY, WEEKDAYS } from "../domain/comebacks.js";
 import { PARTS, PRIORITIES } from "../domain/rhythm.js";
+import type { Pack } from "./reading.js";
+import type { Doubt, Report } from "./report.js";
 
 /**
  * What Magnus can do with one capture. Claude returns these as tool calls; they are validated
@@ -321,6 +323,15 @@ export interface BrainInput {
   learn?: { trips: string[] } | null;
   /** The app can show what a message logged for a goal, and they have a locked goal. */
   goals?: boolean;
+  /**
+   * The index: every stored thing by title, and the last messages in short (search.ts). Keyword search can't find
+   * "that Italian place" under "Toscano", or Hinglish under English; Magnus reading the whole list can.
+   */
+  index?: { things: { id: string; type: string; list: string | null; status: string; title: string }[]; chat: string[] } | null;
+  /** Journal entries and earlier messages close in meaning to this one (meaning.ts), one line each. */
+  near?: string[] | null;
+  /** Set when this is a trimmed reading (reading.ts): what it includes beyond the core. Left out: everything. */
+  packs?: ReadonlySet<Pack>;
 }
 
 export interface OrganizeContext {
@@ -357,6 +368,10 @@ export interface BrainOutput {
   usage?: { input: number; output: number; cacheRead: number; cacheWrite?: number };
   /** Why tool calls failed validation: tool, field and kind of problem, never the person's words. */
   problems?: string[];
+  /** What he says he did, for the app to check (report.ts). */
+  report?: Report;
+  /** The first answer didn't pass the check: why, whether a second one was asked for, and what is still wrong. */
+  check?: { why: Doubt; retried: boolean; left: Doubt | null };
 }
 
 /** The seam the capture pipeline depends on: Claude in production, a fake in tests. */
@@ -378,12 +393,43 @@ export function checkToolCall(name: string, input: unknown): { ok: true; action:
   };
   const schema = schemas[name];
   if (!schema) return { ok: false, problems: ["unknown tool"] };
-  const parsed = schema.safeParse(
+  const filled =
     name === "save_item" ? fillNulls(input, SAVE_ITEM_NESTED)
-      : name === "log_spend" || name === "edit_spend" || name === "move_item" || name === "remember_person" || name === "find_place" || name === "pin_place" || name === "set_routine" || name === "note_trip" || name === "log_goal" ? fillShape(input, (schema as z.ZodObject<z.ZodRawShape>).shape) : input,
-  );
+      : name === "log_spend" || name === "edit_spend" || name === "move_item" || name === "remember_person" || name === "find_place" || name === "pin_place" || name === "set_routine" || name === "note_trip" || name === "log_goal" ? fillShape(input, (schema as z.ZodObject<z.ZodRawShape>).shape) : input;
+  let parsed = schema.safeParse(filled);
+  if (!parsed.success) parsed = schema.safeParse(mended(filled, parsed.error.issues, name));
   if (!parsed.success) return { ok: false, problems: parsed.error.issues.map((i) => `${name} ${i.path.join(".") || "input"} ${i.code}`) };
   return { ok: true, action: { tool: name, input: parsed.data } as BrainAction };
+}
+
+/** Extras that only help a card look right. A broken one is left out rather than losing the thing it came with. */
+const EXTRAS = new Set(["alternatives", "confidence", "when_guessed", "on_trip", "place_id", "fit"]);
+
+/**
+ * Haiku often writes a list or a yes/no as text: alternatives: "[{...}]", when_guessed: "true". In the replay of
+ * 2 January 2027 that alone threw away most of its saves, and each one was then done again by Sonnet at 50 times
+ * the price. The value is right and only its wrapping is wrong, so unwrap it; then drop an extra that still doesn't fit.
+ */
+function mended(input: unknown, issues: z.core.$ZodIssue[], name: string): unknown {
+  const out = structuredClone(input) as Record<string, unknown>;
+  for (const { path } of issues) {
+    const key = path.at(-1);
+    let at: unknown = out;
+    for (const k of path.slice(0, -1)) at = (at as Record<PropertyKey, unknown> | undefined)?.[k];
+    if (key === undefined || !at || typeof at !== "object") continue;
+    const holder = at as Record<PropertyKey, unknown>;
+    if (typeof holder[key] !== "string") continue;
+    try { holder[key] = JSON.parse(holder[key]); } catch { /* not wrapped, just wrong */ }
+  }
+  if (name !== "save_item") return out;
+  for (const key of EXTRAS) {
+    if (out[key] == null) continue;
+    if (!SaveItem.shape[key as keyof typeof SaveItem.shape].safeParse(out[key]).success) {
+      out[key] = key === "alternatives" && Array.isArray(out[key])
+        ? out[key].filter((a) => SaveItem.shape.alternatives.safeParse([a]).success).slice(0, 2) : null;
+    }
+  }
+  return out;
 }
 
 /** Missing optional fields on the spend tools count as null. */

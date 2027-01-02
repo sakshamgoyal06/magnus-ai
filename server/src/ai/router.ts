@@ -1,6 +1,8 @@
 import type { Brain, BrainInput, BrainOutput } from "./brain.js";
 import { fastPath } from "./fastpath.js";
-import { claimsSave, overclaims, readReply } from "./receipts.js";
+import { trimmed } from "./reading.js";
+import { overclaims, readReply } from "./receipts.js";
+import { doubt } from "./report.js";
 
 /**
  * Cheapest tier that can do the job:
@@ -98,21 +100,23 @@ export class RoutedBrain implements Brain {
     const coded = fastPath(input);
     if (coded) return coded;
 
-    if (needsSmart(input)) return honest(await this.tiers.smart.process(input));
-
-    const fast = await this.tiers.fast.process(input);
-    // Escalate only when the cheap answer can't be trusted: a declined request, or tool calls
-    // that failed validation (some of what was said would be lost).
-    // Also escalate when it said nothing at all: every message deserves an answer. And when it wrote out
-    // more saves than it made (receipts.ts): those things would be lost while the reply says they're in.
-    if (fast.refused || fast.invalid > 0 || (!fast.actions.length && !fast.reply) || overclaims(readReply(fast.reply).claimed, fast.actions)
-      // "I've added those" in plain words, with nothing behind it.
-      || (!fast.actions.length && claimsSave(fast.reply))) {
-      input.stream?.onReset();
-      const smart = await this.tiers.smart.process(input);
-      return { ...honest(smart), usage: sum(fast.usage, smart.usage) };
+    // Talking a dump through and emptying the mind at night need the whole picture, and are never tried twice.
+    if (input.coach === "start" || input.coach === "continue" || input.coach === "bed" || needsSmart(input) === "dump") {
+      // The index is for finding one thing; a dump already gets what is on their plate.
+      const out = await this.tiers.smart.process({ ...input, index: null });
+      const why = input.coach === "start" || input.coach === "continue" ? null : doubt(out, input);
+      return { ...honest(out), ...(why ? { check: { why, retried: false, left: why } } : {}) };
     }
-    return honest(fast);
+
+    const first = await (needsSmart(input) ? this.tiers.smart : this.tiers.fast).process(trimmed(input));
+    // Checked by code against what he says was asked (report.ts). Anything off, and Sonnet answers again with
+    // everything to read: a declined request, a call that didn't validate, fewer saves than things asked for,
+    // something he needed and wasn't given, or "I've added it" with nothing behind it.
+    const why = doubt(first, input);
+    if (!why) return honest(first);
+    input.stream?.onReset();
+    const second = await this.tiers.smart.process(input);
+    return { ...honest(second), usage: sum(first.usage, second.usage), check: { why, retried: true, left: doubt(second, input) } };
   }
 }
 

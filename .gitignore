@@ -28,3 +28,4 @@ supabase/.branches/
 # Personal data never goes in this public repo
 private/
 exports/
+server/models/

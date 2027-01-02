@@ -13,6 +13,8 @@ jobs:
     defaults:
       run:
         working-directory: server
+    env:
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

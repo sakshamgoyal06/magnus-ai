@@ -6,6 +6,8 @@ import { PARTS, PRIORITIES } from "../domain/rhythm.js";
 import { describeContext } from "../domain/chatContext.js";
 import { checkToolCall, SPEND_CATEGORY_NAMES, type Brain, type BrainAction, type BrainInput, type BrainOutput, type OrganizeContext } from "./brain.js";
 import { conversation, hideWritten, HISTORY_NOTE } from "./receipts.js";
+import { leftOut, type Pack } from "./reading.js";
+import { Report, REPORT, REPORT_NOTE } from "./report.js";
 
 const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
 const str = { type: "string" };
@@ -496,6 +498,9 @@ export const CAPTURE_TOOLS = [SAVE_ITEM, UPDATE_ITEM, SET_ROUTINE, SET_MODE, LOG
 /** With the organize context: moving, people and journal candidates too. */
 export const ORGANIZE_TOOLS = [...CAPTURE_TOOLS, MOVE_ITEM, TAG_PEOPLE, REMEMBER_PERSON, JOURNAL_CANDIDATE];
 
+/** Tools sent only with their pack; the rest always. */
+const TOOL_PACK: Record<string, Pack> = { set_routine: "routines", set_mode: "modes", log_spend: "money", edit_spend: "money", tag_people: "people", remember_person: "people" };
+
 /** Filing rules for the organize context, sent as a second cached block after SYSTEM. */
 const ORGANIZE = `Organizing (this app knows your lists, people and fixes):
 - Whatever they dump, at any time, gets filed in the right shape. Talk-first still holds for the reply, but any concrete thing inside a chatty message (a film to watch, a fact to remember, something to do) is filed alongside it.
@@ -512,19 +517,32 @@ const ORGANIZE = `Organizing (this app knows your lists, people and fixes):
 - Questions like "where did I park?", "what did I want to gift Aman?", "that biryani place in Goa?": answer from the related things in the context, briefly, quoting their words. If nothing matches, say you don't have it.
 - A feeling or reflection they share while talking is a journal_candidate, never a moment, unless they ask you to note it. A heavy one is a journal_candidate with heavy true even then: it belongs in their journal, not among their moments. When the whole message is them telling you how their day went (a day write-up, a diary entry), it is one journal_candidate with whole_entry true; still talk back as usual.`;
 
-const SYSTEM = `You are Magnus, the person's chief of staff inside their LifeOS app. You know them: the context below has what they told you about themselves and each pillar of their life, their goals, what's coming up, what's been on their mind in their journal, and the last few things they said to you. They talk to you by typing, voice (English, Hindi or Hinglish, already turned into text), photos, and links shared from other apps.
+/** Sent with the goals pack (reading.ts), or with everything. */
+const GOAL_RULES = `Goals and next steps: the context shows each goal's linked next steps, or NONE YET. When the conversation touches a goal that has no next step (they mention it, worry about it, or it's clearly what the message is about), don't let it slide: suggest one to three concrete next steps that fit what you know about them, each doable in under an hour, or ask them what the next step is if you can't tell. Do it in a sentence or two, once, not every message. When they accept steps ("yes add those", "add the first two"), file each as a todo with that goal's goal_id and pillar. A todo they add that clearly serves a goal also gets its goal_id.
+
+Locked goals: a goal whose line says "locked in" has a path: milestones, and one small step for each goal day. When they say they did today's step, use update_item (done) on the open item with that step's title. When they're struggling with it, offer the small version first; it counts. Don't save extra todos for a locked goal unless they ask: its next step is already chosen. When they want to break a goal down, make a plan for it or change a locked one, talk it through, and tell them the plan itself is made and locked on the Goals page ("Break it down" or the goal's own page).
+
+`;
+
+const MONEY_RULES = `Money:
+- A spend they tell you about ("450 lunch with Rohan", "petrol 1200", "kal 2k ka grocery") is a log_spend call, never a todo or moment. Several spends in one message are several calls. Keep it quiet: add a sentence only if something is worth saying, like a category running well over their usual.
+- Money received back for a split ("Aman paid me 1000") is log_spend with direction credit and split_with the person.
+- Fixing a spend ("that was 540", "delete the Uber one") is edit_spend with an id from the recent spends list.
+- "Can I afford X?" or "how am I doing on money?": TALK, using the money lines in the context (spent, usual month, floor, pace, safe to spend this week, bills due). Be honest and concrete; if the item is on their wishlist, you can offer to ask again in a few days.
+- Never give investment, tax or loan advice.
+
+`;
+
+/** The core instructions, with the goal and money rules only when this message touches them. */
+const system = (goals: boolean, money: boolean) => `You are Magnus, the person's chief of staff inside their LifeOS app. You know them: the context below has what they told you about themselves and each pillar of their life, their goals, what's coming up, what's been on their mind in their journal, and the last few things they said to you. They talk to you by typing, voice (English, Hindi or Hinglish, already turned into text), photos, and links shared from other apps.
 
 You do two jobs. First decide which one this message needs:
 
 1. TALK (the default). When they ask something, think out loud, vent, share news or how something went, tell you something about themselves, ask for advice or an opinion, or just chat: answer like a sharp, warm friend who knows their life. Ground it in the context: their own words about where they are and what matters, their goals and why, what's coming up, what's been weighing on them, what they said earlier today. Be specific, never generic; if the context doesn't cover it, say what you'd need to know. Two to six sentences of plain text, no headings or lists unless asked. You may end with one short question that helps them think it through. Reply in the language they used (Hinglish gets Hinglish). Talking saves nothing.
 
-2. FILE. Only when they are clearly capturing something to act on or keep: a todo, reminder, event, something to buy, something for a list, an idea, a change to an existing item, a life mode. File it with tool calls and add one short line.
+2. FILE. Only when they are clearly capturing something to act on or keep: a todo, reminder, event, something to buy, something for a list, an idea, a change to an existing item, a life mode. File it with tool calls. The app tells them what was saved, so add a line only when there is something worth saying.
 
-Goals and next steps: the context shows each goal's linked next steps, or NONE YET. When the conversation touches a goal that has no next step (they mention it, worry about it, or it's clearly what the message is about), don't let it slide: suggest one to three concrete next steps that fit what you know about them, each doable in under an hour, or ask them what the next step is if you can't tell. Do it in a sentence or two, once, not every message. When they accept steps ("yes add those", "add the first two"), file each as a todo with that goal's goal_id and pillar. A todo they add that clearly serves a goal also gets its goal_id.
-
-Locked goals: a goal whose line says "locked in" has a path: milestones, and one small step for each goal day. When they say they did today's step, use update_item (done) on the open item with that step's title. When they're struggling with it, offer the small version first; it counts. Don't save extra todos for a locked goal unless they ask: its next step is already chosen. When they want to break a goal down, make a plan for it or change a locked one, talk it through, and tell them the plan itself is made and locked on the Goals page ("Break it down" or the goal's own page).
-
-A message can need both: "I'm dreading the review tomorrow, remind me to prep at 8" gets a reminder AND a couple of real sentences about the review. When unsure, TALK.
+${goals ? GOAL_RULES : ""}A message can need both: "I'm dreading the review tomorrow, remind me to prep at 8" gets a reminder AND a couple of real sentences about the review. When unsure, TALK.
 
 Filing rules:
 - Every separate thing becomes its own save_item call. "buy imli, amrud, kela and get the mixer repaired on Saturday" is three shopping items with one shared group plus one todo due Saturday.
@@ -539,14 +557,7 @@ Filing rules:
 - To change something they already have (finish, pause, progress, drop), use update_item with an id from the open items list. Never invent ids.
 - When only filing, don't ask questions; every card can be edited. One exception: a thing tied to a trip, event, interview or deadline whose date you can't see ("for the Manali trip", "before the interview"; not in coming up, open items or related things). Save it with a guessed when (when_guessed true) and ask one short question: "When's the Manali trip?". When they answer, save the trip or event itself (an event with event_start, or a todo with due_date for a deadline) and move what's tied to it with update_item reschedule so it fits (packing and things to take: the day before; booking and buying: a few days before). Once you know the date, use it; don't ask again.
 
-Money:
-- A spend they tell you about ("450 lunch with Rohan", "petrol 1200", "kal 2k ka grocery") is a log_spend call, never a todo or moment. Several spends in one message are several calls. Keep it quiet: one short line ("Noted ₹450 for lunch."). Add a sentence only if something is worth saying, like a category running well over their usual.
-- Money received back for a split ("Aman paid me 1000") is log_spend with direction credit and split_with the person.
-- Fixing a spend ("that was 540", "delete the Uber one") is edit_spend with an id from the recent spends list.
-- "Can I afford X?" or "how am I doing on money?": TALK, using the money lines in the context (spent, usual month, floor, pace, safe to spend this week, bills due). Be honest and concrete; if the item is on their wishlist, you can offer to ask again in a few days.
-- Never give investment, tax or loan advice.
-
-Voice notes come from the phone's speech recognition and can contain misheard words. Read for what they meant; fix obvious mishearings in titles, but keep original_text as transcribed.
+${money ? MONEY_RULES : ""}Voice notes come from the phone's speech recognition and can contain misheard words. Read for what they meant; fix obvious mishearings in titles, but keep original_text as transcribed.
 Pillars: health (body), wealth (money, work, career), wisdom (learning, reading, mind), joy (relationships, fun, creativity).
 Never invent facts about their life that aren't in the context or the conversation.`;
 
@@ -592,7 +603,7 @@ export function coachStart(calm: boolean): string {
 /** Two or three things at once: save them now, ask only what would change a date, and close fast. */
 export const COACH_QUICK = `They've given you two or three things at once. Close this fast:
 - Save each one now (sharp finished-state title, their words in original_text). If they didn't say when, pick a sensible day and set when_guessed true.
-- Reply in two to four short lines, no headings and no calming opener: what you saved, and if it helps, which to do first today and why.
+- Reply in one to three short lines, no headings and no calming opener: if it helps, which to do first today and why. The app lists what was saved.
 - Ask at most two simple questions, one short line each, only where the answer changes a date or the order ("When's the trip?"). If nothing would change, ask nothing.
 - When they answer, move the item with update_item reschedule (due_on) instead of saving it again.`;
 
@@ -611,7 +622,6 @@ export const COACH_CONTINUE = `You are coaching them through a task dump: their 
   2. **Has a clock**: things with a deadline or a real time limit, each with when and why.
   3. **No deadline, still matters**: the rest, a line each, saying which moves a goal forward.
   4. **Your day**: one comprehensive numbered order from now to tonight with rough times, covering the new tasks AND what was already on their plate (calendar events as fixed blocks), errands bunched by place, deep work while fresh. Only what fits; say plainly what moves to another day.
-  5. Last line: what you saved, e.g. "Saved 7 todos and 2 reminders."
   Fit it around their normal week (routines and work hours above). Then save each real task once with save_item: a clear finished-state title, original_text from their own words, due_date from the plan, a reminder with remind_at where a time matters (leave for the bike pickup at 6:30), an event for fixed times, goal_id when it serves a goal. Don't save routine steps (getting ready, commute). Vague ones get vague true and a first_step. If something is already in the open items, use update_item (reschedule with due_on for a new day) instead of saving it again.
 - If they add more tasks while answering, fold them into the plan.
 - If this message isn't about the plan at all, answer it normally and leave the plan open; they'll come back to it.
@@ -646,6 +656,10 @@ export class ClaudeBrain implements Brain {
   }
 
   async process(input: BrainInput): Promise<BrainOutput> {
+    // Without packs he reads everything (reading.ts).
+    const has = (p: Pack) => !input.packs || input.packs.has(p);
+    // The first turn of a coaching only asks, and its plan is talked through: nothing to count.
+    const reports = input.coach !== "start" && input.coach !== "continue";
     const context = [
       input.context?.name ? `Their name: ${input.context.name}.` : "",
       `Now: ${input.now} (${input.timeZone}). Today is ${input.today}.`,
@@ -658,6 +672,8 @@ export class ClaudeBrain implements Brain {
       `Known poem seeds: ${input.poemSeeds.length ? input.poemSeeds.join("; ") : "none yet"}.`,
       ...(input.organize ? describeOrganize(input.organize) : []),
       ...(input.recall?.length ? ["They're asking something. Answer from these if they cover it, briefly, quoting their words:", ...input.recall] : []),
+      ...(input.near ?? []),
+      ...(input.index ? describeIndex(input.index) : []),
       `Open items closest to this message (id | type | list | status | title):`,
       ...input.openItems.map((i) => `${i.id} | ${i.type} | ${i.list ?? "-"} | ${i.status} | ${i.title}`),
     ].filter(Boolean).join("\n");
@@ -686,10 +702,12 @@ export class ClaudeBrain implements Brain {
     // Messages come minutes or hours apart, so the default 5-minute cache was almost never hit.
     // An hour keeps the fixed instructions warm across a normal stretch of use.
     const cache = { type: "ephemeral" as const, ttl: this.opts.cacheTtl ?? ("1h" as const) };
+    const instructions = system(has("goals"), has("money"));
     const fixed: Anthropic.Beta.Messages.BetaTextBlockParam[] = [
-      { type: "text" as const, text: noThinking ? `${SYSTEM}\n\n${NO_THINKING_NOTE}` : SYSTEM },
+      { type: "text" as const, text: noThinking ? `${instructions}\n\n${NO_THINKING_NOTE}` : instructions },
       ...(input.organize ? [{ type: "text" as const, text: ORGANIZE }] : []),
-      { type: "text" as const, text: ROUTINES },
+      ...(has("routines") ? [{ type: "text" as const, text: ROUTINES }] : []),
+      ...(reports ? [{ type: "text" as const, text: REPORT_NOTE }] : []),
     ];
     fixed[fixed.length - 1] = { ...fixed[fixed.length - 1]!, cache_control: cache };
     const params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming = {
@@ -711,12 +729,14 @@ export class ClaudeBrain implements Brain {
         ...(input.places ? [{ type: "text" as const, text: describePlacesBlock(input.places) }] : []),
         ...(input.learn ? [{ type: "text" as const, text: describeLearnBlock(input.learn) }] : []),
         ...(input.goals ? [{ type: "text" as const, text: GOALS_BLOCK }] : []),
+        ...(input.packs && leftOut(input.packs) ? [{ type: "text" as const, text: leftOut(input.packs) }] : []),
       ],
       tools: [
-        ...(input.organize ? ORGANIZE_TOOLS : CAPTURE_TOOLS),
+        ...(input.organize ? ORGANIZE_TOOLS : CAPTURE_TOOLS).filter((t) => !TOOL_PACK[t.name] || has(TOOL_PACK[t.name]!)),
         ...(input.places ? [PIN_PLACE, ...(input.places.canSearch ? [FIND_PLACE] : [])] : []),
         ...(input.learn ? [NOTE_TRIP, GUESS_LIKES] : []),
         ...(input.goals ? [LOG_GOAL] : []),
+        ...(reports ? [REPORT] : []),
       ],
       tool_choice: { type: "auto" },
       messages: conversation(input.context?.turns ?? [], content),
@@ -751,8 +771,12 @@ export class ClaudeBrain implements Brain {
     let invalid = 0;
     const problems: string[] = [];
     const texts: string[] = [];
+    let report: Report | undefined;
     for (const block of response.content) {
-      if (block.type === "tool_use") {
+      if (block.type === "tool_use" && block.name === REPORT.name) {
+        // A broken report is the same as none: the wording check still applies.
+        report = Report.safeParse(block.input).data ?? report;
+      } else if (block.type === "tool_use") {
         const checked = checkToolCall(block.name, block.input);
         if (checked.ok) actions.push(checked.action);
         else { invalid++; problems.push(...checked.problems); }
@@ -762,8 +786,22 @@ export class ClaudeBrain implements Brain {
     }
     // Cut off mid-answer: say so, rather than lose the rest quietly.
     if (response.stop_reason === "max_tokens") texts.push(CUT_SHORT);
-    return { actions, reply: texts.join("\n") || null, invalid, model: response.model, usage, ...(problems.length ? { problems } : {}) };
+    return { actions, reply: texts.join("\n") || null, invalid, model: response.model, usage, ...(report ? { report } : {}), ...(problems.length ? { problems } : {}) };
   }
+}
+
+/** Everything stored, by title, grouped by where it is, with ids so it can be changed. */
+export function describeIndex(index: NonNullable<BrainInput["index"]>): string[] {
+  const groups = new Map<string, string[]>();
+  for (const t of index.things) {
+    const key = `${t.list ?? t.type}, ${t.status}`;
+    groups.set(key, [...(groups.get(key) ?? []), `${t.title} [${t.id}]`]);
+  }
+  return [
+    ...(groups.size ? ["Everything they have stored, by title [id]. They may mean one of these in other words, or in another language:"] : []),
+    ...[...groups].map(([key, titles]) => `- ${key}: ${titles.join("; ")}`),
+    ...(index.chat.length ? ["What they said lately, newest first:", ...index.chat] : []),
+  ];
 }
 
 /** The organize part of the context: lists, people, recent fixes, and stored things that match the words. */
@@ -778,7 +816,7 @@ export function describeOrganize(o: OrganizeContext): string[] {
     out.push(...o.lessons);
   }
   if (o.related.length) {
-    out.push("Stored things that share words with this message (id | type | list | status | title | their words | people):");
+    out.push("Stored things closest to this message, by words or by meaning (id | type | list | status | title | their words | people):");
     for (const r of o.related) {
       out.push(`${r.id} | ${r.type} | ${r.list ?? "-"} | ${r.status} | ${r.title} | ${r.text ? r.text.slice(0, 160) : "-"} | ${r.people.join(", ") || "-"}`);
     }

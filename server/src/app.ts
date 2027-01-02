@@ -390,7 +390,7 @@ export function createApp(deps: AppDeps) {
     const audio = files.audio?.[0];
     const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
     const result = await processCapture(
-      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req), planner: plannerOn(req), goals: goalsOn(req), photos: { store: deps.photos ?? null, userId: me().id } },
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, embedder: deps.embedder ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req), planner: plannerOn(req), goals: goalsOn(req), photos: { store: deps.photos ?? null, userId: me().id } },
       {
         ...body, bedtime: !!body.bedtime,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
@@ -456,7 +456,7 @@ export function createApp(deps: AppDeps) {
     try {
       res.write(sse("start", {}));
       const result = await processCapture(
-        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req), planner: plannerOn(req), goals: goalsOn(req) },
+        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, embedder: deps.embedder ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req), planner: plannerOn(req), goals: goalsOn(req) },
         { ...body, audio: null, images: [] },
         {
           signal: stop.signal,

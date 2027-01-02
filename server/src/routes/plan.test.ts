@@ -15,6 +15,7 @@ let clock: Date;
 let heard: PlanSayInput | null;
 let answer: Awaited<ReturnType<PlanSayer["read"]>>["out"];
 let brainCalls: number;
+let warmed: number;
 async function call(method: string, path: string, json?: unknown, headers: Record<string, string> = {}) {
   const res = await fetch(base + path, { method, headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", ...headers }, body: json === undefined ? undefined : JSON.stringify(json) });
   return { status: res.status, body: await res.json() as any };
@@ -24,10 +25,11 @@ const ist = (day: string, t: string) => new Date(`${day}T${t}:00+05:30`).toISOSt
 beforeEach(async () => {
   db = await createTestDb();
   clock = new Date(ist(TODAY, "08:00"));
-  heard = null; answer = null; brainCalls = 0;
+  heard = null; answer = null; brainCalls = 0; warmed = 0;
   const app = createApp({
     db: db.root, brain: { async process() { brainCalls++; return { invalid: 0, reply: null, actions: [] }; } } as never,
     planSayer: { async read(i) { heard = i; return { out: answer, model: "claude-haiku-4-5", usage: { input: 1, output: 1 } }; } },
+    embedder: { async embed(texts) { return texts.map(() => new Float32Array([1])); }, warm() { warmed++; } },
     journaler: { async structure() { return { structured: null, invalid: true }; } }, transcriber: null, ownerToken: TOKEN,
     timeZone: "Asia/Kolkata", now: () => clock,
   });
@@ -204,4 +206,11 @@ it("“plan my day” in chat answers with the plan, only in an app that can sho
   expect(asksForPlan("Can you plan tomorrow?")).toBe("tomorrow");
   expect(asksForPlan("plan my day for tomorrow")).toBe("tomorrow");
   for (const t of ["Talk me through my day", "plan my day around the dentist at 5", "plan the trip", "sort", null]) expect(asksForPlan(t)).toBeNull();
+});
+
+it("both ways into chat can find things by meaning", async () => {
+  await call("POST", "/v1/captures", { clientId: "mean-0001", kind: "text", text: "what did I say about the garden" });
+  expect(warmed).toBe(1);
+  await (await fetch(`${base}/v1/captures/stream`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ clientId: "mean-0002", kind: "text", text: "and about the terrace" }) })).text();
+  expect(warmed).toBe(2);
 });

@@ -21,7 +21,8 @@ import { Icon, Tile, type IconName } from "./Icon";
 import { itemIcon } from "./ItemRow";
 import { PhotoStrip } from "./ItemPhotos";
 import { LearnCardBody } from "./LearnCard";
-import { Muted, Pill, Row } from "./ui";
+import { openPlan } from "./DayPlan";
+import { Mono, Muted, Pill, Row } from "./ui";
 import { PlaceCardBody, placeHeadline } from "./PlaceCards";
 
 const TYPE_LABEL: Record<string, string> = KIND_LABEL;
@@ -50,6 +51,7 @@ export function headline(c: Card): string {
     case "routine": return { created: c.routine.kind === "block" ? "Blocked in your week" : "In your week", updated: "Routine changed", stopped: "Routine stopped" }[c.action];
     case "spend": return SPEND_HEADLINE[c.outcome];
     case "goal": return c.finished ? "Finished, and counted" : c.ticked ? "Logged, and today's step is done" : "Logged for your goal";
+    case "plan": return `Your plan for ${c.label}`;
     case "learn": return "Tell me a bit more";
     case "place": case "place_pin": case "place_choices": return placeHeadline(c);
   }
@@ -138,6 +140,13 @@ export function ActionCard({ card, onUndo, undone, captureId, onCard }: {
               {!undone && card.reached.length ? <Muted>Milestone reached: {card.reached.join(", ")}</Muted> : !undone && card.milestone ? <Muted>Next stop: {card.milestone}</Muted> : null}
             </>
           ) : null}
+          {card.kind === "plan" ? (
+            <>
+              <Text style={{ fontFamily: font.bodySemi, fontSize: 17, lineHeight: 23, color: t.ink }}>{card.headline}</Text>
+              {card.rows.map((r) => <Row key={`${r.from}${r.title}`} gap={10}><Mono style={{ width: 46 }}>{r.from}</Mono><Muted color={t.ink} numberOfLines={1} style={{ flex: 1 }}>{r.title}</Muted></Row>)}
+              {card.more ? <Muted>and {card.more} more</Muted> : null}
+            </>
+          ) : null}
           {card.kind === "learn" ? <Muted>Only if you like. It helps me plan.</Muted> : null}
           {card.kind === "person" ? (
             <>
@@ -172,13 +181,14 @@ export function ActionCard({ card, onUndo, undone, captureId, onCard }: {
               <Link label="Different" disabled={busy} onPress={() => void spendAnswer(() => spendsApi.separate(card.spend.id))} />
             </>
           ) : null}
+          {card.kind === "plan" && card.day >= ymd(new Date()) ? <Link icon="calendar-dots" label={card.locked ? "Open the plan" : "Open and lock it in"} onPress={() => openPlan(card.day)} /> : null}
           {card.kind === "routine" ? <Link icon="pencil-simple" label="Edit" onPress={() => router.push("/routines")} /> : null}
           {card.kind === "goal" ? <Link icon="pencil-simple" label="Edit" onPress={() => (card.piece && card.finished ? router.push(`/item/${card.piece.id}`) : router.push({ pathname: "/path/[id]", params: { id: card.goalId } }))} /> : null}
           {card.kind === "mode" ? <Link icon="pencil-simple" label="Edit" onPress={() => router.push("/modes")} /> : null}
           {card.kind === "journal" ? <Link label="Open journal" onPress={() => router.push("/journal")} /> : null}
           {item?.type === "moment" ? <Link label="See moments" onPress={() => router.push("/moments")} /> : null}
           {card.kind === "duplicate" && !card.people ? <Link label="Keep only the old one" onPress={() => void keepOriginal()} disabled={busy} /> : null}
-          {onUndo ? <Link icon="arrow-counter-clockwise" label={busy ? "Undoing…" : "Undo"} onPress={() => void undoOne()} disabled={busy} /> : null}
+          {onUndo && card.kind !== "plan" ? <Link icon="arrow-counter-clockwise" label={busy ? "Undoing…" : "Undo"} onPress={() => void undoOne()} disabled={busy} /> : null}
           {canCalendar ? <Link icon="calendar-dots" label={onCalendar ? "Take off Google Calendar" : "Add to Google Calendar"} onPress={() => void toggleCalendar()} disabled={busy} /> : null}
         </Row>
       ) : null}
@@ -191,6 +201,7 @@ function cardIcon(c: Card, item: Item | null): IconName {
   if (item) return itemIcon(item);
   if (c.kind === "spend") return CATEGORY_META[c.spend.category]?.icon ?? "tag";
   if (c.kind === "goal") return "target";
+  if (c.kind === "plan") return "calendar-dots";
   if (c.kind === "learn") return "chat-circle";
   if (c.kind === "mode") return MODE_ICON[c.mode.kind] ?? "cloud-rain";
   if (c.kind === "journal") return "notebook";

@@ -4,6 +4,7 @@ import { currentSeason } from "./goals.js";
 import { doneAs, syncPathOfItem } from "./path.js";
 import { activeMode, MODE_RULES, modeDays } from "./modes.js";
 import { changeStatus, createItem, getItem, softDelete, updateItem } from "./items.js";
+import { planLine } from "./planner.js";
 import {
   checkToday, checkWeek, cleanDays, dayLoad, daysOf, DEFAULT_DAY, describeDays, findTime, guessMinutes, guessPart, partOf, pickDays, placeTime, repeatFor, span, toMin, WEEK, WORKDAYS,
   type DayLoad, type DayTimes, type Part, type Patch, type PlanRoutine, type Priority, type TodayCheck, type WeekCheck,
@@ -42,7 +43,7 @@ export type RoutinePatch = Partial<Omit<RoutineInput, "source" | "captureId" | "
 interface Ctx { tz: string; now: Date }
 
 const cols = `id, title, kind, pillar, part, at, time, days, minutes, priority, remind, link, goal_id, item_id, needs_when, status, created_at, updated_at`;
-const WORK_ID = "work-hours";
+export const WORK_ID = "work-hours";
 
 export async function dayTimes(db: Db): Promise<DayTimes> {
   const day = (await currentSeason(db))?.day as Partial<DayTimes> | undefined;
@@ -405,7 +406,7 @@ export interface Rhythm {
   check: WeekCheck;
 }
 
-async function planned(db: Db, ctx: Ctx) {
+export async function planned(db: Db, ctx: Ctx) {
   const [day, routines] = await Promise.all([dayTimes(db), listRoutines(db)]);
   const today = localDate(ctx.now, ctx.tz);
   const [past, pausedItems, mode] = await Promise.all([
@@ -453,7 +454,7 @@ export async function applySuggestions(db: Db, ids: string[], ctx: Ctx): Promise
   return { applied, before: [...before.values()] };
 }
 
-export interface CalEvent { title: string; start: string; end?: string | null; allDay?: boolean | null }
+export interface CalEvent { title: string; start: string; end?: string | null; allDay?: boolean | null; location?: string | null }
 
 /** Today for real: routines not yet done, LifeOS and phone events still ahead, and to-dos due. */
 export interface TodayRhythm extends TodayCheck {
@@ -499,25 +500,32 @@ export async function todayRhythm(db: Db, ctx: Ctx, calendar: CalEvent[] = []): 
 
 /** Let the softest things go today: routines are skipped, to-dos move to the roomiest of the next six days. */
 export async function letSlip(db: Db, things: { kind: "routine" | "item"; id: string }[], ctx: Ctx): Promise<{ movedTo: string | null }> {
-  const { plan, day } = await planned(db, ctx);
-  const today = localDate(ctx.now, ctx.tz);
-  const due = await db.query<{ d: string; n: number }>(
-    `select due_date::text as d, count(*)::int as n from items where deleted_at is null and status in ('active','doing') and not someday
-       and due_date > $1::date and due_date <= $1::date + 6 group by 1`, [today],
-  );
-  const load = new Map(due.map((x) => [x.d, x.n]));
+  const pick = await roomiestDay(db, localDate(ctx.now, ctx.tz), ctx);
   let movedTo: string | null = null;
   for (const t of things) {
     if (t.kind === "routine") { await markRoutine(db, t.id, "skipped", ctx); continue; }
-    const item = await getItem(db, t.id);
-    if (!item) continue;
-    const room = (d: string) => dayLoad(plan, weekdayOf(d), day).left - (load.get(d) ?? 0) * 35;
-    const best = [1, 2, 3, 4, 5, 6].map((i) => addDays(today, i)).reduce((a, b) => (room(b) > room(a) + 30 ? b : a));
-    load.set(best, (load.get(best) ?? 0) + 1);
+    if (!(await getItem(db, t.id))) continue;
+    const best = pick();
     await updateItem(db, t.id, { dueDate: best });
     movedTo = movedTo && movedTo !== best ? "different days" : best;
   }
   return { movedTo };
+}
+
+/** The roomiest of the six days after this one. Each call counts as one more thing on the day it gives. */
+export async function roomiestDay(db: Db, from: string, ctx: Ctx): Promise<() => string> {
+  const { plan, day } = await planned(db, ctx);
+  const due = await db.query<{ d: string; n: number }>(
+    `select due_date::text as d, count(*)::int as n from items where deleted_at is null and status in ('active','doing') and not someday
+       and due_date > $1::date and due_date <= $1::date + 6 group by 1`, [from],
+  );
+  const load = new Map(due.map((x) => [x.d, x.n]));
+  const room = (d: string) => dayLoad(plan, weekdayOf(d), day).left - (load.get(d) ?? 0) * 35;
+  return () => {
+    const best = [1, 2, 3, 4, 5, 6].map((i) => addDays(from, i)).reduce((a, b) => (room(b) > room(a) + 30 ? b : a));
+    load.set(best, (load.get(best) ?? 0) + 1);
+    return best;
+  };
 }
 
 /** The same for something that repeats: free on all of its days. */
@@ -554,13 +562,6 @@ export async function freeTimeOn(db: Db, day: string, a: { title: string; minute
   return fallback.getTime() > ctx.now.getTime() ? fallback : new Date(ctx.now.getTime() + 60 * 60_000);
 }
 
-/** For the morning brief: one line when the day holds more than fits. */
-export async function overfullLine(db: Db, day: string, tz: string): Promise<string | null> {
-  const start = (await dayTimes(db)).wake;
-  const t = await todayRhythm(db, { tz, now: zonedInstant(day, start, tz) });
-  return t.level === "over" ? `Over by ${span(Math.max(5, Math.round(-t.left / 5) * 5))}. Something can slip.` : null;
-}
-
 // ---------------------------------------------------------------- for Magnus
 
 /** Their normal week in a few lines, so Magnus can talk about it and see when it's too much. */
@@ -572,8 +573,7 @@ export async function describeRhythm(db: Db, ctx: Ctx, opts: { today?: CalEvent[
     return `- ${r.id === WORK_ID ? "" : `[${r.id}] `}${r.title}: ${describeDays(r.days)}, ${r.time}${r.kind === "block" ? ` for ${span(r.minutes)} (time taken)` : `, ${span(r.minutes)}, ${r.priority}`}` +
       `${r.id === WORK_ID ? " (a guess from setup; they haven't said their hours)" : ""}${r.needs_when ? " (no time chosen yet: ask when)" : ""}${paused.has(r.id) ? " (paused by their mode)" : ""}${h && h.planned >= 4 ? `, done ${h.done} of the last ${h.planned}` : ""}`;
   };
-  const t = opts.today ? await todayRhythm(db, ctx, opts.today) : null;
-  const today = t ? [`Today, counting events and to-dos: ${t.line}${t.slip.length ? ` Softest things to let go: ${t.slip.map((s) => s.title).join(", ")}.` : ""}`] : [];
+  const today = opts.today ? [await planLine(db, ctx, opts.today)] : [];
   if (!routines.length) return [`Their routines: none yet. Awake ${day.wake} to ${day.shutdown}.`, ...today].join("\n");
   return [
     `Their normal week (awake ${day.wake} to ${day.shutdown}):`,

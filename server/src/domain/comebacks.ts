@@ -3,7 +3,8 @@ import { syncPathOfItem, syncPaths } from "./path.js";
 import { changeStatus, getItem } from "./items.js";
 import { activeMode, heldSoon, MODE_RULES, type Mode } from "./modes.js";
 import { resolvePerson } from "./people.js";
-import { clearRoutineItem, logRoutineItem, overfullLine, tickDay } from "./routines.js";
+import { clearRoutineItem, logRoutineItem, tickDay } from "./routines.js";
+import { overfullLine } from "./planner.js";
 import { addDays, localDate } from "./time.js";
 import type { Item } from "./types.js";
 

@@ -67,6 +67,8 @@ export type Card =
       /** They didn't say when; Magnus picked the date. */
       whenGuessed?: boolean;
     }
+  /** "Plan my day": the day as it stands, opened in the planner. */
+  | { kind: "plan"; day: string; label: string; headline: string; line: string | null; level: "easy" | "full" | "over"; locked: boolean; rows: { from: string; title: string }[]; more: number }
   | { kind: "duplicate"; item: Item; existing: Item; people?: CardPerson[] }
   | { kind: "moved"; item: Item; from: { list: string | null; type: string }; newList?: { slug: string; name: string } | null }
   | { kind: "people"; item: Item; changes: CardPerson[] }

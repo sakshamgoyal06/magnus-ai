@@ -6,25 +6,26 @@ import type { BrainInput } from "./brain.js";
  * pack only when the words touch it. The words decide, so this costs nothing and takes no time. When it picks
  * wrong, Magnus says he needs more (report.ts) and the message goes to Sonnet with everything.
  */
-export const PACKS = ["money", "places", "trips", "routines", "goals", "life", "modes", "day"] as const;
+export const PACKS = ["money", "places", "trips", "routines", "goals", "life", "modes", "day", "people"] as const;
 export type Pack = (typeof PACKS)[number];
 
 /** What each pack is called when Magnus is told it was left out. */
 const SAID: Record<Pack, string> = {
   money: "money and spends", places: "saved places and map search", trips: "trips", routines: "their normal week and routines",
   goals: "goal plans and next steps", life: "journal, moments, health and what they told you about themselves",
-  modes: "life modes (sick, away, work crunch)", day: "the phone's calendar",
+  modes: "life modes (sick, away, work crunch)", day: "the phone's calendar and later plans", people: "saving who someone is and who has seen or wants what",
 };
 
 const WORDS: Record<Pack, RegExp> = {
   money: /₹|\b(rs|inr|rupees?|paid|pay|spen[dt]s?|cost|costs|price|afford|budget|money|bills?|salary|refund|split|owes?|upi|cash|kharch\w*|paise|paisa|expensive|cheap|emi|rent)\b|\b\d+(\.\d+)?\s?(k|l|lakh)\b/i,
   places: /\b(where|kahan|kidhar|near|nearest|nearby|paas|park|parked|parking|here|yahan|yahaan|address|map|directions?|locat\w+|restaurants?|cafe|clinic|hospital|dentist|doctor|service cent\w+|servic\w+|garage|showroom|salon|gym near|dinner at|lunch at|dukaan|dukan|stall|pin this|this place|spot)\b/i,
   trips: /\b(trips?|travel\w*|flights?|hotels?|vacations?|holidays?|visa|itinerary|pack|packing|luggage|airport|train|stay(ing)? (at|in|near)|go(ing)? to|off to|visit\w*|ghoomne|ja (rahe|raha|rahi))\b/i,
-  routines: /\b(routines?|habits?|every|daily|weekly|weekdays?|weekends?|roz|rozana|har|gym|workout|morning|evenings?|nights?|subah|shaam|raat|work hours|schedule|realistic|times a week|free time|busy)\b/i,
+  routines: /\b(routines?|habits?|every|daily|weekly|weekdays?|weekends?|roz|rozana|har|gym|workout|work hours|schedule|realistic|times a week|free time|busy)\b/i,
   goals: /\b(goals?|milestones?|targets?|progress|next steps?|plan|poems?|poetry|stor(y|ies)|wrote|written|pages?|chapters?|finished|done with|streak|lock(ed)?|north star|today's step|season)\b/i,
   life: /\b(feel\w*|felt|anxious|stress\w*|sad|happy|angry|tired|low|lonely|scared|worr\w+|upset|proud|grateful|dread\w*|journal|diary|moments?|mood|sleep|slept|health|weight|steps|exercise|today was|aaj ka din|i am|i'm|my life|my job|should i|what do you think|advice|suggest|recommend|help me|why|how am i|how do i|about me|know me|hi|hello|hey|thanks|thank you|woke)\b/i,
   modes: /\b(sick|unwell|ill|fever|bimar|crunch|away|vacation|holiday|off work|leave|i'm back|back home|feeling better|recovered|low|minimum|mvd|exhausted|burnt? out|trip|goa|cancel\w*)\b/i,
   day: /\b(today|tonight|tomorrow|kal|aaj|parso|this week|next week|calendar|meetings?|events?|free|busy|remaining|left|schedule|when|plan|day)\b/i,
+  people: /\b(she|he|her|his|him|they|we|us|our|wife|husband|biwi|pati|mom|mum|maa|mummy|dad|papa|brother|sister|bhai|behen|son|daughter|friend|colleague|boss|uncle|aunt|cousin|birthday|bday|anniversary|name is|called|likes?|loves?|hates?|prefers?|together)\b/i,
 };
 
 /** Small talk, a question or a thought: nothing in it to file. Then what he knows about them matters most. */
@@ -46,6 +47,7 @@ export function packsFor(input: BrainInput): Set<Pack> {
   const names = (lines: string[]) => lines.some((l) => wordsOf(l.split("|").slice(0, 2).join(" ")).some((w) => said.has(w)));
   if (input.learn && names(input.learn.trips)) out.add("trips");
   if (input.places && input.places.lines.some((l) => wordsOf(l.split("|")[1] ?? "").some((w) => said.has(w)))) out.add("places");
+  if (input.organize?.people.some((p) => [p.name, ...p.aliases].some((n) => n.length > 2 && text.toLowerCase().includes(n.toLowerCase())))) out.add("people");
   if (input.context?.goals.some((g) => wordsOf(g.title).some((w) => said.has(w)))) out.add("goals");
   return out;
 }
@@ -79,6 +81,7 @@ export function trimmed(input: BrainInput): BrainInput {
         journal: has("life") ? c.journal : [],
         threads: has("life") ? c.threads : [],
         moments: has("life") ? c.moments : [],
+        upcoming: has("day") || has("life") ? c.upcoming : c.upcoming.slice(0, 8),
         phone: has("day") ? c.phone : undefined,
         bringUps: c.bringUps?.filter((b) => text.includes(b.person.toLowerCase())),
       },

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Brain, BrainInput, BrainOutput } from "./brain.js";
 import { fastPath } from "./fastpath.js";
 import { RoutedBrain } from "./router.js";
-import { conversation, hideWritten, overclaims, readReply } from "./receipts.js";
+import { claimsSave, conversation, hideWritten, overclaims, readReply } from "./receipts.js";
 
 const base: BrainInput = {
   text: null, images: [], sharedUrl: null, sharedApp: null, now: "Thu 3 Dec 2026, 09:00", today: "2026-12-03",
@@ -97,6 +97,26 @@ describe("a reply that only says it filed something", () => {
     const r = await new RoutedBrain({ fast: fake("haiku", { reply: fakeReply, actions: [act("Dune"), act("What If?")] }).brain, smart: sonnet.brain }).process(at("these too"));
     expect(r.reply).toBe("I can read two covers.");
     expect(sonnet.calls).toHaveLength(0);
+  });
+});
+
+describe("a save claimed in ordinary words", () => {
+  it("is spotted, and offers and plain talk are not", () => {
+    for (const s of [
+      "I've already added those to your read list in the last step, so nothing new to file.", "Saved for next Saturday, 9 January.",
+      "Reminder set for 6:00 p.m. today.", "I\u2019ll add them to your read list.", "Got it. I'll remove the home lowers.",
+      "The puzzle book is Cain's Jawbone, now on your read list.", "Done, added.", "Read list mein add kar diya.",
+    ]) expect(claimsSave(s), s).toBe(true);
+    for (const s of [
+      "Tell me the titles and I'll add them once you do.", "Want me to add it?", "I'll save it if you like.", "Sounds like a good day.",
+      "You added that last week.", "Review kal 11 baje hai.", "I haven't added it again.", null,
+    ]) expect(claimsSave(s), String(s)).toBe(false);
+  });
+
+  it("goes to Sonnet when nothing backs it", async () => {
+    const sonnet = fake("sonnet", { reply: null, actions: [{ tool: "save_item", input: { title: "Dune" } } as unknown as BrainOutput["actions"][number]] });
+    const r = await new RoutedBrain({ fast: fake("haiku", { reply: "I've already added those." }).brain, smart: sonnet.brain }).process(at("these in my readlist"));
+    expect(r.actions).toHaveLength(1);
   });
 });
 

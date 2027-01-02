@@ -551,6 +551,9 @@ Pillars: health (body), wealth (money, work, career), wisdom (learning, reading,
 Never invent facts about their life that aren't in the context or the conversation.`;
 
 /** Said when the model answers without thinking first, so a tool call never ends up written out as text. */
+/** The answer ran out of room, so the last things may not be saved. */
+export const CUT_SHORT = "That was a lot at once, so I may have missed some. Check the cards and send me what's missing.";
+
 const NO_THINKING_NOTE =
   "When you use a tool, you may say a brief sentence first. If no tool can express what they asked for, say so instead of guessing. " +
   "Do not include internal or system XML tags in your response.";
@@ -691,7 +694,8 @@ export class ClaudeBrain implements Brain {
     fixed[fixed.length - 1] = { ...fixed[fixed.length - 1]!, cache_control: cache };
     const params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming = {
       model: this.opts.model,
-      max_tokens: 8000,
+      // A photo of a full shelf is one save per book; 8000 once cut that short.
+      max_tokens: 16000,
       ...(haiku ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
       output_config: { effort: this.opts.effort },
       ...(noThinking ? { thinking: noThinking } : {}),
@@ -756,6 +760,8 @@ export class ClaudeBrain implements Brain {
         texts.push(block.text.trim());
       }
     }
+    // Cut off mid-answer: say so, rather than lose the rest quietly.
+    if (response.stop_reason === "max_tokens") texts.push(CUT_SHORT);
     return { actions, reply: texts.join("\n") || null, invalid, model: response.model, usage, ...(problems.length ? { problems } : {}) };
   }
 }

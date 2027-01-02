@@ -317,6 +317,16 @@ describe("capture pipeline", () => {
     ]);
   });
 
+  it("says so when a reply claims a save and nothing changed", async () => {
+    const brain = new FakeBrain((i) => ({ reply: i.text === "add these to my shelf please" ? "I've added those." : "Sounds lovely.", invalid: 0, actions: [] }));
+    const r = await processCapture(deps(brain), { clientId: "n1", kind: "text", text: "add these to my shelf please" });
+    expect(r.reply).toMatch(/^I've added those\.\n\n\(Nothing was saved/);
+    const [row] = await db.query<{ flag: boolean }>(`select (result ->> 'falseClaim')::boolean as flag from captures where client_id = 'n1'`);
+    expect(row!.flag).toBe(true);
+    expect((await processCapture(deps(brain), { clientId: "n2", kind: "text", text: "walked by the lake today" })).reply).toBe("Sounds lovely.");
+    expect(brain.calls[1].context!.turns).toEqual([{ said: "add these to my shelf please", answered: "I've added those.", unsaved: true }]);
+  });
+
   it("remembers what was really saved, and that a written-out save wasn't one", async () => {
     await createItem(db, { type: "todo", title: "unrelated" });
     const ids = ["f1", "f2"];

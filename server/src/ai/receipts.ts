@@ -59,6 +59,27 @@ export function overclaims(claimed: string[], actions: { tool: string }[]): bool
     || claimed.length - spends > actions.filter((a) => !SPENDS.has(a.tool) && !NOT_SAVES.has(a.tool)).length;
 }
 
+const DID = "added|saved|set|filed|logged|noted|put|removed|moved|dropped|marked|updated|fixed|created|scheduled|deleted|pinned|changed";
+const DO = "add|save|set|file|log|note|put|remove|move|drop|mark|update|fix|create|schedule|delete|pin|change";
+const CLAIMS = [
+  new RegExp(`\\bI(?:['\u2019]ve| have) (?:(?:also|already|now|just) )*(?:${DID})\\b`, "i"),
+  new RegExp(`\\bI(?:['\u2019]ll| will) (?:(?:also|now|just) )*(?:${DO})\\b`, "i"),
+  new RegExp(`^\\W*(?:(?:done|okay|ok|got it)[,.!:]? )?(?:${DID}|adding|saving)\\b`, "i"),
+  /^\W*(?:reminder|alarm) (?:is )?set\b/i,
+  /\b(?:now|is|are) (?:on|in) your [\w -]*list\b/i,
+  /\b(?:add|save|set|note|update) kar (?:diya|di|diye|liya|dunga|deta)\b/i,
+];
+/** An offer or a condition ("I'll add it once you tell me") promises nothing yet. */
+const OFFER = /\?\s*$|\b(?:if|once|when|after|until|unless|want me to|should I|shall I|agar|jab)\b/i;
+
+/** The reply says, in ordinary words, that something was or is being saved or changed. */
+export function claimsSave(reply: string | null): boolean {
+  return (reply ?? "").split(/(?<=[.!?])\s+|\n+/).some((s) => !OFFER.test(s) && CLAIMS.some((c) => c.test(s)));
+}
+
+/** Added to a reply that claims a save when the message changed nothing. */
+export const NOTHING_SAVED = "(Nothing was saved or changed from this message. If you wanted it saved, please send it again.)";
+
 type Message = Anthropic.Beta.Messages.BetaMessageParam;
 
 /**

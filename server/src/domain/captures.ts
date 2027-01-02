@@ -1,3 +1,4 @@
+import { claimsSave, NOTHING_SAVED } from "../ai/receipts.js";
 import { recordUsage } from "./usage.js";
 import { bringUpWith, describeRepeat, localTime, setRepeat, zonedInstant } from "./comebacks.js";
 import { daysOf, guessMinutes, type Part } from "./rhythm.js";
@@ -754,6 +755,11 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
 
     if (!cards.length && !reply) reply = NO_ANSWER;
 
+    // The last word on "I've added it": checked against what this message really changed, whichever model wrote it.
+    // The first turn of a coaching saves nothing on purpose, and says what it will do later.
+    const falseClaim = !cards.length && !undo.length && !journalCandidates.length && coach !== "start" && claimsSave(reply);
+    if (falseClaim) reply = `${reply}\n\n${NOTHING_SAVED}`;
+
     // "Aman sent the deck" should bring back items paused until Aman replies.
     for (const c of cards) if (c.kind === "updated" && c.item.person) await resumeForPerson(tx, c.item.person);
 
@@ -765,6 +771,8 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
         // "asking" keeps the coaching open for the next message; saving the plan closes it.
         ...(coach === "start" || coach === "continue" ? { coach: cards.some((c) => c.kind !== "spend" && c.kind !== "learn") ? "done" : "asking" } : {}),
         ...(coach === "start" ? { coachStart: true } : {}),
+        // Kept so these can be counted: a reply that claimed a save that didn't happen.
+        ...(falseClaim ? { falseClaim: true } : {}),
         // Pointed out the open load: once a day is enough.
         ...(load?.nudge && cards.some((c) => c.kind !== "spend") ? { loadNudge: today } : {}),
       }), journalCandidates.length ? JSON.stringify(journalCandidates) : null],

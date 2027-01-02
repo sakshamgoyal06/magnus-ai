@@ -59,3 +59,5 @@ Only a tool call saves something. Magnus's history used to show his past saves a
 - What a turn saved comes from its cards and is told as an app note in the next user message, never in an assistant message.
 - A reply that writes out more saves than it made goes to Sonnet. If that fails too, the person is told it wasn't saved.
 - Any written-out save line is removed before the reply is stored.
+- "I've added it" in ordinary words, with no tool call behind it, also goes to Sonnet. Whatever the model, `captures.ts` has the last word: if the message changed nothing and the reply claims a save, the reply says nothing was saved and the capture keeps `result.falseClaim`.
+- An answer that runs out of room says some may be missing.

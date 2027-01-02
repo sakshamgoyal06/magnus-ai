@@ -1,5 +1,5 @@
 import type { Db } from "../db/db.js";
-import { readReply } from "../ai/receipts.js";
+import { claimsSave, NOTHING_SAVED, readReply } from "../ai/receipts.js";
 import { latestReview } from "./goalReview.js";
 import { openBringUps } from "./comebacks.js";
 import { describeProfile, listProfile, type ProfileNote } from "./profile.js";
@@ -107,10 +107,11 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
     const filed = (c.cards ?? []).map((k) =>
       k.item ? `${k.item.type} "${k.item.title}"` : k.spend ? `spend ${k.outcome ?? ""} ₹${k.spend.amount} ${k.spend.merchant ?? ""}`.trim() : null,
     ).filter((f): f is string => !!f);
-    const reply = readReply(c.reply);
+    // The app's own "nothing was saved" line is told as an app note too, never as his words.
+    const reply = readReply(c.reply?.replace(NOTHING_SAVED, "").trim() || null);
     return {
       said: said.slice(0, 1500), answered: (reply.text ?? "").slice(0, 1500),
-      ...(filed.length ? { saved: filed.slice(0, 30) } : reply.written && !c.cards?.length ? { unsaved: true } : {}),
+      ...(filed.length ? { saved: filed.slice(0, 30) } : !c.cards?.length && (reply.written || claimsSave(reply.text)) ? { unsaved: true } : {}),
     };
   });
 

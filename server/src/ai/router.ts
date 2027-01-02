@@ -1,6 +1,6 @@
 import type { Brain, BrainInput, BrainOutput } from "./brain.js";
 import { fastPath } from "./fastpath.js";
-import { overclaims, readReply } from "./receipts.js";
+import { claimsSave, overclaims, readReply } from "./receipts.js";
 
 /**
  * Cheapest tier that can do the job:
@@ -105,7 +105,9 @@ export class RoutedBrain implements Brain {
     // that failed validation (some of what was said would be lost).
     // Also escalate when it said nothing at all: every message deserves an answer. And when it wrote out
     // more saves than it made (receipts.ts): those things would be lost while the reply says they're in.
-    if (fast.refused || fast.invalid > 0 || (!fast.actions.length && !fast.reply) || overclaims(readReply(fast.reply).claimed, fast.actions)) {
+    if (fast.refused || fast.invalid > 0 || (!fast.actions.length && !fast.reply) || overclaims(readReply(fast.reply).claimed, fast.actions)
+      // "I've added those" in plain words, with nothing behind it.
+      || (!fast.actions.length && claimsSave(fast.reply))) {
       input.stream?.onReset();
       const smart = await this.tiers.smart.process(input);
       return { ...honest(smart), usage: sum(fast.usage, smart.usage) };

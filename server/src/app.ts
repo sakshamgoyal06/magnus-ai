@@ -51,6 +51,8 @@ import { removeAllPeoplePhotos } from "./domain/peoplePhotos.js";
 import { organizeRoutes } from "./routes/organize.js";
 import { boardRoutes } from "./routes/board.js";
 import { rhythmRoutes } from "./routes/rhythm.js";
+import { planRoutes } from "./routes/plan.js";
+import type { PlanSayer } from "./ai/planSay.js";
 import { comebackRoutes } from "./routes/comebacks.js";
 import { removeAllPictures } from "./domain/board.js";
 import type { PhotoStore } from "./domain/boardPhotos.js";
@@ -103,6 +105,8 @@ export interface AppDeps {
   /** Stock pictures for New Year goals. Default: Openverse. */
   stockPictures?: (queries: string[]) => Promise<import("./domain/stockPictures.js").StockPicture[]>;
   /** What now's why line, item tags and weekly summary (Haiku; Sonnet weekly). Null: code-only whys. */
+  /** Haiku reads what they say about a day's plan. Null: the plan still works by hand. */
+  planSayer?: PlanSayer | null;
   whatNow?: WhatNowWriter | null;
   /** Reads a shared link's title and caption (Share to LifeOS). Null: links are filed from the URL alone. */
   preview?: ((url: string) => Promise<LinkPreview>) | null;
@@ -195,6 +199,8 @@ export function createApp(deps: AppDeps) {
   const routineCardOn = (req: Request) => /\broutines\b/.test(req.get("x-lifeos-features") ?? "");
   /** Newer apps send x-lifeos-features: learn and show the card that asks for a bit more; older ones get no trips or questions. */
   const learnOn = (req: Request) => /\blearn\b/.test(req.get("x-lifeos-features") ?? "");
+  /** Newer apps send x-lifeos-features: plan and have the day planner; for older ones "plan my day" stays a talk with Magnus. */
+  const plannerOn = (req: Request) => /\bplan\b/.test(req.get("x-lifeos-features") ?? "");
   /** Newer apps send x-lifeos-features: goals and show what a message logged for a goal; for older ones chat logs nothing for goals. */
   const goalsOn = (req: Request) => /\bgoals\b/.test(req.get("x-lifeos-features") ?? "");
   /** Apps with maps send x-lifeos-features: places and show pin and "Is it this one?" cards; older ones get neither. */
@@ -381,7 +387,7 @@ export function createApp(deps: AppDeps) {
     const audio = files.audio?.[0];
     const images = (files.images ?? []).filter((f) => /^image\/(jpeg|png|webp)$/.test(f.mimetype));
     const result = await processCapture(
-      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req), goals: goalsOn(req), photos: { store: deps.photos ?? null, userId: me().id } },
+      { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), preview: deps.preview ?? null, tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req), planner: plannerOn(req), goals: goalsOn(req), photos: { store: deps.photos ?? null, userId: me().id } },
       {
         ...body, bedtime: !!body.bedtime,
         audio: audio ? { data: audio.buffer, mimeType: audio.mimetype } : null,
@@ -447,7 +453,7 @@ export function createApp(deps: AppDeps) {
     try {
       res.write(sse("start", {}));
       const result = await processCapture(
-        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req), goals: goalsOn(req) },
+        { db, brain: deps.brain, transcriber: deps.transcriber, timeZone: tz(), now: deps.now, organize: organizeOn(req), tidier: deps.tidier ?? null, journaler: deps.journaler, journalCard: journalCardOn(req), counts: countsOn(req), routineCard: routineCardOn(req), places: capturePlaces(req), learn: learnOn(req), planner: plannerOn(req), goals: goalsOn(req) },
         { ...body, audio: null, images: [] },
         {
           signal: stop.signal,
@@ -1016,6 +1022,7 @@ export function createApp(deps: AppDeps) {
   learnRoutes(r, h, { db, photos: deps.photos ?? null, userId: () => me().id, today, tz });
   comebackRoutes(r, h, { db, today, tz, now });
   rhythmRoutes(r, h, { db, tz, now });
+  planRoutes(r, h, { db, tz, now, sayer: deps.planSayer ?? null, limit: () => limit("captures") });
   placeRoutes(r, h, { db, finder: deps.maps ?? null, today, tz, now, limit: mapLimit });
   weekBookRoutes(r, h, { db, photos: deps.photos ?? null, tz, now });
   closeRoutes(r, h, {

@@ -76,7 +76,7 @@ heading cuts are wide, the text cuts are not.
 - **One section, one `Panel`.** Its name sits inside its edge, with an icon in its colour. Rows go inside; never a
   Card in a Panel, and never a heading floating between two cards.
 - **A section stays the same size however much is in it.** `Few` shows the first few and folds the rest behind "Show 8
-  more". `Segments` shows one view at a time (Today, Coming up, Waiting on) with a count on each.
+  more". `Segments` shows one view at a time (Today, Tomorrow, Week) with a count on each.
 - **Open things where they are.** A category in Money shows its spends under it; an older journal day opens in the list.
 - **Nothing twice.** A focus step without a time is in Focus, not in the day as well.
 - **One date per thing.** Due and Remind me were two sets of choices, and setting only one didn't show (Saksham, 30 Dec
@@ -84,7 +84,8 @@ heading cuts are wide, the text cuts are not.
   the reminder together (`app/src/lib/when.ts`, `rescheduled` on the server).
 - **No sentence that repeats the title.** A line under a title says something you don't know yet, or isn't there.
 
-The order on Today is: needs you, your day (with What now?, Pomodoro and Route), focus, journal, then On my mind,
+The order on Today is: your day (plan it, see if it fits, follow it; What now?, Pomodoro and Route), close the day in the
+evening, needs you, focus, journal, then On my mind,
 Routines and Modes. Preferences, usage, data and the version live on Account (`account.tsx`), away from the You menu.
 
 ## Parts

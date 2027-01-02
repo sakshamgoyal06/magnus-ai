@@ -1,3 +1,4 @@
+import { ringFromPlan } from "./domain/planner.js";
 import { createHash } from "node:crypto";
 import type { Journaler } from "./ai/journal.js";
 import { scopedDb, type Db } from "./db/db.js";
@@ -85,7 +86,11 @@ export async function runUserJobs(root: Db, u: { id: string; time_zone: string; 
   }
 
   // Repeats from late last night that nobody ticked move on to their next time.
-  if (hour >= ROLL_OVER_HOUR && hour < COMEBACK_SWEEP_HOUR && (await claim("comeback_rollover"))) await rollOver(db, today, tz);
+  if (hour >= ROLL_OVER_HOUR && hour < COMEBACK_SWEEP_HOUR && (await claim("comeback_rollover"))) {
+    await rollOver(db, today, tz);
+    // A day they locked in last night: its routines ring when the plan says.
+    await ringFromPlan(db, today, { tz, now });
+  }
 
   // Comebacks: late evening, repeats that went by move on, untapped pings count as missed, and
   // tomorrow's pings and brief are planned (the phone picks them up on its next sync).

@@ -8,6 +8,7 @@ import type { Brain, BrainAction, BrainInput, BrainStream, LogGoal, SaveItem, Se
 import type { Transcriber } from "../ai/transcribe.js";
 import { shouldTidy, type VoiceTidier } from "../ai/tidy.js";
 import type { Db } from "../db/db.js";
+import { asksForPlan, planCard, planView, type PlanCard } from "./planner.js";
 import { countAsks, isTaskDump, talksRoutine, wantsCoaching } from "../ai/router.js";
 import { changeStatus, createItem, findDuplicate, getItem, logProgress, softDelete, updateItem } from "./items.js";
 import { activeMode, describeMode, endMode, MODE_RULES, ModeError, nextMode, restoreMode, startMode, type Mode } from "./modes.js";
@@ -19,7 +20,7 @@ import { chatContext } from "./chatContext.js";
 import { askEverything, describeRecall, looksLikeQuestion, type AskResult } from "./ask.js";
 import { moneyContext } from "./money.js";
 import { editSpend, getSpend, logSpend, restoreSpend, setSpendDeleted, type Spend } from "./spends.js";
-import { describeNow, localDate } from "./time.js";
+import { addDays, describeNow, localDate } from "./time.js";
 import { LIST_PILLAR, LISTS, type Item, type ListName, type Pillar } from "./types.js";
 import { applyPeople, GUESS_BELOW, moveItem, organizeContext, placeOnList, rememberPerson, restorePlacement, SORT_BELOW, type PeopleChange } from "./organize.js";
 import { archiveList, findList } from "./lists.js";
@@ -97,6 +98,8 @@ export type Card =
   | { kind: "place_pin"; name: string; note: string | null; itemId: string | null }
   /** What else the message told Magnus (a trip, someone new) and the few things he'd like to know. Newer apps only. */
   | LearnCard
+  /** "Plan my day": the day on the clock, opened in the planner. Newer apps only. */
+  | PlanCard
   /** What a message logged for a locked goal, and where that leaves it. Newer apps only. */
   | GoalCard
   /** Map matches to pick from ("Is it this one?"). Nothing is saved until they tap one. */
@@ -181,6 +184,8 @@ export interface CaptureDeps {
   places?: { finder: PlaceFinder | null; allowSearch?: () => Promise<boolean> } | null;
   /** The app shows the "tell me more" card (it sends x-lifeos-features: learn). Older apps get neither trips nor questions. */
   learn?: boolean;
+  /** The app has the day planner (it sends x-lifeos-features: plan): "plan my day" answers with the plan. */
+  planner?: boolean;
   /** The app shows goal cards (it sends x-lifeos-features: goals). For older ones chat logs nothing for goals. */
   goals?: boolean;
   /** Where photos sent with a moment are kept. Null: photos are only read, not kept. */
@@ -262,6 +267,20 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       );
       return { captureId: capture.id, status: "processed", transcript, reply, cards };
     }
+  }
+
+  // "Plan my day" and nothing else: the plan is the answer, worked out in code.
+  const planFor = deps.planner && !input.images?.length && !input.sharedUrl && !input.bedtime ? asksForPlan(words) : null;
+  if (planFor) {
+    const calendar = planFor === "today" && input.calendar?.length ? input.calendar : input.calendarAhead?.events ?? input.calendar ?? [];
+    const view = await planView(db, planFor === "today" ? today : addDays(today, 1), { tz: deps.timeZone, now }, calendar);
+    const cards: Card[] = [planCard(view)];
+    const planReply = [`${view.headline}.`, view.line, view.locked ? null : "Open it to change anything, then lock it in."].filter(Boolean).join(" ");
+    await db.query(
+      `update captures set status = 'processed', reply = $2, result = $3::jsonb, error = null where id = $1`,
+      [capture.id, planReply, JSON.stringify({ cards, undo: [], model: "code", usage: null, ...(heard ? { heard } : {}) })],
+    );
+    return { captureId: capture.id, status: "processed", transcript, reply: planReply, cards };
   }
 
   // Everything Magnus reads before answering, fetched together: these reads are independent, and on

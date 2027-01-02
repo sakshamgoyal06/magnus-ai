@@ -193,7 +193,7 @@ describe("overseeing the week", () => {
     const out = await letSlip(db, [{ kind: "routine", id: read.id }, { kind: "item", id: taxes.id }], ctx);
     expect(out.movedTo).toBe("2026-12-26"); // Saturday, no work
     expect((await todayRhythm(db, ctx)).routines.find((x) => x.id === read.id)!.state).toBe("skipped");
-    expect((await buildBrief(db, "2026-12-24", TZ)).lines.some((l) => l.startsWith("Over by"))).toBe(true);
+    expect((await buildBrief(db, "2026-12-24", TZ)).lines.some((l) => /too much|fit\b/.test(l))).toBe(true);
   });
 
   it("day times change in place", async () => {

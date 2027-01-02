@@ -20,7 +20,7 @@ import { closeDay, closedDay, dayApi, emptyHead, keepDayPhotos, keepMoment, NO_M
 import { closingDay, reviewLine } from "../lib/evening";
 import { useCached } from "../lib/hooks";
 import { moodIcon, type Recall } from "../lib/journal";
-import { hhmm } from "../lib/logic";
+import { addDaysYmd, hhmm, ymd } from "../lib/logic";
 import { CATEGORY_META, clock, rupees } from "../lib/spends";
 import { font, Night, tabular, useTheme } from "../lib/theme";
 
@@ -298,10 +298,11 @@ function ReviewStep({ closed, dumpId, tomorrow, onMore }: { closed: Closing | nu
       {closed?.entryId && closed.counted?.length ? <Card><CountedCard entryId={closed.entryId} counted={closed.counted} /></Card> : null}
       {dumpId ? <><OffYourMind clientId={dumpId} /><JournalCandidates /></> : null}
       {closed?.recall ? <RecallCard r={closed.recall} /> : null}
-      {tomorrow.length ? (
+      {closed ? (
         <Card>
-          <H2>Tomorrow starts with</H2>
+          <H2>{tomorrow.length ? "Tomorrow starts with" : "Tomorrow is open"}</H2>
           {tomorrow.map((i) => <Row key={`${i.at}${i.title}`} gap={12} style={{ minHeight: 30 }}><Mono style={{ width: 52 }}>{i.at ? hhmm(new Date(i.at)) : ""}</Mono><Body style={{ flex: 1 }} numberOfLines={1}>{i.title}</Body></Row>)}
+          <Button small kind="secondary" icon="calendar-dots" title="Plan tomorrow" style={{ alignSelf: "flex-start" }} onPress={() => router.replace({ pathname: "/plan", params: { day: addDaysYmd(ymd(new Date(Date.now() - 4 * 3_600_000)), 1) } })} />
         </Card>
       ) : null}
       <EveningNudgeCard />

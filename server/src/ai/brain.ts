@@ -4,6 +4,8 @@ import { ITEM_TYPES, MODE_KINDS, PAUSE_REASONS, PILLARS } from "../domain/types.
 import { PERSON_ROLES } from "../domain/people.js";
 import { REPEAT_EVERY, WEEKDAYS } from "../domain/comebacks.js";
 import { PARTS, PRIORITIES } from "../domain/rhythm.js";
+import type { Pack } from "./reading.js";
+import type { Doubt, Report } from "./report.js";
 
 /**
  * What Magnus can do with one capture. Claude returns these as tool calls; they are validated
@@ -321,6 +323,8 @@ export interface BrainInput {
   learn?: { trips: string[] } | null;
   /** The app can show what a message logged for a goal, and they have a locked goal. */
   goals?: boolean;
+  /** Set when this is a trimmed reading (reading.ts): what it includes beyond the core. Left out: everything. */
+  packs?: ReadonlySet<Pack>;
 }
 
 export interface OrganizeContext {
@@ -357,6 +361,10 @@ export interface BrainOutput {
   usage?: { input: number; output: number; cacheRead: number; cacheWrite?: number };
   /** Why tool calls failed validation: tool, field and kind of problem, never the person's words. */
   problems?: string[];
+  /** What he says he did, for the app to check (report.ts). */
+  report?: Report;
+  /** The first answer didn't pass the check: why, whether a second one was asked for, and what is still wrong. */
+  check?: { why: Doubt; retried: boolean; left: Doubt | null };
 }
 
 /** The seam the capture pipeline depends on: Claude in production, a fake in tests. */

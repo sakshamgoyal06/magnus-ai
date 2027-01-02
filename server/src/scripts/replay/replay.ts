@@ -25,17 +25,20 @@ const usd = (model: string | undefined, u: NonNullable<BrainOutput["usage"]>) =>
   const [i, o, r] = /haiku/.test(model ?? "") ? [0.1, 0.5, 0.01] : [2, 10, 0.2];
   return (u.input * i! + u.output * o! + u.cacheRead * r! + (u.cacheWrite ?? 0) * i! * 1.25) / 1e6;
 };
-let spent = 0;
-let reads: number[] = [];
+let spent = 0, held = 0;
 const WORST = { haiku: 0.013, sonnet: 0.24 };
 class Full extends Error {}
 const meter = (b: Brain, kind: "haiku" | "sonnet"): Brain => ({
   async process(input) {
-    if (spent + WORST[kind] > maxUsd) throw new Full();
-    const out = await b.process(input);
-    spent += out.usage ? usd(out.model, out.usage) : WORST[kind];
-    if (out.usage) reads.push(out.usage.input + out.usage.cacheRead + (out.usage.cacheWrite ?? 0));
-    return out;
+    // Arms run side by side, so each call in flight keeps its worst price aside.
+    if (spent + held + WORST[kind] > maxUsd) throw new Full();
+    held += WORST[kind];
+    let cost = WORST[kind];
+    try {
+      const out = await b.process(input);
+      if (out.usage) cost = usd(out.model, out.usage);
+      return out;
+    } finally { held -= WORST[kind]; spent += cost; }
   },
 });
 
@@ -113,13 +116,12 @@ const arm: Record<string, { brain: Brain; trim?: boolean; caught: (o: BrainOutpu
 
 const sum: Record<string, { n: number; exact: number; wanted: number; right: number; lost: number; silent: number; falseAlarm: number; noise: number; noReport: number; says: number; read: number; ms: number; usd: number; err: number }> = {};
 try {
-  for (let r = 0; r < runs; r++) for (const a of arms) for (const m of msgs) {
+  await Promise.all(arms.map(async (a) => { for (let r = 0; r < runs; r++) for (const m of msgs) {
     const t = (sum[a] ??= { n: 0, exact: 0, wanted: 0, right: 0, lost: 0, silent: 0, falseAlarm: 0, noise: 0, noReport: 0, says: 0, read: 0, ms: 0, usd: 0, err: 0 });
-    const full = input(m), before = spent, at = Date.now();
-    reads = [];
+    const full = input(m), at = Date.now();
     let out: BrainOutput;
     try { out = await arm[a]!.brain.process(arm[a]!.trim ? trimmed(full) : full); }
-    catch (e) { if (e instanceof Full) throw e; t.err++; spent += WORST.haiku; console.log(`${a} | ${m.name} | error ${(e as { status?: number }).status ?? (e as Error).name}`); continue; }
+    catch (e) { if (e instanceof Full) throw e; t.err++; console.log(`${a} | ${m.name} | error ${(e as { status?: number }).status ?? (e as Error).name}`); continue; }
     const did = out.actions.map(actionKind);
     const s = score(m.expect, did), wanted = m.expect.filter((e) => e.kind !== "talk").length;
     const lost = Math.max(0, wanted - did.filter((d) => !["journal", "find_place", "hint"].includes(d.kind)).length);
@@ -130,9 +132,10 @@ try {
     if (!lost && why) t.falseAlarm++;
     if (!out.report) t.noReport++;
     if (claimsSave(out.reply)) t.says++;
-    t.read += reads[0] ?? 0; t.ms += Date.now() - at; t.usd += spent - before;
-    console.log(`${a} | ${m.name} | ${s.exact ? "ok" : "MISS"} | want ${m.expect.map((x) => x.kind).join(",")} | did ${did.map((x) => x.kind).join(",") || "-"} | report ${out.report ? `${out.report.outcome} ${out.report.things}` : "-"} | check ${why ?? "-"}${out.check ? ` (first: ${out.check.why})` : ""} | says saved ${claimsSave(out.reply)} | read ${reads.join("+")} | out ${out.usage?.output} | ${Date.now() - at} ms`);
-  }
+    const read = out.usage ? out.usage.input + out.usage.cacheRead + (out.usage.cacheWrite ?? 0) : 0;
+    t.read += read; t.ms += Date.now() - at; t.usd += out.usage ? usd(out.model, out.usage) : 0;
+    console.log(`${a} | ${m.name} | ${s.exact ? "ok" : "MISS"} | want ${m.expect.map((x) => x.kind).join(",")} | did ${did.map((x) => x.kind).join(",") || "-"} | report ${out.report ? `${out.report.outcome} ${out.report.things}` : "-"} | check ${why ?? "-"}${out.check ? ` (first: ${out.check.why})` : ""} | says saved ${claimsSave(out.reply)} | read ${read} | problems ${(out.problems ?? []).join("; ") || "-"} | out ${out.usage?.output} | ${Date.now() - at} ms`);
+  } }));
 } catch (e) { if (!(e instanceof Full)) throw e; console.log(`Stopped at the $${maxUsd} limit.`); }
 for (const [a, t] of Object.entries(sum)) {
   console.log(`== ${a}: ${t.n} answers, all right ${t.exact}, things ${t.right}/${t.wanted}, lost ${t.lost}, lost unnoticed in ${t.silent}, false alarms ${t.falseAlarm}, extra ${t.noise}, no report ${t.noReport}, words say saved ${t.says}, read ${Math.round(t.read / Math.max(1, t.n))}, ${Math.round(t.ms / Math.max(1, t.n))} ms, $${t.usd.toFixed(4)}, errors ${t.err}`);

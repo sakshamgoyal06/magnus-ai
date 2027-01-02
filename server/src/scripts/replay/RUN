@@ -1,1 +1,1 @@
---max-usd 0.05 --runs 1 --arms today,trim --only 0,4,6
+--max-usd 0.45 --runs 2 --arms today,today-think,full,trim,trim-think

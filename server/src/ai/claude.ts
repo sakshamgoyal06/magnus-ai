@@ -5,6 +5,7 @@ import { REPEAT_EVERY, WEEKDAYS } from "../domain/comebacks.js";
 import { PARTS, PRIORITIES } from "../domain/rhythm.js";
 import { describeContext } from "../domain/chatContext.js";
 import { checkToolCall, SPEND_CATEGORY_NAMES, type Brain, type BrainAction, type BrainInput, type BrainOutput, type OrganizeContext } from "./brain.js";
+import { conversation, HISTORY_NOTE } from "./receipts.js";
 
 const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
 const str = { type: "string" };
@@ -648,6 +649,7 @@ export class ClaudeBrain implements Brain {
       input.activeMode ? `Life mode: ${input.activeMode}` : "No life mode is on.",
       input.mood ? `From their journal, today feels ${input.mood}. Match your tone to that.` : "",
       input.context ? describeContext(input.context) : "",
+      input.context?.turns.length ? HISTORY_NOTE : "",
       input.rhythm ?? "",
       input.money ?? "",
       `Known poem seeds: ${input.poemSeeds.length ? input.poemSeeds.join("; ") : "none yet"}.`,
@@ -713,14 +715,7 @@ export class ClaudeBrain implements Brain {
         ...(input.goals ? [LOG_GOAL] : []),
       ],
       tool_choice: { type: "auto" },
-      messages: [
-        // Earlier turns as a real conversation, so a follow-up ("and what about Friday?") makes sense.
-        ...(input.context?.turns ?? []).flatMap((t) => [
-          { role: "user" as const, content: t.said },
-          { role: "assistant" as const, content: t.answered },
-        ]),
-        { role: "user" as const, content },
-      ],
+      messages: conversation(input.context?.turns ?? [], content),
     };
     // Streaming when the app asked for it: the person sees words as they're written, and stop works.
     let response: Anthropic.Beta.Messages.BetaMessage;

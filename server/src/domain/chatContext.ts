@@ -1,4 +1,5 @@
 import type { Db } from "../db/db.js";
+import { readReply } from "../ai/receipts.js";
 import { latestReview } from "./goalReview.js";
 import { openBringUps } from "./comebacks.js";
 import { describeProfile, listProfile, type ProfileNote } from "./profile.js";
@@ -14,8 +15,12 @@ import { addDays, localDate } from "./time.js";
 export interface ChatTurn {
   /** What the person said (typed, spoken or shared). */
   said: string;
-  /** What Magnus answered, plus a short note of anything it filed. */
+  /** What Magnus answered, in his words only. Empty when the answer was just the cards. */
   answered: string;
+  /** What the message really saved, from its cards. */
+  saved?: string[];
+  /** The reply said it filed something, but nothing was saved. */
+  unsaved?: boolean;
 }
 
 export interface ChatContext {
@@ -101,9 +106,12 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
     const said = [c.text, c.transcript, c.shared_url].filter(Boolean).join("\n") || "(a photo)";
     const filed = (c.cards ?? []).map((k) =>
       k.item ? `${k.item.type} "${k.item.title}"` : k.spend ? `spend ${k.outcome ?? ""} ₹${k.spend.amount} ${k.spend.merchant ?? ""}`.trim() : null,
-    ).filter(Boolean);
-    const answered = [c.reply, filed.length ? `[filed: ${filed.join(", ")}]` : null].filter(Boolean).join("\n") || "[noted]";
-    return { said: said.slice(0, 1500), answered: answered.slice(0, 1500) };
+    ).filter((f): f is string => !!f);
+    const reply = readReply(c.reply);
+    return {
+      said: said.slice(0, 1500), answered: (reply.text ?? "").slice(0, 1500),
+      ...(filed.length ? { saved: filed.slice(0, 30) } : reply.written && !c.cards?.length ? { unsaved: true } : {}),
+    };
   });
 
   const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: opts.timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });

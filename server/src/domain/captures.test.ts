@@ -317,6 +317,21 @@ describe("capture pipeline", () => {
     ]);
   });
 
+  it("remembers what was really saved, and that a written-out save wasn't one", async () => {
+    await createItem(db, { type: "todo", title: "unrelated" });
+    const ids = ["f1", "f2"];
+    for (const id of ids) await db.query(`insert into captures (client_id, kind, text, status, reply, result) values ($1, 'text', $1, 'processed', $2, $3::jsonb)`, [
+      id, 'On it.\n\n[filed: list_item "Dune" to read]',
+      JSON.stringify({ cards: id === "f1" ? [] : [{ kind: "saved", item: { type: "list_item", title: "Dune" } }] }),
+    ]);
+    const brain = new FakeBrain(() => ({ reply: "ok", invalid: 0, actions: [] }));
+    await processCapture(deps(brain), { clientId: "f3", kind: "text", text: "thanks a lot for that" });
+    expect(brain.calls[0].context!.turns).toEqual(expect.arrayContaining([
+      { said: "f1", answered: "On it.", unsaved: true },
+      { said: "f2", answered: "On it.", saved: ['list_item "Dune"'] },
+    ]));
+  });
+
   it("grounds Magnus in what the person said about themselves and each pillar", async () => {
     const { saveProfile } = await import("./profile.js");
     await saveProfile(db, [

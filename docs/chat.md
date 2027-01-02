@@ -51,3 +51,11 @@ Each message carries the phone's calendar for today and the next 14 days (`calen
 - `through` is the last day read in full. Magnus is told he can't see past it, so a cut-off day never looks free.
 - No calendar access, none chosen, or a slow read sends nothing, which is different from an empty calendar.
 - `calendar` (today only) stays as it was: the day plan for a task dump uses it.
+
+## Saves are never told in Magnus's own words
+
+Only a tool call saves something. Magnus's history used to show his past saves as `[filed: list_item "…"]` inside his own replies, and he began writing that line instead of calling the tool, so the reply claimed a save that never happened. Now (`server/src/ai/receipts.ts`):
+
+- What a turn saved comes from its cards and is told as an app note in the next user message, never in an assistant message.
+- A reply that writes out more saves than it made goes to Sonnet. If that fails too, the person is told it wasn't saved.
+- Any written-out save line is removed before the reply is stored.

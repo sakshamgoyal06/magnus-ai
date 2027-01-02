@@ -48,3 +48,18 @@ describe("spend tools", () => {
     expect(parseToolCall("edit_spend", { spend_id: "x", delete: true })).toMatchObject({ tool: "edit_spend", input: { delete: true, amount: null } });
   });
 });
+
+describe("a save written as text", () => {
+  const extras = { alternatives: '[{"type":"list_item","list":"watch"}]', when_guessed: "true", people: '[{"name":"Nina","role":"with"}]' };
+  it("is unwrapped instead of thrown away", async () => {
+    const { checkToolCall } = await import("./brain.js");
+    const r = checkToolCall("save_item", { type: "list_item", title: "Emma", list: "read", ...extras });
+    expect(r).toMatchObject({ ok: true, action: { input: { alternatives: [{ type: "list_item", list: "watch" }], when_guessed: true, people: [{ name: "Nina", role: "with" }] } } });
+  });
+  it("loses a broken extra, never the thing; a broken date still fails", async () => {
+    const { checkToolCall } = await import("./brain.js");
+    expect(checkToolCall("save_item", { type: "todo", title: "Call", fit: { minutes: -5 }, confidence: 9 })).toMatchObject({ ok: true, action: { input: { title: "Call", fit: null, confidence: null } } });
+    expect(checkToolCall("save_item", { type: "todo", title: "Call", fit: { minutes: 20, energy: "medium-high", tags: ["home"] } })).toMatchObject({ ok: true, action: { input: { fit: { minutes: 20, energy: null, tags: ["home"] } } } });
+    expect(checkToolCall("save_item", { type: "todo", title: "Call", due_date: "soon" }).ok).toBe(false);
+  });
+});

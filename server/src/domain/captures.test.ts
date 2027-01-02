@@ -317,6 +317,48 @@ describe("capture pipeline", () => {
     ]);
   });
 
+  it("says so when a reply claims a save and nothing changed", async () => {
+    const brain = new FakeBrain((i) => ({ reply: i.text === "add these to my shelf please" ? "I've added those." : "Sounds lovely.", invalid: 0, actions: [] }));
+    const r = await processCapture(deps(brain), { clientId: "n1", kind: "text", text: "add these to my shelf please" });
+    expect(r.reply).toMatch(/^I've added those\.\n\n\(Nothing was saved/);
+    const [row] = await db.query<{ flag: boolean }>(`select (result ->> 'falseClaim')::boolean as flag from captures where client_id = 'n1'`);
+    expect(row!.flag).toBe(true);
+    expect((await processCapture(deps(brain), { clientId: "n2", kind: "text", text: "walked by the lake today" })).reply).toBe("Sounds lovely.");
+    expect(brain.calls[1].context!.turns).toEqual([{ said: "add these to my shelf please", answered: "I've added those.", unsaved: true }]);
+  });
+
+  it("lets only the app say what was saved, and says when something is missing", async () => {
+    const book = (title: string) => ({ tool: "save_item" as const, input: { ...blank, type: "list_item" as const, list: "read", title } });
+    const brain = new FakeBrain((i) => i.text === "first two books please"
+      ? { reply: "I've added all three to Read. Start with Emma, it's short.", invalid: 0, actions: [book("Emma"), book("Kim")], report: { outcome: "saved", things: 2 } }
+      : i.text === "now three more books" ? { reply: "I've added them.", invalid: 0, actions: [book("Walden")], report: { outcome: "saved", things: 3 }, check: { why: "short", retried: true, left: "short" } }
+      : { reply: "Great shelf.", invalid: 0, actions: [], report: { outcome: "saved", things: 2 }, check: { why: "short", retried: true, left: "short" } });
+    expect((await processCapture(deps(brain), { clientId: "a1", kind: "text", text: "first two books please" })).reply)
+      .toBe("Start with Emma, it's short.\n\nAdded 2 things to Read.");
+    expect((await processCapture(deps(brain), { clientId: "a2", kind: "text", text: "now three more books" })).reply)
+      .toBe("I counted 3 things there and saved 1. Check the cards and send me what's missing.");
+    expect((await processCapture(deps(brain), { clientId: "a3", kind: "text", text: "and the last shelf" })).reply).toMatch(/^Great shelf\.\n\n\(Nothing was saved/);
+    // The app's words never come back as his own.
+    expect(brain.calls[2].context!.turns.map((t) => t.answered)).toEqual(["Start with Emma, it's short.", ""]);
+    const [row] = await db.query<{ left: string }>(`select result -> 'check' ->> 'left' as left from captures where client_id = 'a3'`);
+    expect(row!.left).toBe("short");
+  });
+
+  it("remembers what was really saved, and that a written-out save wasn't one", async () => {
+    await createItem(db, { type: "todo", title: "unrelated" });
+    const ids = ["f1", "f2"];
+    for (const id of ids) await db.query(`insert into captures (client_id, kind, text, status, reply, result) values ($1, 'text', $1, 'processed', $2, $3::jsonb)`, [
+      id, 'On it.\n\n[filed: list_item "Dune" to read]',
+      JSON.stringify({ cards: id === "f1" ? [] : [{ kind: "saved", item: { type: "list_item", title: "Dune" } }] }),
+    ]);
+    const brain = new FakeBrain(() => ({ reply: "ok", invalid: 0, actions: [] }));
+    await processCapture(deps(brain), { clientId: "f3", kind: "text", text: "thanks a lot for that" });
+    expect(brain.calls[0].context!.turns).toEqual(expect.arrayContaining([
+      { said: "f1", answered: "On it.", unsaved: true },
+      { said: "f2", answered: "On it.", saved: ['list_item "Dune"'] },
+    ]));
+  });
+
   it("grounds Magnus in what the person said about themselves and each pillar", async () => {
     const { saveProfile } = await import("./profile.js");
     await saveProfile(db, [

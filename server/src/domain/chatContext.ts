@@ -1,4 +1,5 @@
 import type { Db } from "../db/db.js";
+import { claimsSave, NOTHING_SAVED, readReply } from "../ai/receipts.js";
 import { latestReview } from "./goalReview.js";
 import { openBringUps } from "./comebacks.js";
 import { describeProfile, listProfile, type ProfileNote } from "./profile.js";
@@ -14,8 +15,12 @@ import { addDays, localDate } from "./time.js";
 export interface ChatTurn {
   /** What the person said (typed, spoken or shared). */
   said: string;
-  /** What Magnus answered, plus a short note of anything it filed. */
+  /** What Magnus answered, in his words only. Empty when the answer was just the cards. */
   answered: string;
+  /** What the message really saved, from its cards. */
+  saved?: string[];
+  /** The reply said it filed something, but nothing was saved. */
+  unsaved?: boolean;
 }
 
 export interface ChatContext {
@@ -53,8 +58,8 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
   // Every read here is independent, so they go out together: on the server they share one
   // connection and are pipelined, which costs one round trip to the database instead of a dozen.
   const [caps, journal, moments, threads, rows, goalRows, last, seasons, mes, bringUpRows, profile] = await Promise.all([
-  db.query<{ text: string | null; transcript: string | null; shared_url: string | null; reply: string | null; cards: { kind: string; item?: { type: string; title: string }; spend?: { amount: number; merchant: string | null }; outcome?: string }[] | null }>(
-    `select text, transcript, shared_url, reply, result -> 'cards' as cards from captures
+  db.query<{ text: string | null; transcript: string | null; shared_url: string | null; reply: string | null; app_said?: string | null; cards: { kind: string; item?: { type: string; title: string }; spend?: { amount: number; merchant: string | null }; outcome?: string }[] | null }>(
+    `select text, transcript, shared_url, reply, result -> 'cards' as cards, result ->> 'appSaid' as app_said from captures
      where status = 'processed' and undone_at is null and captured_at > now() - ($1 || ' hours')::interval
        and ($2::uuid is null or id <> $2::uuid)
      order by captured_at desc limit $3`,
@@ -101,9 +106,13 @@ export async function chatContext(db: Db, opts: { today: string; timeZone: strin
     const said = [c.text, c.transcript, c.shared_url].filter(Boolean).join("\n") || "(a photo)";
     const filed = (c.cards ?? []).map((k) =>
       k.item ? `${k.item.type} "${k.item.title}"` : k.spend ? `spend ${k.outcome ?? ""} ₹${k.spend.amount} ${k.spend.merchant ?? ""}`.trim() : null,
-    ).filter(Boolean);
-    const answered = [c.reply, filed.length ? `[filed: ${filed.join(", ")}]` : null].filter(Boolean).join("\n") || "[noted]";
-    return { said: said.slice(0, 1500), answered: answered.slice(0, 1500) };
+    ).filter((f): f is string => !!f);
+    // The app's own "nothing was saved" line is told as an app note too, never as his words.
+    const reply = readReply(c.reply?.replace(NOTHING_SAVED, "").replace(c.app_said ?? "", "").trim() || null);
+    return {
+      said: said.slice(0, 1500), answered: (reply.text ?? "").slice(0, 1500),
+      ...(filed.length ? { saved: filed.slice(0, 30) } : !c.cards?.length && (reply.written || claimsSave(reply.text)) ? { unsaved: true } : {}),
+    };
   });
 
   const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: opts.timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });

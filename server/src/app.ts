@@ -6,6 +6,7 @@ import type { Brain } from "./ai/brain.js";
 import type { Journaler } from "./ai/journal.js";
 import type { Transcriber } from "./ai/transcribe.js";
 import type { VoiceTidier } from "./ai/tidy.js";
+import type { Embedder } from "./ai/embed.js";
 import { asUser, scopedDb, type Db } from "./db/db.js";
 import { SyncJobs } from "./domain/spendSync.js";
 import {
@@ -84,6 +85,8 @@ export interface AppDeps {
   transcriber: Transcriber | null;
   /** Haiku tidies voice notes before filing (misheard Hinglish, names, punctuation). Null: filed as heard. */
   tidier?: VoiceTidier | null;
+  /** Finds stored things by meaning. Null: by their words only. */
+  embedder?: Embedder | null;
   /** The pre-accounts token; it signs in as the owner until Saksham switches to Google sign-in. */
   ownerToken?: string | null;
   /** Google sign-in with this email claims the owner account (all the data from before accounts). */

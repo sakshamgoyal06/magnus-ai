@@ -93,7 +93,7 @@ describe("API", () => {
     expect(events.filter((e) => e.event === "text").map((e) => e.data.d).join("")).toBe("Added to watch.");
     const done = events.at(-1)!;
     expect(done.event).toBe("done");
-    expect(done.data.reply).toBe("Added to watch.");
+    expect(done.data.reply).toBe("Added to Watch.");
     expect(done.data.cards[0].item.title).toBe("Past Lives");
 
     const fb = await call(`/v1/captures/${done.data.captureId}/feedback`, { method: "POST", json: { rating: "up" } });

@@ -1,5 +1,8 @@
 import type { Brain, BrainInput, BrainOutput } from "./brain.js";
 import { fastPath } from "./fastpath.js";
+import { trimmed } from "./reading.js";
+import { overclaims, readReply } from "./receipts.js";
+import { doubt } from "./report.js";
 
 /**
  * Cheapest tier that can do the job:
@@ -97,19 +100,32 @@ export class RoutedBrain implements Brain {
     const coded = fastPath(input);
     if (coded) return coded;
 
-    if (needsSmart(input)) return this.tiers.smart.process(input);
-
-    const fast = await this.tiers.fast.process(input);
-    // Escalate only when the cheap answer can't be trusted: a declined request, or tool calls
-    // that failed validation (some of what was said would be lost).
-    // Also escalate when it said nothing at all: every message deserves an answer.
-    if (fast.refused || fast.invalid > 0 || (!fast.actions.length && !fast.reply)) {
-      input.stream?.onReset();
-      const smart = await this.tiers.smart.process(input);
-      return { ...smart, usage: sum(fast.usage, smart.usage) };
+    // Talking a dump through and emptying the mind at night need the whole picture, and are never tried twice.
+    if (input.coach === "start" || input.coach === "continue" || input.coach === "bed" || needsSmart(input) === "dump") {
+      // The index is for finding one thing; a dump already gets what is on their plate.
+      const out = await this.tiers.smart.process({ ...input, index: null });
+      const why = input.coach === "start" || input.coach === "continue" ? null : doubt(out, input);
+      return { ...honest(out), ...(why ? { check: { why, retried: false, left: why } } : {}) };
     }
-    return fast;
+
+    const first = await (needsSmart(input) ? this.tiers.smart : this.tiers.fast).process(trimmed(input));
+    // Checked by code against what he says was asked (report.ts). Anything off, and Sonnet answers again with
+    // everything to read: a declined request, a call that didn't validate, fewer saves than things asked for,
+    // something he needed and wasn't given, or "I've added it" with nothing behind it.
+    const why = doubt(first, input);
+    if (!why) return honest(first);
+    input.stream?.onReset();
+    const second = await this.tiers.smart.process(input);
+    return { ...honest(second), usage: sum(first.usage, second.usage), check: { why, retried: true, left: doubt(second, input) } };
   }
+}
+
+/** A written-out save line never reaches the person. If it claimed more than was saved, say so plainly. */
+function honest(out: BrainOutput): BrainOutput {
+  const { text, written, claimed } = readReply(out.reply);
+  if (!written) return out;
+  if (!overclaims(claimed, out.actions)) return { ...out, reply: text };
+  return { ...out, reply: out.actions.length ? "I only saved part of that: what's on the cards. Please send the rest again." : "I didn't manage to save that. Please send it again." };
 }
 
 function sum(a?: BrainOutput["usage"], b?: BrainOutput["usage"]) {

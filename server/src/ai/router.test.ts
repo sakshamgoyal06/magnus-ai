@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Brain, BrainInput, BrainOutput } from "./brain.js";
 import { fastPath } from "./fastpath.js";
 import { RoutedBrain } from "./router.js";
+import { claimsSave, conversation, hideWritten, overclaims, readReply } from "./receipts.js";
 
 const base: BrainInput = {
   text: null, images: [], sharedUrl: null, sharedApp: null, now: "Thu 3 Dec 2026, 09:00", today: "2026-12-03",
@@ -69,6 +70,104 @@ describe("router", () => {
     expect((await new RoutedBrain({ fast: refused.brain, smart: smart.brain }).process(at("x"))).model).toBe("claude-sonnet-5-5");
     const silent = fake("claude-haiku-5-5", { reply: null });
     expect((await new RoutedBrain({ fast: silent.brain, smart: smart.brain }).process(at("kya karun yaar"))).model).toBe("claude-sonnet-5-5");
+  });
+});
+
+describe("a reply that only says it filed something", () => {
+  const act = (title: string) => ({ tool: "save_item", input: { title } }) as unknown as BrainOutput["actions"][number];
+  const fakeReply = 'I can read two covers.\n\n[filed: list_item "Dune [1965]", list_item "What If?"]';
+
+  it("goes to Sonnet, which saves for real", async () => {
+    const haiku = fake("haiku", { reply: fakeReply });
+    const sonnet = fake("sonnet", { reply: null, actions: [act("Dune"), act("What If?")] });
+    let resets = 0;
+    const r = await new RoutedBrain({ fast: haiku.brain, smart: sonnet.brain }).process(at("these too", { stream: { onText() {}, onReset() { resets++; } } }));
+    expect(r.actions).toHaveLength(2);
+    expect(r.reply).toBeNull();
+    expect(resets).toBe(1);
+  });
+
+  it("never claims a save that didn't happen, even if Sonnet does it too", async () => {
+    const r = await new RoutedBrain({ fast: fake("haiku", { reply: fakeReply }).brain, smart: fake("sonnet", { reply: fakeReply }).brain }).process(at("these too"));
+    expect(r.reply).toBe("I didn't manage to save that. Please send it again.");
+  });
+
+  it("drops the written line and keeps the rest when the saves are real", async () => {
+    const sonnet = fake("sonnet");
+    const r = await new RoutedBrain({ fast: fake("haiku", { reply: fakeReply, actions: [act("Dune"), act("What If?")] }).brain, smart: sonnet.brain }).process(at("these too"));
+    expect(r.reply).toBe("I can read two covers.");
+    expect(sonnet.calls).toHaveLength(0);
+  });
+});
+
+describe("a save claimed in ordinary words", () => {
+  it("is spotted, and offers and plain talk are not", () => {
+    for (const s of [
+      "I've already added those to your read list in the last step, so nothing new to file.", "Saved for next Saturday, 9 January.",
+      "Reminder set for 6:00 p.m. today.", "I\u2019ll add them to your read list.", "Got it. I'll remove the home lowers.",
+      "The puzzle book is Cain's Jawbone, now on your read list.", "Done, added.", "I've logged your lunch from when you told me earlier.", "Read list mein add kar diya.",
+    ]) expect(claimsSave(s), s).toBe(true);
+    for (const s of [
+      "Tell me the titles and I'll add them once you do.", "Want me to add it?", "I'll save it if you like.", "Sounds like a good day.",
+      "You added that last week.", "Review kal 11 baje hai.", "I haven't added it again.", "Milk and eggs are on your list.",
+      "Put the rice in a pot with two cups of water.", "Set aside an hour for it.", null,
+    ]) expect(claimsSave(s), String(s)).toBe(false);
+  });
+
+  it("goes to Sonnet when nothing backs it", async () => {
+    const sonnet = fake("sonnet", { reply: null, actions: [{ tool: "save_item", input: { title: "Dune" } } as unknown as BrainOutput["actions"][number]] });
+    const r = await new RoutedBrain({ fast: fake("haiku", { reply: "I've already added those." }).brain, smart: sonnet.brain }).process(at("these in my readlist"));
+    expect(r.actions).toHaveLength(1);
+  });
+});
+
+describe("reading a written-out save line", () => {
+  it("keeps what follows a line with no closing bracket", () => {
+    expect(readReply("Done!\n[filed: Dune\nWant The Hobbit too?").text).toBe("Done!\n\nWant The Hobbit too?");
+  });
+
+  it("stops at the end of its line, even with a bracket further down", () => {
+    expect(readReply("[filed: Dune\nSee [this](https://x.in)").text).toBe("See [this](https://x.in)");
+  });
+
+  it("counts a title with its own quotes and commas once", () => {
+    expect(readReply('[filed: list_item "The "Big, Bad" Wolf", todo "Call Aman"]').claimed).toHaveLength(2);
+  });
+
+  it("never shows the line while the reply streams, whatever the pieces", () => {
+    const reply = 'Two [covers] here.\n\n[filed: list_item "Dune [1965]", list_item "What If?"]\nWant [more]? [f';
+    for (const size of [1, 3, 7, 200]) {
+      let seen = "";
+      const s = hideWritten((d) => { seen += d; });
+      for (let i = 0; i < reply.length; i += size) s.text(reply.slice(i, i + size));
+      s.end();
+      expect(seen).toBe("Two [covers] here.\n\n\nWant [more]? [f");
+    }
+  });
+
+  it("counts things with or without quotes, and not the link", () => {
+    expect(readReply("[filed: Dune, The Hobbit]").claimed).toHaveLength(2);
+    expect(readReply('[filed: list_item "Me, Myself, I" to read, url https://x.in/a]').claimed).toHaveLength(1);
+  });
+
+  it("doesn't let another kind of action stand in for the save", () => {
+    const { claimed } = readReply('[filed: list_item "Dune"]');
+    expect(overclaims(claimed, [{ tool: "log_spend" }])).toBe(true);
+    expect(overclaims(claimed, [{ tool: "find_place" }])).toBe(true);
+    expect(overclaims(claimed, [{ tool: "save_item" }])).toBe(false);
+  });
+});
+
+describe("earlier turns", () => {
+  it("never show a save as something Magnus wrote", () => {
+    const msgs = conversation([
+      { said: "add Dune", answered: "", saved: ['list_item "Dune"'] },
+      { said: "(a photo)", answered: "I'll add them.", unsaved: true },
+    ], [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "x" } }, { type: "text", text: "these too" }]);
+    expect(msgs.map((m) => m.role)).toEqual(["user", "user", "assistant", "user"]);
+    expect(msgs[1]!.content).toBe('(App note: your tool calls for the message before this one saved list_item "Dune".)\n\n(a photo)');
+    expect(msgs[2]!.content).toBe("I'll add them.");
+    expect(msgs[3]!.content).toMatchObject([{ type: "image" }, { text: expect.stringContaining("nothing was saved") }, { text: "these too" }]);
   });
 });
 

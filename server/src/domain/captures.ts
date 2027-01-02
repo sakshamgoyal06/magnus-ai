@@ -1,10 +1,13 @@
+import { claimsSave, NOTHING_SAVED, someMissing, withoutClaims } from "../ai/receipts.js";
+import { didThings } from "../ai/report.js";
+import { confirmation } from "./confirm.js";
 import { recordUsage } from "./usage.js";
 import { bringUpWith, describeRepeat, localTime, setRepeat, zonedInstant } from "./comebacks.js";
 import { daysOf, guessMinutes, type Part } from "./rhythm.js";
 import { finishResult, logGoal, removeLog } from "./goalResults.js";
 import { PathError, pathView, resultsReady, syncPaths, tickPath, type PathView } from "./path.js";
 import { createRoutine, describeRhythm, freeRepeatTime, freeTimeOn, listRoutines, matchRoutine, overNote, removeRoutine, restoreRoutine, rhythm, stopRoutine, updateRoutine, type Routine } from "./routines.js";
-import type { Brain, BrainAction, BrainInput, BrainStream, LogGoal, SaveItem, SetRoutine } from "../ai/brain.js";
+import type { Brain, BrainAction, BrainInput, BrainOutput, BrainStream, LogGoal, SaveItem, SetRoutine } from "../ai/brain.js";
 import type { Transcriber } from "../ai/transcribe.js";
 import { shouldTidy, type VoiceTidier } from "../ai/tidy.js";
 import type { Db } from "../db/db.js";
@@ -17,13 +20,16 @@ import { createEntry, deleteEntry, todayMood } from "./journal.js";
 import type { Counted } from "./counting.js";
 import type { Journaler } from "../ai/journal.js";
 import { chatContext } from "./chatContext.js";
+import type { Embedder } from "../ai/embed.js";
+import { closest, describeNear, passages } from "./meaning.js";
+import { titleIndex } from "./search.js";
 import { askEverything, describeRecall, looksLikeQuestion, type AskResult } from "./ask.js";
 import { moneyContext } from "./money.js";
 import { editSpend, getSpend, logSpend, restoreSpend, setSpendDeleted, type Spend } from "./spends.js";
 import { addDays, describeNow, localDate } from "./time.js";
 import { LIST_PILLAR, LISTS, type Item, type ListName, type Pillar } from "./types.js";
 import { applyPeople, GUESS_BELOW, moveItem, organizeContext, placeOnList, rememberPerson, restorePlacement, SORT_BELOW, type PeopleChange } from "./organize.js";
-import { archiveList, findList } from "./lists.js";
+import { archiveList, findList, STARTERS } from "./lists.js";
 import { describePreview, type LinkPreview } from "./linkPreview.js";
 import { checkReasons, closestOpen, ensureWhen, type CheckReason } from "./filing.js";
 import { attachPhotos, detachPhotos, itemPhotosReady, storeItemPhotos, withPhotoLinks } from "./itemPhotos.js";
@@ -166,6 +172,8 @@ export interface CaptureDeps {
   organize?: boolean;
   /** Reads a shared link's title and caption. Left out in tests that don't need it. */
   preview?: ((url: string) => Promise<LinkPreview>) | null;
+  /** Finds stored things by meaning (meaning.ts). Null: by their words only. */
+  embedder?: Embedder | null;
   /** Haiku tidies voice notes (misheard Hinglish, names, punctuation) before filing. Null: filed as heard. */
   tidier?: VoiceTidier | null;
   /** Haiku structures a day write-up said in chat into a journal entry. Null: the entry is kept unstructured. */
@@ -213,6 +221,9 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
       reply: existing.reply, cards: existing.result?.cards ?? [],
     };
   }
+
+  // Ready by the time everything else is read.
+  deps.embedder?.warm();
 
   // A voice note: Haiku fixes what the phone misheard before anything reads it. Any failure files it as heard.
   let heard: string | null = null;
@@ -296,7 +307,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   const clock = { tz: deps.timeZone, now };
   // "Gym in the morning, read in the evening": how their days go, not today's list.
   const steady = !input.sharedUrl && talksRoutine(words);
-  const [mode, planned, openItems, seeds, chosen, { preview, organize }, recallRows, mood, context, money, coaching, started, plateLoad, savedPlaces, week, learn] = await Promise.all([
+  const [mode, planned, openItems, seeds, chosen, { preview, organize }, recallRows, mood, context, money, coaching, started, plateLoad, savedPlaces, week, learn, index, texts] = await Promise.all([
     activeMode(db, today),
     nextMode(db, today),
     // Match before make: only the open items closest to these words, not every open item.
@@ -317,7 +328,18 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     deps.places ? listPlaces(db, { limit: 60 }).catch(() => [] as Place[]) : Promise.resolve([] as Place[]),
     describeRhythm(db, clock, steady || wantsCoaching(words) || isTaskDump({ text: words, sharedUrl: input.sharedUrl ?? null }) ? { today: input.calendar ?? [] } : {}),
     deps.learn && deps.organize ? learnReady(db).then(async (ok) => (ok ? { trips: await tripViews(db, await liveTrips(db, today)) } : null)) : Promise.resolve(null),
+    titleIndex(db, capture.id).catch(() => ({ things: [], chat: [] })),
+    deps.embedder && words ? passages(db, capture.id).catch(() => []) : Promise.resolve([]),
   ]);
+  // Word search found what shares words with this; now what means the same. Their own words decide the order: words first.
+  const near = deps.embedder && words ? await closest(deps.embedder, words, texts) : [];
+  if (organize) {
+    const have = new Set(organize.related.map((r) => r.id));
+    for (const n of near) {
+      const thing = n.passage.kind === "item" && !have.has(n.passage.id) ? index.things.find((t) => t.id === n.passage.id) : null;
+      if (thing) organize.related.push({ ...thing, text: n.passage.text === thing.title ? null : n.passage.text, people: [] });
+    }
+  }
   const recall = recallRows === undefined ? null : describeRecall(recallRows ?? EMPTY_ASK, { includeItems: !organize });
 
   // Coaching a task dump: the dump itself asks everything first; the next messages finish the plan.
@@ -336,6 +358,10 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
   let actions: BrainAction[] = [];
   let reply: string | null = null;
   let modelInfo: { model: string | null; usage: unknown } = { model: null, usage: null };
+  let check: BrainOutput["check"] | null = null;
+  /** What Magnus counted in the message, when he reported it. */
+  let asked: number | null = null;
+  let missing: { asked: number; did: number } | null = null;
   try {
     const out = await deps.brain.process({
       text: words,
@@ -366,11 +392,16 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
         ? { lines: describePlaces(savedPlaces, input.here ?? null), canSearch: !!deps.places.finder, here: !!input.here }
         : null,
       learn: learn ? { trips: describeTrips(learn.trips) } : null,
+      index,
+      near: describeNear(near),
       goals: !!deps.goals && context.goals.some((g) => g.path) && (await resultsReady(db)),
     });
     // The dump turn only asks: the plan is saved once it's talked through.
     actions = coach === "start" ? out.actions.filter((a) => !COACH_HOLD.has(a.tool)) : out.actions;
     reply = out.reply;
+    check = out.check ?? null;
+    asked = out.report && out.report.outcome !== "question" ? out.report.things : null;
+    missing = check?.left === "short" && asked ? { asked, did: didThings(out) } : null;
     modelInfo = { model: out.model ?? null, usage: out.usage ?? null };
     await recordUsage(db, "capture", out.model, out.usage, today);
   } catch (err) {
@@ -773,6 +804,31 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
 
     if (!cards.length && !reply) reply = NO_ANSWER;
 
+    // The last word on "I've added it": checked against what this message really changed, whichever model wrote it.
+    // The first turn of a coaching saves nothing on purpose, and says what it will do later.
+    // A card that asks (keep this? which place?) is on screen for them to answer, so it needs no note.
+    // The app's own words in the reply, kept apart so Magnus never reads them back as something he said.
+    let appSaid: string | null = null;
+    const nothing = !cards.length && !undo.length && !journalCandidates.length && coach !== "start";
+    const falseClaim = nothing && claimsSave(reply);
+    if (falseClaim || (nothing && asked)) reply = [reply, NOTHING_SAVED].filter((x) => x && x !== NO_ANSWER).join("\n\n");
+    else if (missing && missing.did && cards.length) {
+      appSaid = someMissing(missing.asked, missing.did);
+      reply = [withoutClaims(reply), appSaid].filter(Boolean).join("\n\n");
+    }
+    else if (cards.length && coach !== "start" && modelInfo.model !== "code") {
+      // What was saved is said by the app, from the cards. Magnus's own version of it is taken out.
+      // A finished coaching plan keeps its words: "done by 6" is part of the plan.
+      const own = coach === "continue" ? reply : withoutClaims(reply);
+      if (!own || own !== reply || coach === "continue") {
+        const names = new Map(organize?.lists.map((l) => [l.slug, l.name]) ?? []);
+        for (const c of cards) if (c.kind === "saved" && c.newList) names.set(c.newList.slug, c.newList.name);
+        const line = confirmation(cards, (slug) => names.get(slug) ?? (STARTERS as Record<string, { name: string }>)[slug]?.name ?? null);
+        appSaid = line;
+        reply = [own, line].filter(Boolean).join("\n\n") || reply;
+      }
+    }
+
     // "Aman sent the deck" should bring back items paused until Aman replies.
     for (const c of cards) if (c.kind === "updated" && c.item.person) await resumeForPerson(tx, c.item.person);
 
@@ -784,6 +840,11 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
         // "asking" keeps the coaching open for the next message; saving the plan closes it.
         ...(coach === "start" || coach === "continue" ? { coach: cards.some((c) => c.kind !== "spend" && c.kind !== "learn") ? "done" : "asking" } : {}),
         ...(coach === "start" ? { coachStart: true } : {}),
+        // Kept so these can be counted: a reply that claimed a save that didn't happen.
+        ...(falseClaim ? { falseClaim: true } : {}),
+        // Kept so failed checks can be counted: why the first answer wasn't trusted, and what was still wrong after the second.
+        ...(check ? { check } : {}),
+        ...(appSaid ? { appSaid } : {}),
         // Pointed out the open load: once a day is enough.
         ...(load?.nudge && cards.some((c) => c.kind !== "spend") ? { loadNudge: today } : {}),
       }), journalCandidates.length ? JSON.stringify(journalCandidates) : null],

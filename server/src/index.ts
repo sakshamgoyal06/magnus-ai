@@ -4,6 +4,7 @@ import { RoutedBrain } from "./ai/router.js";
 import { ElevenLabsTranscriber } from "./ai/transcribe.js";
 import { ClaudePlanSayer } from "./ai/planSay.js";
 import { ClaudeTidier } from "./ai/tidy.js";
+import { localEmbedder } from "./ai/embed.js";
 import { createApp } from "./app.js";
 import { GoogleMaps } from "./google/maps.js";
 import { cachedPreview } from "./domain/linkPreview.js";
@@ -55,7 +56,10 @@ const whatNow = new RoutedWhatNow({
   fast: new ClaudeWhatNow({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_FAST, effort: "low" }),
   smart: new ClaudeWhatNow({ apiKey: env.ANTHROPIC_API_KEY, model: env.LIFEOS_MODEL_SMART, effort: "low" }),
 });
+const embedder = localEmbedder(env.LIFEOS_MEANING_DIR);
+if (!embedder) console.warn("Search by meaning is off: no model at LIFEOS_MEANING_DIR. Stored things are found by their words only.");
 const app = createApp({
+  embedder,
   preview: (url) => cachedPreview(url),
   // Places: map search and day routes. Without the key, pins still work and search says it isn't set up.
   maps: env.GOOGLE_MAPS_SERVER_KEY ? new GoogleMaps(env.GOOGLE_MAPS_SERVER_KEY) : null,

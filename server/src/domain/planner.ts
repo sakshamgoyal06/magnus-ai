@@ -292,12 +292,12 @@ const slotsOf = (l: Layout, was: SavedSlot[]): SavedSlot[] => [
   ...l.unplaced.filter((t) => t.kind === "routine" && was.some((s) => s.key === t.key)).map((t) => ({ key: t.key, from: -1, minutes: t.minutes, pinned: false })),
 ];
 
-/** A mark of everything an undo would write over, as it is now. Takes the day's row, so a change made at the same moment is seen. */
+/** A mark of everything an undo would write over, as it is now. Holds those rows until the transaction ends, so an edit made at the same moment is either seen or waits. */
 async function standing(db: Db, day: string, u: PlanUndo): Promise<string> {
   const log = await db.query(`select plan, approved_at from day_log where day = $1 for update`, [day]);
-  const items = await db.query(`select id, due_date, remind_at, fit from items where id = any($1::uuid[]) order by id`, [u.items.map((i) => i.id)]);
-  const made = await db.query(`select id, title, status, due_date, remind_at, fit, deleted_at from items where id = any($1::uuid[]) order by id`, [u.created]);
-  const marks = await db.query(`select routine_id, state from routine_log where day = $1 and routine_id = any($2::uuid[]) order by routine_id`, [day, u.routines]);
+  const items = await db.query(`select id, due_date, remind_at, fit from items where id = any($1::uuid[]) order by id for update`, [u.items.map((i) => i.id)]);
+  const made = await db.query(`select id, title, status, due_date, remind_at, fit, deleted_at from items where id = any($1::uuid[]) order by id for update`, [u.created]);
+  const marks = await db.query(`select routine_id, state from routine_log where day = $1 and routine_id = any($2::uuid[]) order by routine_id for update`, [day, u.routines]);
   return createHash("sha256").update(JSON.stringify([log, items, made, marks])).digest("hex");
 }
 

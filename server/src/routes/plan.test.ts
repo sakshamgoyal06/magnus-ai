@@ -167,6 +167,26 @@ it("says it instead: words become changes, a misread is dropped", async () => {
   expect(long.note!.length).toBe(300);
 });
 
+it("an old undo doesn't write over anything changed since", async () => {
+  const a = await todo("Essay", { dueDate: TOMORROW });
+  const undo = async (u: unknown) => call("POST", `/v1/plan/${TOMORROW}/undo`, { undo: u });
+  const old = (await change(TOMORROW, { op: "move", key: `item:${a}`, at: "08:00" })).body;
+  const newer = (await change(TOMORROW, { op: "move", key: `item:${a}`, at: "18:00" }, { op: "lock" })).body;
+  const no = await undo(old.undo);
+  expect(no.status).toBe(409);
+  expect(no.body.error).toMatch(/changed since/);
+  expect(row((await call("POST", `/v1/plan/${TOMORROW}`, {})).body, "Essay")).toMatchObject({ from: "18:00" });
+  expect((await undo(newer.undo)).body.view.locked).toBe(false);
+  // The thing itself was given another day elsewhere.
+  const gone = (await change(TOMORROW, { op: "day", key: `item:${a}`, to: null })).body;
+  await db.query("update items set due_date = '2026-12-30' where id = $1", [a]);
+  expect((await undo(gone.undo)).status).toBe(409);
+  // Something added from the plan and ticked off since isn't taken away.
+  const made = (await change(TOMORROW, { op: "new", title: "Buy milk" })).body;
+  await db.query("update items set status = 'done' where title = 'Buy milk'");
+  expect((await undo(made.undo)).status).toBe(409);
+});
+
 it("a past day can't be changed and bad input is refused", async () => {
   expect((await change("2026-12-22", { op: "lock" })).status).toBe(400);
   expect((await call("POST", "/v1/plan/2026-02-31", {})).status).toBe(400);

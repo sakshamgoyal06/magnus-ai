@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import React, { useRef, useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
+import { ApiError } from "../lib/api";
 import { emit } from "../lib/bus";
 import { invite, lengthText, rowLine, type DayPlan, type PlanChange, type PlanRow, type PlanUndo } from "../lib/plan";
 import { planApi } from "../lib/planApi";
@@ -86,7 +87,10 @@ export function usePlanChanges(day: string, show: (p: DayPlan) => void) {
       const text = [r.did, r.note].filter(Boolean).join(" ");
       setLast(text ? { did: text, undo: r.undo ?? null } : null);
       return true;
-    } catch (e) { Alert.alert(failed, e instanceof Error ? e.message : String(e)); return false; }
+    } catch (e) {
+      // Changed since, here or on another phone: that Undo is gone, and the screen catches up.
+      if (e instanceof ApiError && e.status === 409) { setLast(null); emit("today", "rhythm"); }
+      Alert.alert(failed, e instanceof Error ? e.message : String(e)); return false; }
     finally { running.current = false; setBusy(false); }
   }
   return {

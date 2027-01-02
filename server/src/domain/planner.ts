@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Db } from "../db/db.js";
 import { advanceRecurring, localTime, recurringFor, zonedInstant } from "./comebacks.js";
 import {
@@ -271,7 +272,10 @@ export interface PlanUndo {
   plan: StoredPlan | null; approvedAt: string | null;
   items: { id: string; dueDate: string | null; remindAt: string | null; fit: Fit | null }[];
   routines: string[]; created: string[];
+  /** How the change left all of this. Undo only works while it still stands. */
+  after: string;
 }
+export class PlanMovedOn extends Error { constructor() { super("The plan has changed since, so this can't be undone."); } }
 export interface ChangeResult { view: PlanView; undo: PlanUndo; /** What happened, in a few words. */ did: string }
 
 async function save(db: Db, day: string, plan: StoredPlan | null, approvedAt: string | null) {
@@ -288,10 +292,19 @@ const slotsOf = (l: Layout, was: SavedSlot[]): SavedSlot[] => [
   ...l.unplaced.filter((t) => t.kind === "routine" && was.some((s) => s.key === t.key)).map((t) => ({ key: t.key, from: -1, minutes: t.minutes, pinned: false })),
 ];
 
+/** A mark of everything an undo would write over, as it is now. Takes the day's row, so a change made at the same moment is seen. */
+async function standing(db: Db, day: string, u: PlanUndo): Promise<string> {
+  const log = await db.query(`select plan, approved_at from day_log where day = $1 for update`, [day]);
+  const items = await db.query(`select id, due_date, remind_at, fit from items where id = any($1::uuid[]) order by id`, [u.items.map((i) => i.id)]);
+  const made = await db.query(`select id, title, status, due_date, remind_at, fit, deleted_at from items where id = any($1::uuid[]) order by id`, [u.created]);
+  const marks = await db.query(`select routine_id, state from routine_log where day = $1 and routine_id = any($2::uuid[]) order by routine_id`, [day, u.routines]);
+  return createHash("sha256").update(JSON.stringify([log, items, made, marks])).digest("hex");
+}
+
 export async function changePlan(db: Db, day: string, changes: PlanChange[], ctx: Ctx, calendar: CalEvent[] = []): Promise<ChangeResult> {
   return db.transaction(async (tx) => {
     const first = await readState(tx, day, ctx, calendar);
-    const undo: PlanUndo = { plan: first.stored, approvedAt: first.approvedAt, items: [], routines: [], created: [] };
+    const undo: PlanUndo = { plan: first.stored, approvedAt: first.approvedAt, items: [], routines: [], created: [], after: "" };
     const did: string[] = [];
     const today = localDate(ctx.now, ctx.tz);
     let locked = !!first.approvedAt;
@@ -379,6 +392,7 @@ export async function changePlan(db: Db, day: string, changes: PlanChange[], ctx
       }
       after = await readState(tx, day, ctx, calendar);
     }
+    undo.after = await standing(tx, day, undo);
     return { view: await toView(tx, day, after, ctx), undo, did: did.length ? `${did.slice(0, 3).join(". ")}${did.length > 3 ? `, and ${did.length - 3} more` : ""}.` : "Nothing changed." };
   });
 }
@@ -412,6 +426,7 @@ export async function ringFromPlan(db: Db, day: string, ctx: Ctx): Promise<void>
 
 export async function undoPlan(db: Db, day: string, u: PlanUndo, ctx: Ctx, calendar: CalEvent[] = []): Promise<PlanView> {
   return db.transaction(async (tx) => {
+    if (await standing(tx, day, u) !== u.after) throw new PlanMovedOn();
     for (const id of u.created) await softDelete(tx, id);
     for (const id of u.routines) {
       if (day === localDate(ctx.now, ctx.tz)) await markRoutine(tx, id, null, ctx);

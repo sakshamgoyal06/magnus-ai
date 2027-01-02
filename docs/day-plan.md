@@ -37,7 +37,7 @@ routines skip that day. Musts, things with their own time and things placed by h
   day a routine's reminder follows the plan for that day only (`ringFromPlan`, in the early morning job).
 - **Late** means locked in, and something planned 30 min ago or more is still open. The rest is laid out again from now, and
   nothing is saved until they tap Replan.
-- **Every change returns what undoes it**, and the screen shows it with Undo.
+- **Every change returns what undoes it**, and the screen shows it with Undo. An undo is refused if the plan, or anything it would put back, has changed since.
 - **A length given for a to-do is remembered.** A routine's is for that day only.
 - "Plan my day" in Chat is matched in code (`asksForPlan`) only when the whole message says that, and only for apps that send
   `plan` in `x-lifeos-features`. The router's prompt is untouched, so filing is not affected.

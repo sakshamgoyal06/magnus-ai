@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import type { PlanSayer } from "../ai/planSay.js";
 import type { Db } from "../db/db.js";
-import { changePlan, planView, undoPlan, type PlanChange } from "../domain/planner.js";
+import { PlanMovedOn, changePlan, planView, undoPlan, type PlanChange } from "../domain/planner.js";
 import { addDays, localDate } from "../domain/time.js";
 import { Fit } from "../domain/types.js";
 import { recordUsage } from "../domain/usage.js";
@@ -26,6 +26,7 @@ const Undo = z.object({
   approvedAt: z.string().nullable(),
   items: z.array(z.object({ id: z.string().uuid(), dueDate: Day.nullable(), remindAt: z.string().nullable(), fit: Fit.nullable() })).max(100),
   routines: z.array(z.string().uuid()).max(100), created: z.array(z.string().uuid()).max(50),
+  after: z.string().max(100),
 });
 
 /** A day on the clock: read it, change it by hand or in words, lock it in, take a change back. */
@@ -55,7 +56,8 @@ export function planRoutes(r: Router, h: Handler, { db, tz, now, sayer, limit }:
     const day = open(req, res);
     if (!day) return;
     const { undo } = z.object({ undo: Undo }).parse(req.body);
-    res.json({ view: await undoPlan(db, day, undo, ctx(), calendar(req)) });
+    try { res.json({ view: await undoPlan(db, day, undo, ctx(), calendar(req)) }); }
+    catch (e) { if (!(e instanceof PlanMovedOn)) throw e; res.status(409).json({ error: e.message }); }
   }));
 
   r.post("/plan/:day/say", h(async (req, res) => {

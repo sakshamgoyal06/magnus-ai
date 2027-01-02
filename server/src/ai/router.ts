@@ -1,6 +1,6 @@
 import type { Brain, BrainInput, BrainOutput } from "./brain.js";
 import { fastPath } from "./fastpath.js";
-import { readReply } from "./receipts.js";
+import { overclaims, readReply } from "./receipts.js";
 
 /**
  * Cheapest tier that can do the job:
@@ -105,7 +105,7 @@ export class RoutedBrain implements Brain {
     // that failed validation (some of what was said would be lost).
     // Also escalate when it said nothing at all: every message deserves an answer. And when it wrote out
     // more saves than it made (receipts.ts): those things would be lost while the reply says they're in.
-    if (fast.refused || fast.invalid > 0 || (!fast.actions.length && !fast.reply) || readReply(fast.reply).claimed > fast.actions.length) {
+    if (fast.refused || fast.invalid > 0 || (!fast.actions.length && !fast.reply) || overclaims(readReply(fast.reply).claimed, fast.actions)) {
       input.stream?.onReset();
       const smart = await this.tiers.smart.process(input);
       return { ...honest(smart), usage: sum(fast.usage, smart.usage) };
@@ -118,7 +118,7 @@ export class RoutedBrain implements Brain {
 function honest(out: BrainOutput): BrainOutput {
   const { text, written, claimed } = readReply(out.reply);
   if (!written) return out;
-  if (claimed <= out.actions.length) return { ...out, reply: text };
+  if (!overclaims(claimed, out.actions)) return { ...out, reply: text };
   return { ...out, reply: out.actions.length ? "I only saved part of that: what's on the cards. Please send the rest again." : "I didn't manage to save that. Please send it again." };
 }
 

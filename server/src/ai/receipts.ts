@@ -7,15 +7,31 @@ import type { ChatTurn } from "../domain/chatContext.js";
  * added, and nothing was. So his history never shows a save as his own words, and a reply that still
  * contains such a line is never trusted.
  */
-const WRITTEN = /\[\s*filed\s*:(?:"[^"]*"|[^\]"])*\]?/gi;
+// Without its closing bracket it ends at the end of that line, so the rest of the reply stays.
+const WRITTEN = /\[\s*filed\s*:(?:(?:"[^"]*"|[^\]"])*\]|[^\n]*)/gi;
 
-/** The reply without any written-out save line, and how many things those lines said were saved. */
-export function readReply(reply: string | null): { text: string | null; written: boolean; claimed: number } {
+/** The things one written line lists: split at commas outside quotes, without a trailing "url …". */
+const entries = (line: string) =>
+  (line.replace(/^\[\s*filed\s*:|\]$/gi, "").match(/(?:"[^"]*"|[^,"]|")+?(?=,|$)/g) ?? [])
+    .map((e) => e.replace(/^[,\s]+/, "").trim()).filter((e) => e && !/^url\b/i.test(e));
+
+/** The reply without any written-out save line, and the things those lines said were saved. */
+export function readReply(reply: string | null): { text: string | null; written: boolean; claimed: string[] } {
   const lines = reply?.match(WRITTEN) ?? [];
-  if (!lines.length) return { text: reply, written: false, claimed: 0 };
-  const claimed = lines.reduce((n, l) => n + Math.max(1, l.match(/"[^"]*"/g)?.length ?? 0), 0);
+  if (!lines.length) return { text: reply, written: false, claimed: [] };
+  const claimed = lines.flatMap(entries);
   const text = reply!.replace(WRITTEN, "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   return { text: text || null, written: true, claimed };
+}
+
+const SPENDS = new Set(["log_spend", "edit_spend"]);
+const NOT_SAVES = new Set(["find_place", "guess_likes", "journal_candidate"]);
+
+/** The reply lists more saves than its tool calls make. A spend can't stand in for a list item, or the other way round. */
+export function overclaims(claimed: string[], actions: { tool: string }[]): boolean {
+  const spends = claimed.filter((c) => /^spend\b/i.test(c)).length;
+  return spends > actions.filter((a) => SPENDS.has(a.tool)).length
+    || claimed.length - spends > actions.filter((a) => !SPENDS.has(a.tool) && !NOT_SAVES.has(a.tool)).length;
 }
 
 type Message = Anthropic.Beta.Messages.BetaMessageParam;

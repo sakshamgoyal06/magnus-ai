@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Brain, BrainInput, BrainOutput } from "./brain.js";
 import { fastPath } from "./fastpath.js";
 import { RoutedBrain } from "./router.js";
-import { conversation } from "./receipts.js";
+import { conversation, overclaims, readReply } from "./receipts.js";
 
 const base: BrainInput = {
   text: null, images: [], sharedUrl: null, sharedApp: null, now: "Thu 3 Dec 2026, 09:00", today: "2026-12-03",
@@ -97,6 +97,24 @@ describe("a reply that only says it filed something", () => {
     const r = await new RoutedBrain({ fast: fake("haiku", { reply: fakeReply, actions: [act("Dune"), act("What If?")] }).brain, smart: sonnet.brain }).process(at("these too"));
     expect(r.reply).toBe("I can read two covers.");
     expect(sonnet.calls).toHaveLength(0);
+  });
+});
+
+describe("reading a written-out save line", () => {
+  it("keeps what follows a line with no closing bracket", () => {
+    expect(readReply("Done!\n[filed: Dune\nWant The Hobbit too?").text).toBe("Done!\n\nWant The Hobbit too?");
+  });
+
+  it("counts things with or without quotes, and not the link", () => {
+    expect(readReply("[filed: Dune, The Hobbit]").claimed).toHaveLength(2);
+    expect(readReply('[filed: list_item "Me, Myself, I" to read, url https://x.in/a]').claimed).toEqual(['list_item "Me, Myself, I" to read']);
+  });
+
+  it("doesn't let another kind of action stand in for the save", () => {
+    const { claimed } = readReply('[filed: list_item "Dune"]');
+    expect(overclaims(claimed, [{ tool: "log_spend" }])).toBe(true);
+    expect(overclaims(claimed, [{ tool: "find_place" }])).toBe(true);
+    expect(overclaims(claimed, [{ tool: "save_item" }])).toBe(false);
   });
 });
 

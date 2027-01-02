@@ -499,7 +499,7 @@ export const CAPTURE_TOOLS = [SAVE_ITEM, UPDATE_ITEM, SET_ROUTINE, SET_MODE, LOG
 export const ORGANIZE_TOOLS = [...CAPTURE_TOOLS, MOVE_ITEM, TAG_PEOPLE, REMEMBER_PERSON, JOURNAL_CANDIDATE];
 
 /** Tools sent only with their pack; the rest always. */
-const TOOL_PACK: Record<string, Pack> = { set_routine: "routines", set_mode: "modes", log_spend: "money", edit_spend: "money" };
+const TOOL_PACK: Record<string, Pack> = { set_routine: "routines", set_mode: "modes", log_spend: "money", edit_spend: "money", tag_people: "people", remember_person: "people" };
 
 /** Filing rules for the organize context, sent as a second cached block after SYSTEM. */
 const ORGANIZE = `Organizing (this app knows your lists, people and fixes):

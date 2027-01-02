@@ -59,6 +59,7 @@ describe("a save written as text", () => {
   it("loses a broken extra, never the thing; a broken date still fails", async () => {
     const { checkToolCall } = await import("./brain.js");
     expect(checkToolCall("save_item", { type: "todo", title: "Call", fit: { minutes: -5 }, confidence: 9 })).toMatchObject({ ok: true, action: { input: { title: "Call", fit: null, confidence: null } } });
+    expect(checkToolCall("save_item", { type: "todo", title: "Call", fit: { minutes: 20, energy: "medium-high", tags: ["home"] } })).toMatchObject({ ok: true, action: { input: { fit: { minutes: 20, energy: null, tags: ["home"] } } } });
     expect(checkToolCall("save_item", { type: "todo", title: "Call", due_date: "soon" }).ok).toBe(false);
   });
 });

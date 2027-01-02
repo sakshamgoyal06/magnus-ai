@@ -49,6 +49,15 @@ describe("checking what Magnus says he did", () => {
   it("falls back to the wording when there is no report", () => {
     expect(doubt(out({ reply: "I've added those." }))).toBe("claimed");
     expect(doubt(out({ reply: "Nice one." }))).toBeNull();
+    expect(doubt(out({ reply: "Saving money is easier with a monthly budget." }))).toBeNull();
+    expect(doubt(out({ reply: "Adding it now." }))).toBe("claimed");
+    expect(doubt(out({ reply: "Adding Emma to your Read list." }))).toBe("claimed");
+  });
+
+  it("looks again when the report is missing and something may be forgotten", () => {
+    expect(doubt(out({ actions: [act("Emma")] }), at("add Emma and Kim to my shelf"))).toBe("no_report");
+    expect(doubt(out({ actions: [act("Emma")] }), at("add Emma"))).toBeNull();
+    expect(doubt(out({ reply: "Long day." }), at("work was long and the train was late"))).toBeNull();
   });
 });
 
@@ -84,6 +93,9 @@ describe("what Magnus reads", () => {
     expect(has("roz subah gym karna hai")).toContain("routines");
     expect(has("I'm anxious about the review")).toContain("life");
     expect(has("down with fever, off till Sunday")).toContain("modes");
+    const organize = { people: [{ name: "Ali", aliases: [] }] } as unknown as BrainInput["organize"];
+    expect(has("I really need to buy milk", { organize })).not.toContain("people");
+    expect(has("buy Ali's gift", { organize })).toContain("people");
   });
 
   it("reads a short answer with the turn before it", () => {

@@ -30,9 +30,13 @@ const WORDS: Record<Pack, RegExp> = {
 };
 
 /** Small talk, a question or a thought: nothing in it to file. Then what he knows about them matters most. */
-const FILES = /\b(add|save|put|remind\w*|buy|get|book|call|note|list|move|change|make it|drop|remove|delete|done|watched|finished|paid|log|track)\b/i;
+export const FILES = /\b(add|save|put|remind\w*|buy|get|book|call|note|list|move|change|make it|drop|remove|delete|done|watched|finished|paid|log|track)\b/i;
 
 const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [];
+
+/** The name as whole words: "Ali" is not in "really". */
+const hasName = (text: string, name: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").test(text);
 
 /** The packs these words touch. A short message ("yes, the second one") is read with the turn before it. */
 export function packsFor(input: BrainInput): Set<Pack> {
@@ -48,7 +52,7 @@ export function packsFor(input: BrainInput): Set<Pack> {
   const names = (lines: string[]) => lines.some((l) => wordsOf(l.split("|").slice(0, 2).join(" ")).some((w) => said.has(w)));
   if (input.learn && names(input.learn.trips)) out.add("trips");
   if (input.places && input.places.lines.some((l) => wordsOf(l.split("|")[1] ?? "").some((w) => said.has(w)))) out.add("places");
-  if (input.organize?.people.some((p) => [p.name, ...p.aliases].some((n) => n.length > 2 && text.toLowerCase().includes(n.toLowerCase())))) out.add("people");
+  if (input.organize?.people.some((p) => [p.name, ...p.aliases].some((n) => n.length > 2 && hasName(text, n)))) out.add("people");
   if (input.context?.goals.some((g) => wordsOf(g.title).some((w) => said.has(w)))) out.add("goals");
   return out;
 }

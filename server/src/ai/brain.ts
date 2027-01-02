@@ -422,6 +422,12 @@ function mended(input: unknown, issues: z.core.$ZodIssue[], name: string): unkno
     try { holder[key] = JSON.parse(holder[key]); } catch { /* not wrapped, just wrong */ }
   }
   if (name !== "save_item") return out;
+  // One wrong detail of fit (energy: "medium-high") goes alone; the minutes and the rest stay.
+  const fit = SaveItem.shape.fit.safeParse(out.fit);
+  if (!fit.success && out.fit && typeof out.fit === "object" && !Array.isArray(out.fit)) {
+    for (const { path } of fit.error.issues) if (path.length) (out.fit as Record<PropertyKey, unknown>)[path[0]!] = path[0] === "tags" ? [] : null;
+    if (Object.values(out.fit).every((v) => v == null || (Array.isArray(v) && !v.length))) out.fit = null;
+  }
   for (const key of EXTRAS) {
     if (out[key] == null) continue;
     if (!SaveItem.shape[key as keyof typeof SaveItem.shape].safeParse(out[key]).success) {

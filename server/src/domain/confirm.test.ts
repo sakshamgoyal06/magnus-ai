@@ -15,6 +15,7 @@ describe("the app's own confirmation", () => {
   it("says what changed, and what was already there", () => {
     const done = { kind: "updated", item: { title: "x" }, action: "done" } as unknown as Card;
     const dup = { kind: "duplicate", item: { title: "x" }, existing: {} } as unknown as Card;
+    expect(confirmation([{ kind: "person", created: true, person: { name: "Nina Jr." } } as unknown as Card], names)).toBe("Added Nina Jr.");
     expect(confirmation([done, dup], names)).toBe("Marked done. Already saved, so not added again.");
   });
   it("is silent for a card that only asks", () => {

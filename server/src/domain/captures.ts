@@ -309,7 +309,7 @@ export async function processCapture(deps: CaptureDeps, given: CaptureInput, str
     deps.places ? listPlaces(db, { limit: 60 }).catch(() => [] as Place[]) : Promise.resolve([] as Place[]),
     describeRhythm(db, clock, steady || wantsCoaching(words) || isTaskDump({ text: words, sharedUrl: input.sharedUrl ?? null }) ? { today: input.calendar ?? [] } : {}),
     deps.learn && deps.organize ? learnReady(db).then(async (ok) => (ok ? { trips: await tripViews(db, await liveTrips(db, today)) } : null)) : Promise.resolve(null),
-    titleIndex(db, capture.id),
+    titleIndex(db, capture.id).catch(() => ({ things: [], chat: [] })),
     deps.embedder && words ? passages(db, capture.id).catch(() => []) : Promise.resolve([]),
   ]);
   // Word search found what shares words with this; now what means the same. Their own words decide the order: words first.

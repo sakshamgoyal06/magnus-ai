@@ -48,5 +48,5 @@ export function confirmation(cards: Card[], listName: (slug: string) => string |
     ...rest,
     ...(again ? [again === 1 ? "Already saved, so not added again" : `${again} were already saved, so not added again`] : []),
   ];
-  return lines.length ? `${lines.join(". ")}.` : null;
+  return lines.length ? `${lines.map((l) => l.replace(/\.$/, "")).join(". ")}.` : null;
 }

@@ -50,6 +50,8 @@ export class LocalEmbedder implements Embedder {
     if (this.idle) clearTimeout(this.idle);
     this.child?.kill();
     this.child = null;
+    for (const w of this.waiting.values()) w.fail(new Error("The meaning model stopped"));
+    this.waiting.clear();
   }
 
   private ask(texts: string[]): Promise<Float32Array[]> {
@@ -75,7 +77,9 @@ export class LocalEmbedder implements Embedder {
       if (m.vectors) w?.done(m.vectors); else w?.fail(new Error(m.error));
     });
     const over = (why: Error) => {
-      if (this.child === child) this.child = null;
+      // One already replaced has nothing waiting on it: what waits now belongs to the new one.
+      if (this.child !== child) return;
+      this.child = null;
       for (const w of this.waiting.values()) w.fail(why);
       this.waiting.clear();
     };

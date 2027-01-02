@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { BrainInput, BrainOutput } from "./brain.js";
+import { FILES } from "./reading.js";
 import { claimsSave, overclaims, readReply } from "./receipts.js";
 
 /**
@@ -46,7 +47,7 @@ const ASKS = new Set(["find_place", "guess_likes"]);
 /** How many of the asked things the tool calls cover. */
 export const didThings = (out: BrainOutput) => out.actions.filter((a) => !ASKS.has(a.tool)).length;
 
-export type Doubt = "refused" | "invalid" | "empty" | "written" | "claimed" | "need_more" | "short" | "unknown_id";
+export type Doubt = "refused" | "invalid" | "empty" | "written" | "claimed" | "need_more" | "short" | "no_report" | "unknown_id";
 
 /**
  * Could this message hold more than one thing? He sometimes counts one thing with its details as two, and asking
@@ -64,6 +65,8 @@ export function doubt(out: BrainOutput, input?: BrainInput): Doubt | null {
   if (out.report && out.report.outcome !== "question" && out.report.things > did && (!did || holdsSeveral(input))) return "short";
   if (out.report?.outcome === "saved" && !did) return "short";
   if (!out.actions.length && !out.reply) return "empty";
+  // No count to compare with: a photo, or several things asked for and at most one done, is worth a second look.
+  if (input && !out.report && (input.images.length > 0 || (did < 2 && holdsSeveral(input) && FILES.test(input.text ?? "")))) return "no_report";
   if (overclaims(readReply(out.reply).claimed, out.actions)) return "written";
   // The wording check stays behind the report, for an answer that left it out.
   if (!out.actions.length && claimsSave(out.reply)) return "claimed";

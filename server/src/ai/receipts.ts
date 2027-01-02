@@ -73,7 +73,7 @@ const DONE = [
 /** Said as about to happen: a claim too, unless it waits on something. */
 const DOING = [
   new RegExp(`\\bI(?:['\u2019]ll| will) (?:(?:also|now|just) )*(?:${DO})\\b`, "i"),
-  /^\W*(?:(?:done|okay|ok|got it)[,.!:]? )?(?:adding|saving)\b/i,
+  /^\W*(?:(?:done|okay|ok|got it)[,.!:]? )?(?:adding|saving) (?:it|that|this|these|those|them|both|all|now|(?:\S+ ){0,8}(?:to|in|on) (?:your|the|my)\b)/i,
   /\b(?:add|save|set|note|update) kar (?:dunga|deta)\b/i,
 ];
 /** "I'll add it once you tell me" promises nothing yet. */
